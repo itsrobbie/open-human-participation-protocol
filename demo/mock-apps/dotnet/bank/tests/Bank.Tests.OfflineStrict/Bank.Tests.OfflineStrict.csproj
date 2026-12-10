@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Test-only offline synthetic fixture: no reference from Bank.sln or any
+         runtime project. The synthetic frozen v5 JSON appendix is bundled
+         test-locally as FrozenAppendix.json (see Content item below) so a
+         fresh checkout needs no private local path; FrozenFixture still
+         verifies the pinned SHA-256 before use. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Synthetic frozen v5 appendix bytes only (no contract prose). Copied
+         beside the test assembly so FrozenFixture.Load finds it portably. -->
+    <Content Include="FrozenAppendix.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Same xUnit/FsCheck versions as Bank.Tests.Unit. System.Security.Cryptography
+         (platform P-256) ships in the shared framework; no new third-party
+         packages are introduced by this offline project. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.0" />
+    <PackageReference Include="FsCheck" Version="3.0.0" />
+    <PackageReference Include="FsCheck.Xunit" Version="3.0.0" />
+  </ItemGroup>
+
+</Project>

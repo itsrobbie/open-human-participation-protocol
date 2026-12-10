@@ -1,4 +1,4 @@
-.PHONY: help help-all check dev dev-analytics verify-analytics urls dev-build dev-down dev-backing-up dev-backing-down dev-apps-up dev-apps-down ca-issue ca-verify dev-logs dev-logs-resolver dev-logs-bank dev-logs-insurance dev-logs-pizza dev-logs-marketplace backing-db-init tenant-db-init tenant-up tenant-down tenant-list cli cli-reset test test-node-e2e test-ui test-file test-contracts validate test-unit test-unit-sdk test-unit-resolver test-unit-bank test-unit-insurance test-unit-cli test-unit-portal test-unit-node-sdk test-unit-pizza test-unit-marketplace test-integration build build-resolver build-bank build-insurance build-cli build-portal build-node-sdk build-pizza build-marketplace clean clean-cache clean-all test-backing-up test-backing-down test-apps-up test-apps-down test-stack-up test-stack-rebuild test-stack-down test-stack-logs test-stack-logs-pizza test-stack-logs-marketplace test-stack-ps flutter-test flutter-test-unit flutter-test-golden flutter-golden-update flutter-test-e2e flutter-verify-pinning verify-observability verify-landing verify-flutter-telemetry flutter-run-device flutter-lint flutter-build-ios flutter-build-android ci-image ci-flutter ci-flutter-goldens coverage-floors coverage coverage-portal coverage-node-sdk coverage-resolver-unit coverage-flutter
+.PHONY: help help-all check dev dev-analytics verify-analytics urls dev-build dev-down dev-backing-up dev-backing-down dev-apps-up dev-apps-down ca-issue ca-verify dev-logs dev-logs-resolver dev-logs-bank dev-logs-insurance dev-logs-pizza dev-logs-marketplace backing-db-init tenant-db-init tenant-up tenant-down tenant-list cli cli-reset test test-node-e2e test-ui test-file test-contracts validate test-unit test-unit-sdk test-unit-resolver test-unit-bank test-unit-bank-offline test-unit-bank-base-offline test-unit-insurance test-unit-cli test-unit-portal test-unit-node-sdk test-unit-pizza test-unit-marketplace test-integration build build-resolver build-bank build-insurance build-cli build-portal build-node-sdk build-pizza build-marketplace clean clean-cache clean-all test-backing-up test-backing-down test-apps-up test-apps-down test-stack-up test-stack-rebuild test-stack-down test-stack-logs test-stack-logs-pizza test-stack-logs-marketplace test-stack-ps flutter-test flutter-test-unit flutter-test-golden flutter-golden-update flutter-test-e2e flutter-verify-pinning verify-observability verify-landing verify-flutter-telemetry flutter-run-device flutter-lint flutter-build-ios flutter-build-android ci-image ci-flutter ci-flutter-goldens coverage-floors coverage coverage-portal coverage-node-sdk coverage-resolver-unit coverage-flutter
 
 # Developer-local overrides (git-ignored). Put machine-specific values here, e.g.
 # the iOS simulator to run the Flutter E2E on:
@@ -13,9 +13,21 @@
 # so parallel worktrees share services but never share data. The derivation helper
 # then emits every per-stack value into .stack.env (git-ignored), included so both
 # Make and docker compose interpolation see the derived OHPP_PROJECT / OHPP_PORT_*.
+# Exception: when every requested goal is test-unit-bank-offline and/or
+# test-unit-bank-base-offline, stack allocation, derivation and .stack.env
+# inclusion are skipped entirely. The default goal and any mixed
+# invocation keep the initialization below unchanged.
+_BANK_OFFLINE_ONLY :=
+ifneq ($(MAKECMDGOALS),)
+ifeq ($(filter-out test-unit-bank-offline test-unit-bank-base-offline,$(MAKECMDGOALS)),)
+_BANK_OFFLINE_ONLY := 1
+endif
+endif
+ifeq ($(_BANK_OFFLINE_ONLY),)
 STACK_ID := $(shell STACK_ID=$(STACK_ID) scripts/stack-alloc.sh)
 $(shell STACK_ID=$(STACK_ID) scripts/stack-derive.sh > .stack.env 2>/dev/null)
 -include .stack.env
+endif
 export
 
 # Default target: the friendly, curated getting-started menu.
@@ -387,6 +399,45 @@ test-unit-resolver: ## Run resolver unit tests only
 
 test-unit-bank: ## Run bank unit tests only
 	dotnet test demo/mock-apps/dotnet/bank/Bank.sln
+
+# ----- HARDENING-U1 offline synthetic Demo Bank gate -----
+# The synthetic frozen JSON appendix is bundled test-locally
+# (demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/FrozenAppendix.json)
+# and loaded portably from a fresh checkout; no private local path or env var
+# is required, and the appendix bytes are never printed by this Makefile.
+# The pinned appendix digest is verified once, authoritatively, inside the
+# C# fixture (FrozenFixture.Load), so Make must not duplicate that check at
+# parse time. Missing input fails the gate, never skips. Isolation is
+# explicit: when only these offline targets are requested, the parse-time
+# guard above bypasses stack allocation/derivation and .stack.env
+# inclusion entirely, so Make never scans or uses a shared stack,
+# container or service. No target in this section touches Docker.
+# Each offline target uses a private mktemp -d directory in its own recipe
+# and removes it with trap on EXIT, never a shared global directory. The
+# fixture target runs all fixture tests by default; pass FILTER=<expr> for a
+# narrowed run (for example the single RED test). The recipe checks that
+# the temporary TRX reports at least one executed test before cleaning it up.
+FILTER ?=
+
+test-unit-bank-offline: ## Run offline strict Bank tests (frozen v5 fixture, no services)
+	@trxdir=$$(mktemp -d) || { echo "mktemp failed for offline TRX directory" >&2; exit 1; } ; trap 'rm -rf "$$trxdir"' EXIT ; \
+	if [ -n "$(FILTER)" ]; then \
+		echo "Fixture filter: $(FILTER)"; \
+		dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/Bank.Tests.OfflineStrict.csproj --filter "$(FILTER)" --logger "trx;LogFileName=offline-strict.trx" --results-directory "$$trxdir"; status=$$?; \
+	else \
+		echo "Fixture filter: (all)"; \
+		dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/Bank.Tests.OfflineStrict.csproj --logger "trx;LogFileName=offline-strict.trx" --results-directory "$$trxdir"; status=$$?; \
+	fi ; \
+	echo "TRX: $$trxdir/offline-strict.trx" ; \
+	if ! grep -q '<Counters[^>]*[[:space:]]executed="[1-9][0-9]*"[^>]*>' "$$trxdir/offline-strict.trx" 2>/dev/null; then echo "Expected at least one executed test in TRX" >&2; exit 1; fi ; \
+	exit $$status
+
+test-unit-bank-base-offline: ## Run in-process base Bank tests only (excludes Testcontainers repository tests)
+	@trxdir=$$(mktemp -d) || { echo "mktemp failed for base TRX directory" >&2; exit 1; } ; trap 'rm -rf "$$trxdir"' EXIT ; \
+	dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.Unit/Bank.Tests.Unit.csproj --configuration Release --filter "FullyQualifiedName!~BankRepositoryTests" --logger "trx;LogFileName=bank-base.trx" --results-directory "$$trxdir" ; status=$$? ; \
+	echo "TRX: $$trxdir/bank-base.trx" ; \
+	if ! grep -q '<Counters[^>]*[[:space:]]executed="[1-9][0-9]*"[^>]*>' "$$trxdir/bank-base.trx" 2>/dev/null; then echo "Expected at least one executed test in TRX" >&2; exit 1; fi ; \
+	exit $$status
 
 test-unit-insurance: ## Run insurance claims unit tests only
 	dotnet test demo/mock-apps/dotnet/insurance-claims/tests/InsuranceClaims.Tests.Unit/InsuranceClaims.Tests.Unit.csproj

@@ -1,0 +1,2 @@
+# The verifier pins the exact bytes, including line endings.
+FrozenAppendix.json -text
