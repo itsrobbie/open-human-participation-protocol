@@ -19,9 +19,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Same xUnit/FsCheck versions as Bank.Tests.Unit. System.Security.Cryptography
-         (platform P-256) ships in the shared framework; no new third-party
-         packages are introduced by this offline project. -->
+    <!-- Offline Resolver integration (plan steps 2/5): test-only linked fixture
+         sources, SDK evidence API, ASP.NET TestHost, BouncyCastle Ed25519.
+         Versions match the local cache / repo pins (8.0.0). No runtime project
+         references the OfflineStrictIntegration sources. -->
+    <Compile Include="../../../../../../platform/resolver/tests/OfflineStrictIntegration/StrictResolverFixture.cs" Link="OfflineStrictIntegration/StrictResolverFixture.cs" />
+    <Compile Include="../../../../../../platform/resolver/tests/OfflineStrictIntegration/StrictMarkerMethod.cs" Link="OfflineStrictIntegration/StrictMarkerMethod.cs" />
+    <ProjectReference Include="../../../../../../sdks/dotnet/src/OHPP.Sdk/OHPP.Sdk.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.0" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="xunit" Version="2.9.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.0" />
