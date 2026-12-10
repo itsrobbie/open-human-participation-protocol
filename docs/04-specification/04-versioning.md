@@ -49,9 +49,11 @@ The Resolver checks the `version` field. If it falls outside the supported range
 
 ### Minor version differences
 
-Both sides must ignore unknown fields. If a Requester sends a 1.2 request to a 1.0 Resolver, the 1.0 Resolver processes the fields it knows and ignores the rest. If a 1.0 Requester receives an attestation with fields from 1.2, it ignores what it doesn't recognise.
+For baseline behaviour, both sides ignore unknown fields when ignoring them preserves the signed interpretation and the permission being checked. If a Requester sends a 1.2 request to a 1.0 Resolver, the 1.0 Resolver processes the fields it knows and ignores the rest. If a 1.0 Requester receives an attestation with fields from 1.2, it ignores what it doesn't recognise.
 
-This means:
+An optional field can be ignored only when that preserves signed interpretation and permission. If a field carries critical semantics, such as a requirement the sender depends on for safety, ignoring it changes what was signed or what is permitted, so ignore-unknown does not apply. A future critical field needs refusal on an unknown-field boundary that old peers cannot complete, not a 1.x field, an ignorable header, or a version bump alone. See [Proposals: evidence requirements and strict transport](05-proposals.md#evidence-requirements-and-strict-transport-future-work).
+
+This means, for baseline fields:
 - New optional fields on ParticipationRequest are safe to add in minor versions
 - New optional fields on ParticipationAttestation are safe to add in minor versions
 - Older clients won't break, they just won't use the new fields
@@ -86,6 +88,8 @@ No forward compatibility. A 1.x Resolver cannot process a 2.x request, and vice 
 
 ## Client App type fallback
 
+This fallback applies to baseline display types when a simplified display preserves the meaning of the request.
+
 If a Client App receives a request with a `type` it doesn't recognise (e.g., a 1.0 Client App gets a request using a 1.2 type):
 
 - It should fall back to `text` input
@@ -93,6 +97,8 @@ If a Client App receives a request with a `type` it doesn't recognise (e.g., a 1
 - It should indicate to the user that the display may be simplified
 
 This allows new types to be deployed without requiring all Client Apps to update simultaneously.
+
+The fallback does not extend to critical semantics. If seeing the request as plain text would change what the human is being asked to approve, or would hide a condition the sender requires, the Client App must not silently simplify it. That case belongs to the future critical-field handling in [Proposals](05-proposals.md#evidence-requirements-and-strict-transport-future-work), not to baseline text fallback.
 
 ---
 

@@ -68,6 +68,46 @@ Even if the resolution webhook is adopted, this app-side reconcile remains valua
 
 ---
 
+## Evidence requirements and strict transport (future work)
+
+**Status:** future work. Not part of OHPP 1.0, and not part of the baseline transport. Strict transport and evidence method contracts still need design and review before any peer can require them.
+
+### Why baseline ignore-unknown is not enough
+
+Baseline behaviour ignores unknown fields when ignoring them preserves the signed interpretation and permission. That rule cannot carry a requirement. A field an old peer is allowed to ignore cannot make that peer require evidence, and a new 1.x field, an ignorable header, or a version bump alone has the same problem on a path where unknown fields are dropped and the request is projected again before handling.
+
+A requirement the sender depends on needs a boundary an old peer demonstrably cannot complete: explicit negotiation, separate routing, or mandatory refusal on unknown critical fields. Until that boundary exists, an evidence requirement stated over the baseline transport is a statement the receiving peer may never enforce.
+
+### Capability and policy admission
+
+Under this future work, a Requester states its floor before discovery completes: a policy ID with a version, one profile ID with a version, an ordered list of allowed method IDs with versions, and a nonempty set of required claim IDs. A peer offer counts only after the caller has authenticated it and checked issuer, intended recipient or scope, freshness, and required options under that policy. An offer alone installs no verifier and contributes no verified claim.
+
+Selection is exact. Profile, method, and version must match exactly, in policy order, with the first eligible entry winning. Peer ordering and higher versions confer no priority, and matching never guesses version compatibility. One selected method must cover the whole floor through a locally configured verifier. If no entry qualifies, there is no selection. Selection establishes compatibility only; it proves nothing about the evidence itself.
+
+### Binding
+
+The caller holds exact expected-context bytes defined by the selected profile, with the same meaning for every method the profile permits. The context binds the action snapshot, requester and intended recipient or scope, the caller's policy and floor, a fresh attempt, and expiry. A method checks its authenticated selection, the reviewed action, and the actual decision against that context, using original bytes rather than a reserialised DTO as signing input. The same context meaning across methods is what lets a replacement method be challenged and reviewed at the same or a stronger floor, instead of quietly lowering it.
+
+### Verdict semantics
+
+A method verifier reports one outcome per attempt: `Checked` with source-specific claims, `Invalid`, `Unsupported`, or `Indeterminate` when trusted context is unavailable. From that report the Requester derives a verdict:
+
+- `RequirementsMet` is the only outcome that satisfies the evidence prerequisite. It requires a checked report whose claim IDs cover the entire floor.
+- `RequiredClaimsUnverified` means a valid checked subset was established, with provenance and limits for each claim, but part of the floor remains unverified.
+- `Missing`, `Invalid`, `Unsupported`, and `Indeterminate` carry zero verified claims. A malformed or contradictory report, duplicate or undeclared claims, or claims attached to a non-checked status collapses to `Invalid` with zero claims exposed.
+
+Unverified required claims are always the floor minus the verified IDs. A verdict supplies no selected option, no validity flag for the underlying ceremony, no business allowance, and no inference about identity, comprehension, device posture, or protected presentation. The application still makes its own decision and checks current authority before acting. Verification and acceptance remain separate checks.
+
+### Critical fields
+
+Optional fields can be ignored only when ignoring them preserves signed interpretation and permission. A field that carries critical semantics must be refused by a peer that does not understand it, on a boundary that peer cannot complete. That refusal, plus authenticated capability offers scoped to the caller and operation, is the admission rule this future work needs. Retro-fitting it onto a 1.x ignore-unknown path would silently drop the requirement, so strict traffic needs its own negotiated boundary.
+
+### Current .NET state
+
+The .NET Requester SDK ships a local, in-process slice of this design: callers declare an `EvidenceRequirement`, select a method with `ParticipationEvidence.SelectMethod`, and check original evidence with `ParticipationEvidence.Verify`, reading `VerifiedClaims` and `UnverifiedRequiredClaims` from the result. The slice has no HTTP client, transport adapter, default verifier, plugin loader, or persistence, and a legacy resolution supplies zero evidence claims to it. Method cryptography, strict transport, and Resolver integration are later work. The SDK README shows the local calling pattern.
+
+---
+
 ## Next
 
 - [Message Schemas](01-message-schemas.md)
