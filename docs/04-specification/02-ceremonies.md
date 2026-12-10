@@ -204,6 +204,14 @@ A valid signature proves: the attestation was produced by a device holding the p
 
 It does not prove the identity of the human (that's the provider's responsibility) or that the human carefully considered their decision (that's a UX concern, not a cryptographic one).
 
+### What the current .NET checks establish
+
+The current .NET Requester SDK checks one link in this chain. `VerifyAttestationAsync` fetches the Resolver JWKS, finds the key by `keyId`, and verifies the outer ES256 signature over the SDK's reserialised inner attestation. A pass establishes that the outer signature is valid for that reserialised model under a published Resolver key. It does not, by itself, establish the inner device signature over the original bytes, the human's identity or comprehension, or any evidence claim. Applications still check current authority before acting.
+
+The baseline status answer fields (`selectedOption`, `selectedOptions`, `value`) are status projections the SDK returns alongside the attestation envelope. They are separate from the exact signed inner decision even after the outer signature verifies: the outer check covers the reserialised inner model, while the status fields come from the Resolver's status response, not from the signed bytes. A status field alone is a hint that the Resolver reports a resolution. Treat the signed inner decision as the outcome only after the attestation check above, under your own acceptance rules, and do not read a status projection as a substitute for it. Verification of a signature and acceptance of a decision stay separate decisions: a verified attestation still needs the application's own checks, and an application may decline an outcome even when the signature verifies.
+
+A separate in-process evidence API in the .NET Requester SDK lets a caller declare required claims, select one compatible method, and read verified claims with provenance and limits. That API is local to the SDK process. It is not wired into the baseline transport, status polling, or attestation verification above, and supplies zero claims from a legacy resolution. Only `RequirementsMet` satisfies the evidence prerequisite. A `RequiredClaimsUnverified` result retains the claims the method established and lists the required claims that are still unverified. Claims outside the requirement cannot satisfy a missing required claim. End-to-end strict transport for evidence is future work, described in [Proposals](05-proposals.md#evidence-requirements-and-strict-transport-future-work).
+
 ### Offline verification
 
 If a verifier has previously fetched and cached the JWKS, verification is fully offline. No network calls needed. This makes attestations useful in disconnected environments, legal proceedings, and long-term audit trails.

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using OHPP.Protocol;
 using OHPP.Protocol.Models;
@@ -41,6 +42,77 @@ public sealed class OhppRequesterClientTests
 
         result.Success.Should().BeTrue();
         result.RequestId.Should().Be("request-created");
+    }
+
+    [Fact]
+    public async Task SendRequestAsync_BaselineRequest_PreservesPayloadWrapperAndVersion()
+    {
+        var request = CreateRequest();
+        var expectedPayload = OhppJsonSerialiser.Serialise(request);
+        var capturedRequests = new List<HttpRequestMessage>();
+        var capturedBodies = new List<string>();
+        var handler = new MultiResponseHandler(
+            new Dictionary<string, (string body, HttpStatusCode status)>
+            {
+                ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
+                ["/api/participate"] = ("{\"requestId\":\"request-created\"}", HttpStatusCode.OK)
+            },
+            capturedRequests,
+            capturedBodies);
+        var httpClient = new HttpClient(handler) { BaseAddress = new Uri(ResolverBaseUrl) };
+        var client = new OhppRequesterClient(httpClient, new EndpointDiscovery(httpClient));
+
+        var result = await client.SendRequestAsync(request, ResolverBaseUrl, "app-token");
+
+        result.Success.Should().BeTrue();
+        result.RequestId.Should().Be("request-created");
+
+        var participate = capturedRequests
+            .Single(r => r.RequestUri!.AbsolutePath == "/api/participate");
+        participate.Method.Should().Be(HttpMethod.Post);
+        participate.Headers.Authorization!.Scheme.Should().Be("Bearer");
+        participate.Headers.Authorization.Parameter.Should().Be("app-token");
+
+        var bodyIndex = capturedRequests.IndexOf(participate);
+        var body = capturedBodies[bodyIndex];
+        using var bodyDoc = JsonDocument.Parse(body);
+        bodyDoc.RootElement.EnumerateObject().Select(p => p.Name)
+            .Should().BeEquivalentTo("payload");
+        var payload = bodyDoc.RootElement.GetProperty("payload").GetString();
+        payload.Should().Be(expectedPayload);
+
+        using var payloadDoc = JsonDocument.Parse(payload!);
+        var payloadRoot = payloadDoc.RootElement;
+        payloadRoot.GetProperty("version").GetString().Should().Be("1.0");
+        payloadRoot.GetProperty("version").GetString().Should().Be(ProtocolConstants.Version);
+        payloadRoot.GetProperty("id").GetString().Should().Be(request.Id);
+        payloadRoot.GetProperty("requester").GetProperty("appId").GetString().Should().Be("requester.test");
+        payloadRoot.GetProperty("validation").GetProperty("userId").GetString().Should().Be("demo-user");
+        payloadRoot.GetProperty("action").GetProperty("summary").GetString().Should().Be("Test request");
+        payloadRoot.GetProperty("type").GetString().Should().Be("text");
+
+        // Zero evidence members anywhere on the baseline wire body or payload.
+        var evidenceNames = new[] { "evidence", "evidenceRequirement", "evidenceMethod", "verifiedClaims", "requiredClaims", "allowedMethods", "policy", "profile" };
+        foreach (var name in evidenceNames)
+        {
+            bodyDoc.RootElement.TryGetProperty(name, out _).Should().BeFalse($"body must not carry '{name}'");
+            payloadRoot.TryGetProperty(name, out _).Should().BeFalse($"payload must not carry '{name}'");
+        }
+
+        // No evidence submission overload or conversion to the baseline transport.
+        var sendParameters = typeof(IOhppRequesterClient).GetMethods()
+            .Where(m => m.Name == "SendRequestAsync")
+            .Should().ContainSingle()
+            .Which.GetParameters().Select(p => p.ParameterType).ToArray();
+        sendParameters.Should().Equal(
+            typeof(ParticipationRequest), typeof(string), typeof(string), typeof(CancellationToken));
+        typeof(ParticipationRequest).GetProperties()
+            .Select(p => p.Name)
+            .Should().NotContain(name => name.Contains("evidence", StringComparison.OrdinalIgnoreCase));
+        typeof(OHPP.Sdk.OhppRequesterClient).GetMethods()
+            .Where(m => m.IsPublic && m.DeclaringType == typeof(OHPP.Sdk.OhppRequesterClient))
+            .Select(m => m.Name)
+            .Should().NotContain(name => name.Contains("Evidence", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -491,24 +563,44 @@ public sealed class OhppRequesterClientTests
     private sealed class MultiResponseHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, (string body, HttpStatusCode status)> _responses;
+        private readonly List<HttpRequestMessage>? _capturedRequests;
+        private readonly List<string>? _capturedBodies;
 
         public MultiResponseHandler(Dictionary<string, (string body, HttpStatusCode status)> responses)
         {
             _responses = responses;
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public MultiResponseHandler(
+            Dictionary<string, (string body, HttpStatusCode status)> responses,
+            List<HttpRequestMessage> capturedRequests,
+            List<string> capturedBodies)
         {
+            _responses = responses;
+            _capturedRequests = capturedRequests;
+            _capturedBodies = capturedBodies;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (_capturedRequests is not null && _capturedBodies is not null)
+            {
+                _capturedRequests.Add(request);
+                _capturedBodies.Add(request.Content is null
+                    ? string.Empty
+                    : await request.Content.ReadAsStringAsync(cancellationToken));
+            }
+
             var path = request.RequestUri!.AbsolutePath;
             if (_responses.TryGetValue(path, out var response))
             {
-                return Task.FromResult(new HttpResponseMessage(response.status)
+                return new HttpResponseMessage(response.status)
                 {
                     Content = new StringContent(response.body, Encoding.UTF8, "application/json")
-                });
+                };
             }
 
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
     }
 }
