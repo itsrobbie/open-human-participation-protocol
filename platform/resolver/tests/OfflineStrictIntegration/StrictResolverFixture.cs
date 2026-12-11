@@ -289,6 +289,38 @@ public sealed class StrictResolverState
     public string ProducerPrincipal = "fixture-attester";
     public int ProducerRevision = 1;
     public HashSet<string> ProducerGrants = new(StringComparer.Ordinal) { "submit" };
+    // Payment producer assignment (held local record, separate from the proof
+    // signer key): covers the FULL Ref (requester via stored operation,
+    // resolver/origin/scope/target/generation/operation/attempt), the proof
+    // producer identity and the channel credential identity/revision, plus
+    // the grant revision and active interval on the fixture clock.
+    public sealed record PaymentProducerAssignment(
+        string Principal, string Kid, long Epoch, string Grant,
+        string Scope, string Target, long Generation, string OperationId, string Attempt, string Origin,
+        string ChannelKid, long ChannelRevision, long GrantRevision,
+        long ValidFrom, long ValidUntil);
+    public PaymentProducerAssignment? PaymentProducer;
+    // QA fix 2b (#2): independent fixture producer channel authentication.
+    // A separate transport key/credential (own kid/principal/revision/submit
+    // limit), provisioned locally and resolved at ingress BEFORE any proof
+    // field is used. The proof JWS kid only participates in proof
+    // verification. No caller-made channel record exists.
+    public const string PaymentChannelKid = "bank-frame-producer-channel-1";
+    public const string PaymentChannelPrincipal = "fixture-bank-producer-channel";
+    public const long PaymentChannelRevision = 1L;
+    public const string PaymentChannelSubmitPurpose = "ohpp.test-bank-v5-frame.1.submit";
+    public sealed record ProducerChannelCredential(string Kid, byte[] Pub32, string Principal, long Revision, long SubmitLimit);
+    public Dictionary<string, ProducerChannelCredential> ProducerChannelCredentials = new(StringComparer.Ordinal);
+    // Live scoped submit grant for the exact saved assignment: channel,
+    // profile/method, proof key, interval and revision. Revocation or
+    // replacement takes ResolverState.Gate and is checked at every submit,
+    // including duplicates.
+    public sealed record ProducerSubmitGrant(
+        string ChannelKid, string Principal,
+        string ProfileId, long ProfileVersion, string MethodId, long MethodVersion,
+        string ProofKid, long ProofEpoch, long ChannelRevision,
+        string Grant, long ValidFrom, long ValidUntil, long Revision, bool Active);
+    public ProducerSubmitGrant? PaymentSubmitGrant;
     public bool CapabilityKnown = true;
     public List<string> OfferedMethods = new() { "ohpp.test-signed-review" };
     // Pinned admitted tuple (ST-01/ST-02): wrong values return E05 before lookup.
@@ -299,6 +331,20 @@ public sealed class StrictResolverState
     public long AdmittedGeneration = 1;
     public string AdmittedPolicyId = "fixture-policy";
     public long AdmittedPolicyVersion = 1;
+    // Unit1 test registration hook: fixture-only deletable registry keyed by
+    // method id. Generic fixture never interprets payment schema beyond this.
+    public Dictionary<string, PaymentRegistration> PaymentMethods = new(StringComparer.Ordinal);
+    public sealed class PaymentRegistration
+    {
+        public required string Kid;
+        public required byte[] ProducerPub;
+        public required string ProducerPrincipal;
+        public required long ProducerEpoch;
+        public required string ScopedGrant;
+        public required Func<StoredOperation, byte[], long, string> VerifyForStored;
+        public required Func<byte[], Dictionary<string, object?>?> Parse;
+        public required Func<byte[], string?> KidOf;
+    }
     public string AdmittedProfileId = "ohpp.strict-decision";
     public long AdmittedProfileVersion = 1;
     public string AdmittedActionTypeId = "ohpp.test-marker";
@@ -322,6 +368,25 @@ public sealed class StrictResolverState
         public long Opened, Until, Closed;
         public string? ProducerKid;
         public long AcceptedClosedNote;
+        public byte[]? HeldIntentBytes;
+        public Dictionary<string, object?>? HeldAttempt;
+        // Pinned at Open: exact producer assignment snapshot for this attempt.
+        public PaymentProducerAssignment? ProducerAssignment;
+        // QA fix 2b (#2): immutable copies pinned at first payment Open: the
+        // exact full-Ref assignment, proof trust, channel credential and the
+        // grant revision. Submission intersects the authenticated credential
+        // with the CURRENT live grant for this exact saved assignment.
+        public PaymentProducerAssignment? PinnedAssignment;
+        public byte[]? PinnedProofPub;
+        public ProducerChannelCredential? PinnedChannelCredential;
+        // QA fix 3 (#2): owned immutable copies pinned at Open (bytes +
+        // full grant tuple). Live arrays/records are never consulted for
+        // equality; rotation under the same kid/revision still refuses.
+        public byte[]? PinnedChannelPub;
+        public string? PinnedGrantChannelKid; public string? PinnedGrantPrincipal;
+        public string? PinnedGrantProfileId; public long PinnedGrantProfileVersion;
+        public string? PinnedGrantMethodId; public long PinnedGrantMethodVersion;
+        public long PinnedGrantRevision;
     }
 
     public static string OpKey(string requester, string opId) => requester + "|" + opId;
@@ -566,7 +631,15 @@ public static class StrictResolverEndpoints
         // Admitted selectors: exact policy/profile/action-type pins (unsupported -> E11).
         {
             var at = opEl.GetProperty("actionType"); var pol = opEl.GetProperty("policy"); var prof = opEl.GetProperty("profile");
-            if (S(at, "id") != st.AdmittedActionTypeId || at.GetProperty("version").GetInt64() != st.AdmittedActionTypeVersion
+            bool isPayment = S(at, "id") == "ohpp.test-bank-intent";
+            if (isPayment)
+            {
+                if (at.GetProperty("version").GetInt64() != 1L
+                    || S(prof, "id") != "ohpp.test-bank-payment" || prof.GetProperty("version").GetInt64() != 1L
+                    || S(pol, "id") != st.AdmittedPolicyId || pol.GetProperty("version").GetInt64() != st.AdmittedPolicyVersion)
+                { SignedErrorSync(ctx, st, "E11", 422, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+            }
+            else if (S(at, "id") != st.AdmittedActionTypeId || at.GetProperty("version").GetInt64() != st.AdmittedActionTypeVersion
                 || S(pol, "id") != st.AdmittedPolicyId || pol.GetProperty("version").GetInt64() != st.AdmittedPolicyVersion
                 || S(prof, "id") != st.AdmittedProfileId || prof.GetProperty("version").GetInt64() != st.AdmittedProfileVersion)
             { SignedErrorSync(ctx, st, "E11", 422, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
@@ -581,7 +654,11 @@ public static class StrictResolverEndpoints
             ["requester"] = S(opEl, "requester"), ["resolver"] = S(opEl, "resolver"), ["origin"] = S(opEl, "origin"),
             ["scope"] = S(opEl, "scope"), ["target"] = S(opEl, "target"), ["generation"] = L(opEl, "generation"),
             ["operation"] = opId, ["attempt"] = attempt };
-        var methodsArr = st.OfferedMethods.Select(m => (object?)new Dictionary<string, object?> { ["id"] = m, ["version"] = 1L }).ToArray();
+        var offeredForOp = S(opEl.GetProperty("actionType"), "id") == "ohpp.test-bank-intent" ? new[] { "ohpp.test-bank-v5-frame" } : st.OfferedMethods.ToArray();
+        if (S(opEl.GetProperty("actionType"), "id") == "ohpp.test-bank-intent"
+            && !st.PaymentMethods.ContainsKey("ohpp.test-bank-v5-frame"))
+        { SignedErrorSync(ctx, st, "E11", 422, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+        var methodsArr = offeredForOp.Select(m => (object?)new Dictionary<string, object?> { ["id"] = m, ["version"] = 1L }).ToArray();
         var offerDict = new Dictionary<string, object?> { ["v"] = 1L, ["ref"] = refDict, ["commit"] = commit, ["issued"] = issued, ["until"] = until, ["methods"] = methodsArr };
         var offerBody = StrictJson.Jcs(offerDict);
         st.Operations[key] = new StrictResolverState.StoredOperation {
@@ -633,10 +710,68 @@ public static class StrictResolverEndpoints
         var methodEl = root.GetProperty("method");
         string mid; long mver;
         try { mid = S(methodEl, "id"); mver = methodEl.GetProperty("version").GetInt64(); } catch { SignedErrorSync(ctx, st, "E03", 400, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
-        if (!st.OfferedMethods.Contains(mid, StringComparer.Ordinal) || mver != st.OfferedMethodVersion)
+        bool isPaymentStored = stored.Operation.TryGetValue("actionType", out var _atObj) && _atObj is Dictionary<string, object?> _atd && (string)_atd["id"]! == "ohpp.test-bank-intent";
+        var offeredNow = isPaymentStored ? new[] { "ohpp.test-bank-v5-frame" } : st.OfferedMethods.ToArray();
+        if (!offeredNow.Contains(mid, StringComparer.Ordinal) || mver != st.OfferedMethodVersion)
         { SignedErrorSync(ctx, st, "E11", 422, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
-        // Producer grant must be present/active for fixture
-        if (!st.ProducerGrants.Contains("submit", StringComparer.Ordinal)) { SignedErrorSync(ctx, st, "E08", 409, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+        // Producer grant must be present/active for fixture (payment uses its own enrolled producer)
+        if (isPaymentStored)
+        {
+            if (!st.PaymentMethods.TryGetValue(mid, out var _reg) || _reg == null) { SignedErrorSync(ctx, st, "E11", 422, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+            // QA fix 2b (#2): the exact canonical operation must match the
+            // saved Offer, and the held assignment + live scoped grant must
+            // cover the full Ref (scope/target/generation/origin/operation/
+            // attempt against the stored operation), selected profile/method,
+            // producer principal/key and channel credential, grant revision
+            // and active interval, before the first payment Open.
+            bool opMatch;
+            try
+            {
+                var liveOpCommit = StrictJson.Commitment("ohpp.strict.1.operation", StrictJson.Jcs(StrictJson.Obj(opEl)));
+                opMatch = string.Equals(liveOpCommit, stored.Commit, StringComparison.Ordinal);
+            }
+            catch { opMatch = false; }
+            if (!opMatch) { SignedErrorSync(ctx, st, "E06", 409, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+            var pa = st.PaymentProducer; var pg = st.PaymentSubmitGrant;
+            var storedProfile = stored.Operation.TryGetValue("profile", out var profObj) ? profObj as Dictionary<string, object?> : null;
+            bool assignOk = pa != null && pg != null
+                && string.Equals(pa.Principal, _reg.ProducerPrincipal, StringComparison.Ordinal)
+                && string.Equals(pa.Kid, _reg.Kid, StringComparison.Ordinal)
+                && pa.Epoch == _reg.ProducerEpoch
+                && string.Equals(pa.Grant, _reg.ScopedGrant, StringComparison.Ordinal)
+                && string.Equals(pa.OperationId, opId, StringComparison.Ordinal)
+                && string.Equals(pa.Attempt, attempt, StringComparison.Ordinal)
+                && string.Equals(pa.Scope, (string)stored.Operation["scope"]!, StringComparison.Ordinal)
+                && string.Equals(pa.Target, (string)stored.Operation["target"]!, StringComparison.Ordinal)
+                && pa.Generation == (long)stored.Operation["generation"]!
+                && string.Equals(pa.Origin, (string)stored.Operation["origin"]!, StringComparison.Ordinal)
+                && string.Equals(pa.ChannelKid, StrictResolverState.PaymentChannelKid, StringComparison.Ordinal)
+                && pa.ChannelRevision == StrictResolverState.PaymentChannelRevision
+                && pa.GrantRevision == pg.Revision
+                && pg.Active && now >= pg.ValidFrom && now < pg.ValidUntil
+                && now >= pa.ValidFrom && now < pa.ValidUntil
+                && string.Equals(pg.ChannelKid, StrictResolverState.PaymentChannelKid, StringComparison.Ordinal)
+                && string.Equals(pg.Principal, StrictResolverState.PaymentChannelPrincipal, StringComparison.Ordinal)
+                && pg.ChannelRevision == StrictResolverState.PaymentChannelRevision
+                && string.Equals(pg.ProofKid, _reg.Kid, StringComparison.Ordinal)
+                && pg.ProofEpoch == _reg.ProducerEpoch
+                && string.Equals(pg.Grant, _reg.ScopedGrant, StringComparison.Ordinal)
+                && storedProfile != null
+                && string.Equals((string)storedProfile["id"]!, pg.ProfileId, StringComparison.Ordinal)
+                && (long)storedProfile["version"]! == pg.ProfileVersion
+                && string.Equals(pg.MethodId, mid, StringComparison.Ordinal)
+                && pg.MethodVersion == mver;
+            bool chanOk = false;
+            if (assignOk && pa != null && pg != null
+                && st.ProducerChannelCredentials.TryGetValue(pa.ChannelKid, out var chanCred)
+                && chanCred != null
+                && string.Equals(chanCred.Principal, pg.Principal, StringComparison.Ordinal)
+                && chanCred.Revision == pg.ChannelRevision
+                && chanCred.SubmitLimit >= 1)
+                chanOk = true;
+            if (!assignOk || !chanOk) { SignedErrorSync(ctx, st, "E08", 409, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+        }
+        else if (!st.ProducerGrants.Contains("submit", StringComparer.Ordinal)) { SignedErrorSync(ctx, st, "E08", 409, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
         // Action commitment before grammar (grammar owned by marker method; fixture checks commitment equality with operation)
         byte[] actionBytes;
         try { actionBytes = StrictJson.B64uDecodeStrict(S(root, "action")); if (actionBytes.Length < 1 || actionBytes.Length > 32768) throw new StrictJson.CanonException("action bound"); }
@@ -644,9 +779,12 @@ public static class StrictResolverEndpoints
         var actionCommit = StrictJson.Commitment("ohpp.strict.1.action", actionBytes);
         var storedAction = (string)stored.Operation["action"]!;
         if (!string.Equals(actionCommit, storedAction, StringComparison.Ordinal)) { SignedErrorSync(ctx, st, "E06", 409, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
-        // Grammar: exact marker action JCS {kind,name,value}
-        try { StrictMarkerMethod.ValidateMarkerAction(actionBytes); }
-        catch { SignedErrorSync(ctx, st, "E03", 400, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+        // Grammar: marker JCS for marker path; payment action is the exact Intent bytes (no generic grammar)
+        if (!isPaymentStored)
+        {
+            try { StrictMarkerMethod.ValidateMarkerAction(actionBytes); }
+            catch { SignedErrorSync(ctx, st, "E03", 400, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX); return; }
+        }
         // Commit Open before snapshot
         long opened = now;
         long deadline = (long)stored.Operation["deadline"]!;
@@ -655,7 +793,25 @@ public static class StrictResolverEndpoints
         var refDict = BuildRef(stored, attempt);
         var bindingPre = new Dictionary<string, object?> { ["v"] = 1L, ["ref"] = refDict, ["commit"] = stored.Commit, ["offer"] = offerDigest, ["open"] = openIdentity, ["method"] = new Dictionary<string, object?> { ["id"] = mid, ["version"] = mver }, ["opened"] = opened, ["until"] = until };
         var binding = StrictJson.Commitment("ohpp.strict.1.binding", StrictJson.Jcs(bindingPre));
-        stored.OpenBody = body.ToArray(); stored.AttemptId = attempt; stored.MethodId = mid; stored.MethodVersion = (int)mver; stored.ProducerKid = StrictMarkerMethod.ProducerKid;
+        stored.OpenBody = body.ToArray(); stored.AttemptId = attempt; stored.MethodId = mid; stored.MethodVersion = (int)mver; stored.ProducerKid = isPaymentStored ? st.PaymentMethods[mid].Kid : StrictMarkerMethod.ProducerKid;
+        if (isPaymentStored)
+        {
+            stored.ProducerAssignment = st.PaymentProducer;
+            stored.PinnedAssignment = st.PaymentProducer;
+            stored.PinnedProofPub = st.PaymentMethods[mid].ProducerPub.ToArray();
+            StrictResolverState.ProducerChannelCredential? pinnedChan = null;
+            if (st.PaymentProducer != null)
+                st.ProducerChannelCredentials.TryGetValue(st.PaymentProducer.ChannelKid, out pinnedChan);
+            stored.PinnedChannelCredential = pinnedChan;
+            stored.PinnedChannelPub = pinnedChan?.Pub32?.ToArray();
+            stored.PinnedGrantChannelKid = st.PaymentSubmitGrant!.ChannelKid;
+            stored.PinnedGrantPrincipal = st.PaymentSubmitGrant!.Principal;
+            stored.PinnedGrantProfileId = st.PaymentSubmitGrant!.ProfileId;
+            stored.PinnedGrantProfileVersion = st.PaymentSubmitGrant!.ProfileVersion;
+            stored.PinnedGrantMethodId = st.PaymentSubmitGrant!.MethodId;
+            stored.PinnedGrantMethodVersion = st.PaymentSubmitGrant!.MethodVersion;
+            stored.PinnedGrantRevision = st.PaymentSubmitGrant!.Revision;
+        }
         stored.Binding = binding; stored.Opened = opened; stored.Until = until; stored.State = "pending";
         WriteStateSync(ctx, st, stored, targetUri, digestB64, sigInput, sigHdr, exchange, reqC, reqX);
     }
@@ -708,15 +864,189 @@ public static class StrictResolverEndpoints
     }
 
     // ---- provider submission: Resolver resolves pinned producer key/principal itself ----
+    // QA fix 2b (#2): payment submissions authenticate the producer CHANNEL
+    // first. The caller signs a shared canonical preimage (fixture-only
+    // submit purpose, channel kid, commitment to the exact proof bytes)
+    // under a separate channel key; ingress bounds/copies the proof, resolves
+    // the credential from local trust and verifies the channel signature
+    // BEFORE any proof field is used. The JWS kid only participates in proof
+    // verification. The legacy marker path (SubmitProof(st, proofBytes))
+    // is preserved; it fail-closes for payment proofs.
+    public static byte[] PaymentChannelPreimage(string channelKid, byte[] proofBytes)
+        => StrictJson.Jcs(new Dictionary<string, object?> {
+            ["purpose"] = StrictResolverState.PaymentChannelSubmitPurpose,
+            ["channelKid"] = channelKid,
+            ["proofCommit"] = StrictJson.Commitment("ohpp.strict.1.proof", proofBytes) });
+
     public static string SubmitProof(StrictResolverState st, byte[] proofBytes)
     {
+        // Legacy loader: marker proofs only. Payment proofs fail closed here.
         lock (st.Gate)
         {
+            var sTry = Encoding.ASCII.GetString(proofBytes);
+            var partsTry = sTry.Split('.');
+            if (partsTry.Length == 3)
+            {
+                try
+                {
+                    var hb = StrictJson.B64uDecodeStrict(partsTry[0]);
+                    using var hd = JsonDocument.Parse(hb);
+                    var typ = hd.RootElement.TryGetProperty("typ", out var tp) ? tp.GetString() : null;
+                    if (typ == "ohpp.test-bank-v5-frame.v1") return "E08";
+                }
+                catch { return "E06"; }
+            }
+            return SubmitMarkerProof(st, proofBytes);
+        }
+    }
+
+    // Typed envelope gate for submitted proofs: binding, method{id,version}
+    // and the ref fields stay unindexed until each lookup field exists with
+    // the expected type. Malformed shapes refuse with the caller's E06.
+    static bool HasProofEnvelopeShape(Dictionary<string, object?> parsed)
+    {
+        if (!parsed.TryGetValue("binding", out var bindingObj) || bindingObj is not string) return false;
+        if (!parsed.TryGetValue("method", out var methodObj) || methodObj is not Dictionary<string, object?> method) return false;
+        if (!method.TryGetValue("id", out var methodIdObj) || methodIdObj is not string) return false;
+        if (!method.TryGetValue("version", out var methodVerObj) || methodVerObj is not long) return false;
+        if (!parsed.TryGetValue("ref", out var refObj) || refObj is not Dictionary<string, object?> refr) return false;
+        foreach (var f in new[] { "requester", "resolver", "origin", "scope", "target", "operation", "attempt" })
+            if (!refr.TryGetValue(f, out var fieldObj) || fieldObj is not string) return false;
+        if (!refr.TryGetValue("generation", out var genObj) || genObj is not long) return false;
+        return true;
+    }
+
+    public static string SubmitPaymentProof(StrictResolverState st, string channelKid, byte[] channelSignature, byte[] proofBytes)
+    {
+        // Bound and copy ingress bytes before any use.
+        if (proofBytes == null || proofBytes.Length < 1 || proofBytes.Length > 131072) return "E06";
+        var proofCopy = proofBytes.ToArray();
+        if (channelSignature == null || channelSignature.Length != 64) return "E08";
+        lock (st.Gate)
+        {
+            // 1) Channel authentication BEFORE proof parsing: resolve the
+            // credential from local trust, require the submit purpose limit
+            // and verify the genuine channel signature over the exact
+            // preimage (purpose + channel kid + exact proof commitment).
+            if (channelKid == null || !st.ProducerChannelCredentials.TryGetValue(channelKid, out var cred) || cred == null)
+                return "E08";
+            if (cred.SubmitLimit < 1) return "E08";
+            var preimage = PaymentChannelPreimage(channelKid, proofCopy);
+            if (!StrictEd25519.VerifyStrict(cred.Pub32, preimage, channelSignature)) return "E08";
+
+            // 2) Payment dispatch by proof typ (test-only hook registration).
+            var sTry = Encoding.ASCII.GetString(proofCopy);
+            var partsTry = sTry.Split('.');
+            if (partsTry.Length != 3) return "E06";
+            string? mid = null;
+            try
+            {
+                var hb = StrictJson.B64uDecodeStrict(partsTry[0]);
+                using var hd = JsonDocument.Parse(hb);
+                var typ = hd.RootElement.TryGetProperty("typ", out var tp) ? tp.GetString() : null;
+                mid = typ == "ohpp.test-bank-v5-frame.v1" ? "ohpp.test-bank-v5-frame" : null;
+            }
+            catch { return "E06"; }
+            if (mid == null || !st.PaymentMethods.TryGetValue(mid, out var reg) || reg == null) return "E06";
+
+            var parsedP = reg.Parse(proofCopy);
+            if (parsedP == null) return "E06";
+            var kidP = reg.KidOf(proofCopy);
+            if (kidP == null || !string.Equals(kidP, reg.Kid, StringComparison.Ordinal)) return "E06";
+            if (!HasProofEnvelopeShape(parsedP)) return "E06";
+
+            // Use the binding only to LOCATE the stored Open, then match the
+            // full proof Ref/method to that Open and intersect the
+            // authenticated credential with the CURRENT live grant for the
+            // exact saved assignment (active + revision at submission,
+            // including duplicates).
+            var bindingP = (string)parsedP["binding"]!;
+            StrictResolverState.StoredOperation? storedP = null;
+            foreach (var sv in st.Operations.Values) if (sv.Binding == bindingP) { storedP = sv; break; }
+            if (storedP == null) return "E05";
+            var methodP = parsedP["method"] as Dictionary<string, object?>;
+            var refP = parsedP["ref"] as Dictionary<string, object?>;
+            var pa = storedP.PinnedAssignment;
+            var pc = storedP.PinnedChannelCredential;
+            var pg = st.PaymentSubmitGrant;
+            long nowP = st.Clock.Now;
+            bool refOk = methodP != null && refP != null && pa != null && pc != null
+                && string.Equals((string)methodP["id"]!, mid, StringComparison.Ordinal)
+                && (long)methodP["version"]! == 1L
+                && string.Equals((string)refP["requester"]!, (string)storedP.Operation["requester"]!, StringComparison.Ordinal)
+                && string.Equals((string)refP["resolver"]!, (string)storedP.Operation["resolver"]!, StringComparison.Ordinal)
+                && string.Equals((string)refP["origin"]!, (string)storedP.Operation["origin"]!, StringComparison.Ordinal)
+                && string.Equals((string)refP["scope"]!, (string)storedP.Operation["scope"]!, StringComparison.Ordinal)
+                && string.Equals((string)refP["target"]!, (string)storedP.Operation["target"]!, StringComparison.Ordinal)
+                && (long)refP["generation"]! == (long)storedP.Operation["generation"]!
+                && string.Equals((string)refP["operation"]!, storedP.AttemptId != null ? (string)storedP.Operation["id"]! : "", StringComparison.Ordinal)
+                && string.Equals((string)refP["attempt"]!, storedP.AttemptId ?? "", StringComparison.Ordinal)
+                && string.Equals(pa.Scope, (string)refP["scope"]!, StringComparison.Ordinal)
+                && string.Equals(pa.Target, (string)refP["target"]!, StringComparison.Ordinal)
+                && pa.Generation == (long)refP["generation"]!
+                && string.Equals(pa.Origin, (string)refP["origin"]!, StringComparison.Ordinal)
+                && string.Equals(pa.OperationId, (string)refP["operation"]!, StringComparison.Ordinal)
+                && string.Equals(pa.Attempt, (string)refP["attempt"]!, StringComparison.Ordinal)
+                && string.Equals(pa.Principal, reg.ProducerPrincipal, StringComparison.Ordinal)
+                && string.Equals(pa.Kid, reg.Kid, StringComparison.Ordinal)
+                && pa.Epoch == reg.ProducerEpoch
+                && string.Equals(pa.Grant, reg.ScopedGrant, StringComparison.Ordinal)
+                && string.Equals(pc.Kid, channelKid, StringComparison.Ordinal)
+                && string.Equals(pc.Kid, cred.Kid, StringComparison.Ordinal)
+                && string.Equals(pc.Principal, cred.Principal, StringComparison.Ordinal)
+                && pc.Revision == cred.Revision
+                && storedP.PinnedChannelPub != null
+                && storedP.PinnedChannelPub.Length == cred.Pub32.Length
+                && storedP.PinnedChannelPub.AsSpan().SequenceEqual(cred.Pub32)
+                && storedP.PinnedProofPub != null
+                && storedP.PinnedProofPub.AsSpan().SequenceEqual(reg.ProducerPub);
+            if (!refOk) return "E08";
+            bool grantOk = pg != null && pg.Active
+                && nowP >= pg.ValidFrom && nowP < pg.ValidUntil
+                && pg.Revision == storedP.PinnedGrantRevision
+                && pg.Revision == pa!.GrantRevision
+                && string.Equals(pg.ChannelKid, cred.Kid, StringComparison.Ordinal)
+                && string.Equals(pg.Principal, cred.Principal, StringComparison.Ordinal)
+                && pg.ChannelRevision == cred.Revision
+                && string.Equals(pg.ProofKid, reg.Kid, StringComparison.Ordinal)
+                && pg.ProofEpoch == reg.ProducerEpoch
+                && string.Equals(pg.Grant, reg.ScopedGrant, StringComparison.Ordinal)
+                && string.Equals(pg.MethodId, mid, StringComparison.Ordinal)
+                && pg.MethodVersion == 1L
+                && string.Equals(pg.ProfileId, storedP.PinnedGrantProfileId, StringComparison.Ordinal)
+                && pg.ProfileVersion == storedP.PinnedGrantProfileVersion
+                && string.Equals(pg.MethodId, storedP.PinnedGrantMethodId, StringComparison.Ordinal)
+                && pg.MethodVersion == storedP.PinnedGrantMethodVersion
+                && string.Equals(pg.ChannelKid, storedP.PinnedGrantChannelKid, StringComparison.Ordinal)
+                && string.Equals(pg.Principal, storedP.PinnedGrantPrincipal, StringComparison.Ordinal)
+                && nowP >= pa!.ValidFrom && nowP < pa.ValidUntil;
+            if (!grantOk) return "E08";
+
+            if (storedP.State == "recorded")
+            {
+                var accP = storedP.Closed;
+                var dupP = reg.VerifyForStored(storedP, proofCopy, accP);
+                if (dupP != "ok") return dupP;
+                if (storedP.ProofBytes != null && storedP.ProofBytes.AsSpan().SequenceEqual(proofCopy)) return "recorded";
+                return "E06";
+            }
+            if (storedP.State == "cancelled") return "E10";
+            if (nowP >= storedP.Until || storedP.State != "pending") return storedP.State == "pending" ? "E07" : "E10";
+            var verdictP = reg.VerifyForStored(storedP, proofCopy, nowP);
+            if (verdictP != "ok") return verdictP;
+            var decisionP = (string)parsedP["decision"]!;
+            storedP.State = "recorded"; storedP.Decision = decisionP; storedP.ProofBytes = proofCopy.ToArray();
+            storedP.ProofCommit = StrictJson.Commitment("ohpp.strict.1.proof", proofCopy);
+            storedP.Closed = nowP; storedP.ProducerKid = kidP;
+            return "recorded";
+        }
+    }
+
+
+    static string SubmitMarkerProof(StrictResolverState st, byte[] proofBytes)
+    {
             var parsed = StrictMarkerMethod.ParseProof(proofBytes);
             if (parsed == null) return "E06";
-            // Authenticated submitter relationship: proof kid must resolve in Resolver-owned
-            // producer configuration to the pinned principal with submit grant. Caller
-            // supplies bytes only; key/principal are never caller-supplied.
             var kid = StrictMarkerMethod.ProofKidOrNull(proofBytes);
             if (kid == null) return "E06";
             if (!st.ProducerKeys.TryGetValue(kid, out var pinnedPub)) return "E06";
@@ -724,14 +1054,11 @@ public static class StrictResolverEndpoints
             if (!string.Equals(st.ProducerPrincipal, StrictMarkerMethod.ProducerPrincipal, StringComparison.Ordinal)) return "E08";
             var binding = (string)parsed["binding"]!;
             StrictResolverState.StoredOperation? stored = null;
-            foreach (var s in st.Operations.Values) if (s.Binding == binding) { stored = s; break; }
+            foreach (var sv in st.Operations.Values) if (sv.Binding == binding) { stored = sv; break; }
             if (stored == null) return "E05";
-            // Attempt must be pinned to this producer (assignment recorded at Open).
             if (stored.ProducerKid != null && !string.Equals(stored.ProducerKid, kid, StringComparison.Ordinal)) return "E05";
             if (stored.State == "recorded")
             {
-                // Duplicate branch scoped to the pinned producer: verify cryptographically
-                // under the pinned key before acknowledging an exact duplicate.
                 var dupVerdict = StrictMarkerMethod.VerifyProofForResolver(st, stored, proofBytes, pinnedPub);
                 if (dupVerdict != "ok") return dupVerdict;
                 if (stored.ProofBytes != null && stored.ProofBytes.AsSpan().SequenceEqual(proofBytes)) return "recorded";
@@ -748,7 +1075,6 @@ public static class StrictResolverEndpoints
             stored.ProofCommit = StrictJson.Commitment("ohpp.strict.1.proof", proofBytes);
             stored.Closed = now; stored.ProducerKid = kid;
             return "recorded";
-        }
     }
 
     static bool TryParseSigInput(string s, out long created, out long expires, out string keyid, out string tag, out string alg)
