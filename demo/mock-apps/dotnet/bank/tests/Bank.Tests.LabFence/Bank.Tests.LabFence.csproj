@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Inert PostgreSQL fence feasibility slice (corrected runtime contract
+         section 5, posting-disabled gate). Test-only storage proof against a
+         dedicated disposable Testcontainers instance: no reference from
+         Bank.sln or any runtime project, no product routing, no posting.
+         The next integration slice binds the real Resolver/Bank composition
+         to these same role/schema names; nothing here proves that yet. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.0" />
+    <PackageReference Include="Npgsql" Version="8.0.3" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="3.7.0" />
+  </ItemGroup>
+
+</Project>

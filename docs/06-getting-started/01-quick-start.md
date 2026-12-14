@@ -39,8 +39,7 @@ The full set of services `make dev` starts:
 
 Every service-to-service hop runs over HTTPS/TLS in dev using a local Certificate Authority
 (step-ca), and each service streams logs, traces, and metrics into Grafana via OpenTelemetry.
-See `platform/observability/README.md` for the observability stack and the go-live guide at
-`aidlc-docs/construction/u7.1-dev-infrastructure-parity/go-live/` for the dev-vs-prod model.
+See [the observability guide](../../platform/observability/README.md) for setup.
 
 ### What to try
 
@@ -49,7 +48,7 @@ See `platform/observability/README.md` for the observability stack and the go-li
 3. Register a user and device via the Portal at http://localhost:3000.
 4. Connect the Bank to OHPP from its Settings page.
 5. Make another payment. This time it waits for your approval.
-6. For terminal testing, run `make cli` and follow the setup and response prompts. This is a development simulator, not the planned mobile Client App.
+6. For terminal testing, run `make cli` and follow the setup and response prompts. The CLI simulates an attester during development.
 7. In a development stack, open Protocol Lab from Portal to create, resolve, and inspect all seven request types in the browser. The Lab is disabled by default in unconfigured and production builds.
 
 ---
@@ -65,7 +64,7 @@ See `platform/observability/README.md` for the observability stack and the go-li
 | `/demo/client-cli/` | Development CLI attester simulator (.NET 8) |
 | `/demo/mock-apps/dotnet/bank/` | Demo bank app with OHPP-enabled payments (.NET 8) |
 | `/demo/mock-apps/dotnet/insurance-claims/` | Demo insurance claims app with OHPP decisions (.NET 8) |
-| `/docker-compose.yml` | One-command demo orchestration |
+| `/docker-compose.backing.yml` and `/docker-compose.apps.yml` | One-command demo orchestration |
 
 ---
 

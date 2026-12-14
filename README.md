@@ -116,9 +116,8 @@ publish to your normal `localhost` and open in your usual browser. CI runs the
 Flutter checks inside this same image, so "passes locally" and "passes in CI"
 mean the same thing, including the golden visual-regression tests.
 
-The one thing the Linux environment cannot do is build or run the iOS app: that
-needs macOS + Xcode and is handled by the nightly macOS workflow, not the
-devcontainer.
+Building the iOS app requires macOS and Xcode. The native CI job runs Swift
+package tests on macOS. It does not build, install or launch the iOS app.
 
 #### Alternative: run natively on the host
 
@@ -235,15 +234,27 @@ All common commands are in the `Makefile`. Run `make help` to see everything.
 | `make flutter-verify-pinning` | Live check: the app accepts the real resolver cert, rejects a wrong one (fail-closed) |
 | `make cli` | Run the interactive CLI attester simulator |
 | `make cli-reset` | Forget the CLI simulator token and signing keys |
+| `make verify` | Run affected host tests and list separate checks |
+| `make verify-plan` | Preview selected suites as JSON |
+| `make verify-json` | Run the same host checks with machine-readable results |
 | `make test` | Run the complete Playwright browser gate (isolated stack, auto-teardown) |
-| `make test-unit` | Run contract, .NET, CLI, Portal, and Node unit gates |
+| `make install-bank-ui` | Install the locked Bank component test dependencies |
+| `make test-unit` | Run contracts, service-free .NET and Node checks, CLI, Portal and Bank form tests |
+| `make test-unit-bank` | Check Bank policy with controlled inputs and clocks |
+| `make test-unit-bank-offline` | Check the frozen synthetic evidence vectors |
+| `make test-integration-bank` | Exercise database constraints and transaction recovery |
+| `make test-bank-phone-tls` | Check the isolated Bank HTTP adapter with a synthetic mutual TLS client |
+| `make test-lab-journey` | Exercise three isolated synthetic handoffs with a separate ledger observer |
+| `make test-phone-host` | Check the Flutter, Swift and Resolver fixture handoff on macOS |
+| `make test-ios-strict-native-host` | Exercise native review and enrollment logic on macOS |
+| `make flutter-test-unit` | Run Flutter host tests, including golden comparisons |
 | `make test-unit-node-sdk` | Run Node OHPP SDK unit + integration tests |
 | `make test-unit-pizza` | Run Pizza app unit + integration tests |
 | `make test-unit-marketplace` | Run Marketplace app unit + integration tests |
 | `make test-integration` | Run all Resolver Docker integration classes in Release |
 | `make test-unit-cli` | Run the CLI unit and infrastructure tests |
 | `make test-unit-portal` | Run Portal Vitest and Testing Library tests |
-| `make test-file FILE=26-portal-quality` | Run accessibility, refresh, concurrency, failure, and pagination browser evidence |
+| `make test-file FILE=26-portal-quality` | Run accessibility, session refresh, device registration, and pagination browser evidence |
 | `make test-file FILE=27-portal-mobile` | Run the dedicated 375px Portal project |
 | `make build` | Build Resolver, Bank, Insurance Claims, CLI, Portal, and Node apps |
 | `make build-pizza` | Build the Pizza app (SDK + backend + frontend) |
@@ -252,13 +263,41 @@ All common commands are in the `Makefile`. Run `make help` to see everything.
 
 ### Running tests
 
-```bash
-make test
-```
+Start with `make verify`. It uses local Git history and the working tree.
+Run `make verify-plan` to inspect the selection without launching tests.
+A host pass covers only the listed results. See the [test ownership and
+routing rules](tests/VALIDATION-FRAMEWORK.md) for separate gates, setup,
+base selection and JSON output. The aggregate `make test-unit` and
+`make validate` remain available.
 
-Spins up an isolated Docker stack, runs all Playwright E2E tests through real browser interactions, and tears everything down. Your dev stack is never touched.
+On a Mac with Flutter packages installed, `make test-phone-host` exercises
+the linked widget, two Swift producers and one Resolver consumer. It passes
+the exact synthetic bytes across the bridge and removes the private temporary
+directory on exit. Run the regular host suites for their other cases.
+No phone or simulator is used.
 
-Use `make test-unit` for the complete fast gate and `make test-integration` for the 97 Resolver tests that require Testcontainers PostgreSQL. The integration target builds once, then runs the Release output without a nested test-time build and with detailed progress output. This avoids the .NET hang-dump collector, which is not supported reliably on macOS.
+Use `make test-integration` for the Resolver tests that require PostgreSQL and
+`make test` for browser interactions across the isolated stack. The strict
+lab has separate targets for real database constraints and listener behavior.
+
+`make test-lab-journey` uses the two cached image digests in
+[the isolated runner](platform/resolver/tests/OHPP.Tests.LabComposition/journey.sh).
+The runner never pulls an image. Each case has its own loopback network and
+disposable ledger. A scripted participant approves, declines or withholds
+the final proof. The ledger is read through a separate account. These results
+cover orchestration only. They establish no handset or human-presence claims.
+
+The strict lab is opt-in. Its connected HTTP exercise covers Offer, Open and
+Read. The approval case checks Bank recovery after a database restart. The
+decline and missing-proof cases require explicit closure to establish a final
+zero debit. A missing reply alone leaves the result unknown.
+
+The lab does not provide a complete strict Resolver. Cancel over strict HTTP,
+Offer replay through that adapter after a database restart and recovery of a
+lost producer staging reply remain outside the demonstrated path. The host
+bridge uses synthetic evidence separately from the ledger. Run it locally on a
+Mac to check the handoff. Actual passcode use, display, device identity and
+human participation require separate qualification.
 
 ### CLI attester simulator
 

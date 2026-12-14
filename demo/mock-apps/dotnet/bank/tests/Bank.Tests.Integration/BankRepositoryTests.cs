@@ -5,7 +5,7 @@ using OHPP.Protocol.Models;
 using Testcontainers.PostgreSql;
 using Xunit;
 
-namespace Bank.Tests.Unit;
+namespace Bank.Tests.Integration;
 
 public sealed class BankRepositoryFixture : IAsyncLifetime
 {

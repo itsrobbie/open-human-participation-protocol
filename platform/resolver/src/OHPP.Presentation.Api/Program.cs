@@ -9,6 +9,9 @@ using OHPP.Presentation.Api.BackgroundServices;
 using OHPP.Presentation.Api.Middleware;
 using OHPP.Sdk.Server;
 using OHPP.Sdk;
+using OHPP.Lab.PostgreSql;
+using OHPP.Presentation.Api.Strict;
+using System.Net;
 using OHPP.Services.Attestation;
 using OHPP.Services.Auth;
 using OHPP.Services.Participation;
@@ -69,6 +72,17 @@ var builder = WebApplication.CreateBuilder(args);
     }
 }
 
+// --- DEV2 strict lab listener (default-off, startup+isolation only) ---
+// Separate hosted Kestrel listener (StrictLabHostedService) bound ONLY to
+// the admitted loopback port. Base bindings (ASPNETCORE_URLS + optional
+// base PEM endpoints above) are never reconfigured or displaced. The
+// dispatcher selects by actual connection (LocalPort + HTTPS), never by
+// a global flag, so base traffic always reaches the base pipeline.
+var strictOptions = new StrictLabOptions();
+builder.Configuration.GetSection(StrictLabOptions.SectionName).Bind(strictOptions);
+builder.Services.AddSingleton(strictOptions);
+builder.Services.AddHostedService<StrictLabHostedService>();
+
 // --- Cross-cutting ---
 builder.Host.UseOhppSerilog("ohpp.resolver");
 builder.Services.AddOhppOpenTelemetry("ohpp.resolver");
@@ -111,6 +125,9 @@ builder.Services.AddSwaggerGen(options =>
 
 // --- Infrastructure ---
 builder.Services.AddOhppPostgreSQL(builder.Configuration.GetConnectionString("PostgreSQL")!);
+// DEV 1 lab storage (default-off): dedicated lab data source, separate
+// from base EF stores. No lab routes in this slice.
+builder.Services.AddOhppLabStorage(builder.Configuration, LabStorageDefaults.ResolverRole);
 builder.Services.AddOhppIdentityProvider(builder.Configuration);
 
 // App ID overrides — maps domain-based appIds to internal Docker URLs
@@ -161,6 +178,10 @@ if (!builder.Configuration.GetValue<bool>("Startup:ContractGeneration"))
 }
 
 var app = builder.Build();
+
+// DEV2 strict dispatcher: connection-selected (strict port + HTTPS only);
+// base connections pass through to the untouched base pipeline below.
+StrictLabDispatcher.MapBaseGuard(app);
 
 // --- Swagger ---
 app.UseSwagger();

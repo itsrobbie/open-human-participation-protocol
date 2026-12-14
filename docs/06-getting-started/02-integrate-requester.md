@@ -180,16 +180,12 @@ Your business logic decides.
 
 ---
 
-## SDK support (planned)
+## SDK support
 
-OHPP SDKs will handle the protocol mechanics (challenge generation, signature verification, endpoint discovery) so integrators can focus on business logic. Planned SDKs:
-
-- **.NET** (reference implementation)
-- **TypeScript/Node**
-- **Python**
-- **Go**
-
-Until SDKs are available, implement directly against the protocol specification in [section 04](../04-specification/01-message-schemas.md). The protocol surface is small: a few JSON schemas, standard HTTPS calls, and JWKS-based signature verification.
+This repository includes [.NET](../../sdks/dotnet/) and
+[Node.js](../../sdks/node/) requester libraries. For other languages,
+use the [protocol specification](../04-specification/01-message-schemas.md).
+Python and Go libraries remain planned.
 
 ---
 

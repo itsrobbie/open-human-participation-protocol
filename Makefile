@@ -1,4 +1,4 @@
-.PHONY: help help-all check dev dev-analytics verify-analytics urls dev-build dev-down dev-backing-up dev-backing-down dev-apps-up dev-apps-down ca-issue ca-verify dev-logs dev-logs-resolver dev-logs-bank dev-logs-insurance dev-logs-pizza dev-logs-marketplace backing-db-init tenant-db-init tenant-up tenant-down tenant-list cli cli-reset test test-node-e2e test-ui test-file test-contracts validate test-unit test-unit-sdk test-unit-resolver test-unit-bank test-unit-bank-offline test-unit-bank-base-offline test-unit-insurance test-unit-cli test-unit-portal test-unit-node-sdk test-unit-pizza test-unit-marketplace test-integration build build-resolver build-bank build-insurance build-cli build-portal build-node-sdk build-pizza build-marketplace clean clean-cache clean-all test-backing-up test-backing-down test-apps-up test-apps-down test-stack-up test-stack-rebuild test-stack-down test-stack-logs test-stack-logs-pizza test-stack-logs-marketplace test-stack-ps flutter-test flutter-test-unit flutter-test-golden flutter-golden-update flutter-test-e2e flutter-verify-pinning verify-observability verify-landing verify-flutter-telemetry flutter-run-device flutter-lint flutter-build-ios flutter-build-android ci-image ci-flutter ci-flutter-goldens coverage-floors coverage coverage-portal coverage-node-sdk coverage-resolver-unit coverage-flutter
+.PHONY: help help-all check dev dev-analytics verify-analytics urls dev-build dev-down dev-backing-up dev-backing-down dev-apps-up dev-apps-down ca-issue ca-verify dev-logs dev-logs-resolver dev-logs-bank dev-logs-insurance dev-logs-pizza dev-logs-marketplace backing-db-init tenant-db-init tenant-up tenant-down tenant-list cli cli-reset test test-node-e2e test-ui test-file test-contracts validate test-unit test-unit-sdk test-unit-resolver test-unit-bank test-unit-bank-ui install-bank-ui test-integration-bank test-bank-phone-tls test-unit-bank-offline test-unit-bank-base-offline test-unit-bank-lab-fence test-integration-bank-lab-fence test-ios-strict-native-host test-phone-host build-ios-strict-native-generic test-unit-lab test-resolver-http test-lab-composition test-lab-journey test-lab-strict-tls test-unit-insurance test-unit-cli test-unit-portal test-unit-node-sdk test-unit-pizza test-unit-marketplace test-integration build build-resolver build-bank build-insurance build-cli build-portal build-node-sdk build-pizza build-marketplace clean clean-cache clean-all test-backing-up test-backing-down test-apps-up test-apps-down test-stack-up test-stack-rebuild test-stack-down test-stack-logs test-stack-logs-pizza test-stack-logs-marketplace test-stack-ps flutter-test flutter-test-unit flutter-test-golden flutter-golden-update flutter-test-e2e flutter-verify-pinning verify-observability verify-landing verify-flutter-telemetry flutter-run-device flutter-lint flutter-build-ios flutter-build-android ci-image ci-flutter ci-flutter-goldens coverage-floors coverage coverage-portal coverage-node-sdk coverage-resolver-unit coverage-flutter
 
 # Developer-local overrides (git-ignored). Put machine-specific values here, e.g.
 # the iOS simulator to run the Flutter E2E on:
@@ -13,13 +13,11 @@
 # so parallel worktrees share services but never share data. The derivation helper
 # then emits every per-stack value into .stack.env (git-ignored), included so both
 # Make and docker compose interpolation see the derived OHPP_PROJECT / OHPP_PORT_*.
-# Exception: when every requested goal is test-unit-bank-offline and/or
-# test-unit-bank-base-offline, stack allocation, derivation and .stack.env
-# inclusion are skipped entirely. The default goal and any mixed
-# invocation keep the initialization below unchanged.
+# Host feedback and isolated runners do not need a developer stack.
+# Mixed invocations still initialise it if any target needs the stack.
 _BANK_OFFLINE_ONLY :=
 ifneq ($(MAKECMDGOALS),)
-ifeq ($(filter-out test-unit-bank-offline test-unit-bank-base-offline,$(MAKECMDGOALS)),)
+ifeq ($(filter-out help help-all test-unit flutter-test flutter-test-golden coverage-floors coverage-node-sdk build-node-sdk _check-phone-export verify verify-plan verify-json test-contracts test-unit-sdk test-unit-resolver test-unit-cli test-unit-insurance test-unit-node-sdk test-unit-marketplace test-unit-pizza test-unit-portal flutter-test-unit test-unit-bank test-unit-bank-ui test-integration-bank test-bank-phone-tls install-bank-ui test-unit-bank-offline test-unit-bank-base-offline test-unit-bank-lab-fence test-integration-bank-lab-fence test-ios-strict-native-host test-phone-host build-ios-strict-native-generic test-unit-lab test-resolver-http test-lab-composition test-lab-journey test-lab-strict-tls,$(MAKECMDGOALS)),)
 _BANK_OFFLINE_ONLY := 1
 endif
 endif
@@ -51,6 +49,9 @@ help: ## Show the getting-started guide and common commands
 	@printf '    make cli              \033[2mRun the terminal attester simulator\033[0m\n'
 	@printf '\n'
 	@printf '  \033[1mTEST\033[0m\n'
+	@printf '    make verify           \033[2mCheck affected host suites and list separate gates\033[0m\n'
+	@printf '    make verify-plan      \033[2mPreview affected targets as JSON without running them\033[0m\n'
+	@printf '    make verify-json      \033[2mRun affected host checks with JSON output\033[0m\n'
 	@printf '    make validate         \033[2mFull layered gate: contracts, unit, integration, web E2E\033[0m\n'
 	@printf '    make test             \033[2mBrowser E2E suite (isolated stack, auto-teardown)\033[0m\n'
 	@printf '    make test-unit        \033[2mAll unit tests (fast)\033[0m\n'
@@ -353,52 +354,80 @@ attest-smoke: ## HTTP-only smoke of the device attestation chain (bank transfer 
 
 # ─── Unit Tests ──────────────────────────────────────────────────────────────
 
-validate: ## Run the layered validation suite in pyramid order (contracts, unit, integration, web whole-case). Docker required for integration + e2e.
-	@echo ""
-	@echo "═══ validate: layer 1/4 — contracts (lint: Makefile + Compose surfaces, P1 testid scheme) ═══"
-	$(MAKE) test-contracts
-	@echo ""
-	@echo "═══ validate: layer 2/4 — unit + component (SDKs, resolver, apps, portal) ═══"
-	$(MAKE) test-unit
-	@echo ""
-	@echo "═══ validate: layer 3/4 — integration (one service + real deps; requires Docker) ═══"
-	$(MAKE) test-integration
-	@echo ""
-	@echo "═══ validate: layer 4/4 — web whole-case E2E (isolated stack, cross-system ceremonies) ═══"
-	$(MAKE) test
-	@echo ""
-	@echo "═══ validate: coverage floors (Phase 5.1 gate — unit-floored surfaces must clear their floor) ═══"
-	$(MAKE) coverage-floors
-	@echo ""
-	@echo "═══ validate: all four layers passed. Flutter app-attester layers run separately via 'make flutter-test' (see coverage matrix). ═══"
+# test-unit includes contracts. Collect coverage on the single Node SDK run.
+.PHONY: verify verify-plan verify-json
+verify: ## Run affected host suites and list separate checks
+	@node scripts/verify.mjs
 
+verify-plan: ## Show the selected Make targets as JSON without running tests
+	@node scripts/verify.mjs plan
+
+verify-json: ## Run affected host suites with a JSON result
+	@node scripts/verify.mjs json
+
+validate: ## Run the layered validation suite in order (Docker for integration and E2E)
+	$(MAKE) test-unit NODE_SDK_TEST=test:coverage
+	node scripts/check-coverage-floors.mjs
+	$(MAKE) test-integration
+	$(MAKE) test-integration-bank
+	$(MAKE) test
+
+CONTRACT_REPORTER ?= dot
 test-contracts: ## Validate Makefile and Compose developer surfaces
-	node --test --test-reporter=dot tests/contracts/*.test.mjs
+	node --test --test-reporter=$(CONTRACT_REPORTER) tests/contracts/*.test.mjs
 
 test-unit: ## Run all unit tests (SDKs + resolver + CLI + bank + insurance + node apps)
 	$(MAKE) test-contracts
-	dotnet test sdks/dotnet/tests/OHPP.Protocol.Tests.Unit/OHPP.Protocol.Tests.Unit.csproj
-	dotnet test sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/OHPP.Sdk.Tests.Unit.csproj
-	dotnet test sdks/dotnet/tests/OHPP.Sdk.Server.Tests.Unit/OHPP.Sdk.Server.Tests.Unit.csproj
-	dotnet test platform/resolver/Resolver.sln --filter "Category!=RequiresDocker"
-	dotnet test demo/mock-apps/dotnet/bank/Bank.sln
-	dotnet test demo/mock-apps/dotnet/insurance-claims/tests/InsuranceClaims.Tests.Unit/InsuranceClaims.Tests.Unit.csproj
+	$(MAKE) test-unit-sdk
+	$(MAKE) test-unit-resolver
+	$(MAKE) test-unit-bank
+	$(MAKE) test-unit-bank-offline
+	$(MAKE) test-unit-bank-ui
+	$(MAKE) test-unit-insurance
 	$(MAKE) test-unit-cli
+	$(MAKE) test-unit-lab
 	$(MAKE) test-unit-portal
 	$(MAKE) test-unit-node-sdk
 	$(MAKE) test-unit-pizza
 	$(MAKE) test-unit-marketplace
 
+# One concrete project per invocation. Empty filters and skipped cases are failures.
+define checked_project
+@dir=$$(mktemp -d) || exit 1; trap 'rm -rf "$$dir"' EXIT; \
+dotnet test $(1) --logger 'trx;LogFileName=results.trx' --results-directory "$$dir" -- RunConfiguration.TreatNoTestsAsError=true && \
+grep -Eq '<Counters .*executed="[1-9][0-9]*".*notExecuted="0"' "$$dir/results.trx" || \
+{ echo "Expected a successful, nonempty test run without skips" >&2; exit 1; }
+endef
+
 test-unit-sdk: ## Run protocol, requester SDK, and server SDK unit tests
-	dotnet test sdks/dotnet/tests/OHPP.Protocol.Tests.Unit/OHPP.Protocol.Tests.Unit.csproj
-	dotnet test sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/OHPP.Sdk.Tests.Unit.csproj
-	dotnet test sdks/dotnet/tests/OHPP.Sdk.Server.Tests.Unit/OHPP.Sdk.Server.Tests.Unit.csproj
+	$(call checked_project,sdks/dotnet/tests/OHPP.Protocol.Tests.Unit/OHPP.Protocol.Tests.Unit.csproj)
+	$(call checked_project,sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/OHPP.Sdk.Tests.Unit.csproj)
+	$(call checked_project,sdks/dotnet/tests/OHPP.Sdk.Server.Tests.Unit/OHPP.Sdk.Server.Tests.Unit.csproj)
 
 test-unit-resolver: ## Run resolver unit tests only
-	dotnet test platform/resolver/Resolver.sln --filter "Category!=RequiresDocker"
+	dotnet test platform/resolver/Resolver.sln --configuration Release --filter "Category!=RequiresDocker"
 
-test-unit-bank: ## Run bank unit tests only
-	dotnet test demo/mock-apps/dotnet/bank/Bank.sln
+test-unit-bank: test-unit-bank-base-offline ## Run service-free Bank tests
+
+test-integration-bank: ## Exercise real Bank storage against disposable PostgreSQL
+	$(call checked_project,demo/mock-apps/dotnet/bank/tests/Bank.Tests.Integration/Bank.Tests.Integration.csproj --configuration Release --filter "FullyQualifiedName!~.PhoneReview.$(if $(FILTER),&($(FILTER)))")
+
+test-bank-phone-tls: ## Run Bank phone mTLS on isolated Linux loopback with a cached SDK
+	dotnet build demo/mock-apps/dotnet/bank/tests/Bank.Tests.Integration -c Release --nologo
+	@dir=demo/mock-apps/dotnet/bank/tests/Bank.Tests.Integration/bin/Release/net8.0; \
+	COPYFILE_DISABLE=1 tar --format=ustar -C "$$dir" -cf - . | \
+	docker run --rm -i --network none --pull never -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+		mcr.microsoft.com/dotnet/sdk@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5 \
+		sh -ec 'mkdir /tests; tar -xf - -C /tests; \
+		dotnet vstest /tests/Bank.Tests.Integration.dll --TestCaseFilter:"FullyQualifiedName~.PhoneReview." \
+		--logger:"trx;LogFileName=phone.trx" --ResultsDirectory:/tmp/result; \
+		grep -Eq "<Counters total=\"[1-9][0-9]*\" executed=\"[1-9][0-9]*\" passed=\"[1-9][0-9]*\" failed=\"0\"" /tmp/result/phone.trx'
+
+install-bank-ui: ## Install the Bank UI build and test dependencies
+	npm --prefix demo/mock-apps/dotnet/bank/ui ci --no-audit --no-fund
+
+test-unit-bank-ui: ## Check the Bank form without running a server
+	npm --prefix demo/mock-apps/dotnet/bank/ui run test:unit
 
 # ----- HARDENING-U1 offline synthetic Demo Bank gate -----
 # The synthetic frozen JSON appendix is bundled test-locally
@@ -421,35 +450,74 @@ FILTER ?=
 
 test-unit-bank-offline: ## Run offline strict Bank tests (frozen v5 fixture, no services)
 	@trxdir=$$(mktemp -d) || { echo "mktemp failed for offline TRX directory" >&2; exit 1; } ; trap 'rm -rf "$$trxdir"' EXIT ; \
-	if [ -n "$(FILTER)" ]; then \
-		echo "Fixture filter: $(FILTER)"; \
-		dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/Bank.Tests.OfflineStrict.csproj --filter "$(FILTER)" --logger "trx;LogFileName=offline-strict.trx" --results-directory "$$trxdir"; status=$$?; \
-	else \
-		echo "Fixture filter: (all)"; \
-		dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/Bank.Tests.OfflineStrict.csproj --logger "trx;LogFileName=offline-strict.trx" --results-directory "$$trxdir"; status=$$?; \
-	fi ; \
+	dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/Bank.Tests.OfflineStrict.csproj $(if $(FILTER),--filter "$(FILTER)") --logger "trx;LogFileName=offline-strict.trx" --results-directory "$$trxdir"; status=$$?; \
 	echo "TRX: $$trxdir/offline-strict.trx" ; \
 	if ! grep -q '<Counters[^>]*[[:space:]]executed="[1-9][0-9]*"[^>]*>' "$$trxdir/offline-strict.trx" 2>/dev/null; then echo "Expected at least one executed test in TRX" >&2; exit 1; fi ; \
+	if grep -q '<Counters[^>]*[[:space:]]notExecuted="[1-9]' "$$trxdir/offline-strict.trx"; then echo "Bank checks must execute without skips" >&2; exit 1; fi ; \
 	exit $$status
 
-test-unit-bank-base-offline: ## Run in-process base Bank tests only (excludes Testcontainers repository tests)
+test-unit-bank-base-offline: ## Run the isolated Bank unit project
 	@trxdir=$$(mktemp -d) || { echo "mktemp failed for base TRX directory" >&2; exit 1; } ; trap 'rm -rf "$$trxdir"' EXIT ; \
-	dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.Unit/Bank.Tests.Unit.csproj --configuration Release --filter "FullyQualifiedName!~BankRepositoryTests" --logger "trx;LogFileName=bank-base.trx" --results-directory "$$trxdir" ; status=$$? ; \
+	dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.Unit/Bank.Tests.Unit.csproj --configuration Release $(if $(FILTER),--filter "$(FILTER)") --logger "trx;LogFileName=bank-base.trx" --results-directory "$$trxdir" ; status=$$? ; \
 	echo "TRX: $$trxdir/bank-base.trx" ; \
 	if ! grep -q '<Counters[^>]*[[:space:]]executed="[1-9][0-9]*"[^>]*>' "$$trxdir/bank-base.trx" 2>/dev/null; then echo "Expected at least one executed test in TRX" >&2; exit 1; fi ; \
+	if grep -q '<Counters[^>]*[[:space:]]notExecuted="[1-9]' "$$trxdir/bank-base.trx"; then echo "Bank checks must execute without skips" >&2; exit 1; fi ; \
 	exit $$status
 
+# Compatibility for older callers. This is a real database gate.
+test-unit-bank-lab-fence: test-integration-bank-lab-fence
+
+test-integration-bank-lab-fence: ## Run inert PostgreSQL fence feasibility tests (disposable Testcontainers postgres:17, posting disabled)
+	@trxdir=$$(mktemp -d) || { echo "mktemp failed for lab-fence TRX directory" >&2; exit 1; } ; trap 'rm -rf "$$trxdir"' EXIT ; \
+	if [ -n "$(FILTER)" ]; then \
+		echo "LabFence filter: $(FILTER)"; \
+		dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.LabFence/Bank.Tests.LabFence.csproj --filter "$(FILTER)" --logger "trx;LogFileName=lab-fence.trx" --results-directory "$$trxdir"; status=$$?; \
+	else \
+		echo "LabFence filter: (all)"; \
+		dotnet test demo/mock-apps/dotnet/bank/tests/Bank.Tests.LabFence/Bank.Tests.LabFence.csproj --logger "trx;LogFileName=lab-fence.trx" --results-directory "$$trxdir"; status=$$?; \
+	fi ; \
+	echo "TRX: $$trxdir/lab-fence.trx" ; \
+	if ! grep -q '<Counters[^>]*[[:space:]]executed="[1-9][0-9]*"[^>]*>' "$$trxdir/lab-fence.trx" 2>/dev/null; then echo "Expected at least one executed test in TRX" >&2; exit 1; fi ; \
+	if grep -q '<Counters[^>]*[[:space:]]notExecuted="[1-9]' "$$trxdir/lab-fence.trx" 2>/dev/null; then echo "Skipped/not-executed tests are not allowed in the lab fence gate" >&2; exit 1; fi ; \
+	exit $$status
+
+test-resolver-http: ## Focused host-only Resolver HTTP contract checks
+	$(call checked_project,platform/resolver/tests/OHPP.Tests.Integration.Api/OHPP.Tests.Integration.Api.csproj --configuration Release --filter "FullyQualifiedName~OHPP.Tests.Integration.Api.Strict.$(HTTP_FILTER)")
+
+test-unit-lab: ## Run deterministic strict session tests without a database
+	$(call checked_project,platform/lab/OHPP.Lab.Tests.Unit/OHPP.Lab.Tests.Unit.csproj)
+
+test-lab-journey: ## Run isolated signed TLS journeys on disposable lab primaries
+	sh platform/resolver/tests/OHPP.Tests.LabComposition/journey.sh
+
+test-lab-composition: ## Run dual-host and storage composition checks
+	@trxdir=$$(mktemp -d) || { echo "mktemp failed for lab-composition TRX directory" >&2; exit 1; } ; trap 'rm -rf "$$trxdir"' EXIT ; \
+	dotnet test platform/resolver/tests/OHPP.Tests.LabComposition/OHPP.Tests.LabComposition.csproj --configuration Release --filter "FullyQualifiedName!~PaymentJourneyTests$(if $(FILTER),&($(FILTER)))" --logger "trx;LogFileName=lab-composition.trx" --results-directory "$$trxdir"; status=$$?; \
+	echo "TRX: $$trxdir/lab-composition.trx" ; \
+	if ! grep -q '<Counters[^>]*[[:space:]]executed="[1-9][0-9]*"[^>]*>' "$$trxdir/lab-composition.trx" 2>/dev/null; then echo "Expected at least one executed test in TRX" >&2; exit 1; fi ; \
+	if grep -q '<Counters[^>]*[[:space:]]notExecuted="[1-9]' "$$trxdir/lab-composition.trx" 2>/dev/null; then echo "Skipped/not-executed tests are not allowed in the lab composition gate" >&2; exit 1; fi ; \
+	exit $$status
+
+test-lab-strict-tls: ## Run strict loopback TLS smoke (pinned SDK container, network none, no pull)
+	@pubdir=$$(mktemp -d) || { echo "mktemp failed" >&2; exit 1; } ; trap 'rm -rf "$$pubdir"' EXIT ; \
+	mkdir -p "$$pubdir/publish" && dotnet publish platform/resolver/src/OHPP.Presentation.Api/OHPP.Presentation.Api.csproj -c Release -o "$$pubdir/publish" --nologo >/dev/null || { echo "publish failed" >&2; exit 1; } ; \
+	cp platform/resolver/tests/OHPP.Tests.LabComposition/strict-loopback-smoke.sh "$$pubdir/" || exit 1 ; \
+	COPYFILE_DISABLE=1 tar --format=ustar -C "$$pubdir" -cf - . | docker run -i --rm --network none --pull never \
+		mcr.microsoft.com/dotnet/sdk@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5 \
+		sh -ec 'tar -xf - -C /; sh /strict-loopback-smoke.sh'
+
 test-unit-insurance: ## Run insurance claims unit tests only
-	dotnet test demo/mock-apps/dotnet/insurance-claims/tests/InsuranceClaims.Tests.Unit/InsuranceClaims.Tests.Unit.csproj
+	dotnet test demo/mock-apps/dotnet/insurance-claims/tests/InsuranceClaims.Tests.Unit/InsuranceClaims.Tests.Unit.csproj --configuration Release
 
 test-unit-cli: ## Run CLI attester simulator unit tests
-	dotnet test demo/client-cli/tests/OHPP.Cli.Tests.Unit/OHPP.Cli.Tests.Unit.csproj
+	dotnet test demo/client-cli/tests/OHPP.Cli.Tests.Unit/OHPP.Cli.Tests.Unit.csproj --configuration Release
 
 test-unit-portal: ## Run Portal unit and component tests
 	npm --prefix platform/portal run test:unit
 
+NODE_SDK_TEST ?= test
 test-unit-node-sdk: ## Run Node OHPP SDK unit + integration tests
-	npm --prefix sdks/node run test
+	npm --prefix sdks/node run $(NODE_SDK_TEST)
 
 test-unit-pizza: ## Run Pizza app unit + integration tests
 	npm --prefix demo/mock-apps/node/pizza run test
@@ -487,24 +555,33 @@ coverage-floors: ## Enforce per-surface coverage floors (Phase 5.1 GATE). Fails 
 
 # ─── Flutter Client App ──────────────────────────────────────────────────────
 
-flutter-test: ## Run all Flutter tests (unit + widget + golden + integration)
-	cd platform/client-app && flutter test
+flutter-test flutter-test-golden: flutter-test-unit ## Run host tests including golden comparisons
 
 flutter-test-unit: ## Run Flutter unit and widget tests (excludes E2E)
-	cd platform/client-app && flutter test test/
+	cd platform/client-app && flutter test $(FLUTTER_HOST_FLAGS) test/
+
+build-ios-strict-native-generic: ## Compile unsigned iOS, optionally with OHPP_STRICT_REVIEW=true
+	@work=$$(mktemp -d) || exit 1; trap 'rm -rf "$$work"' EXIT; \
+	xcodebuild build -workspace platform/client-app/ios/Runner.xcworkspace -scheme Runner -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$$work" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO $(if $(filter true,$(OHPP_STRICT_REVIEW)),DART_DEFINES=T0hQUF9TVFJJQ1RfUkVWSUVXPXRydWU=)
+
+test-phone-host: ## Exercise Flutter to Swift to Resolver once on a provisioned development Mac
+	@work=$$(mktemp -d) || exit 1; trap 'rm -rf "$$work"' EXIT; \
+	export OHPP_MOBILE_REHEARSAL="$$work"; \
+	$(MAKE) test-ios-strict-native-host SWIFT_TEST_FILTER="testNativeReviewToGenuineMethodProducerBoundary|testEnrollmentStartThroughPossessionAndRawHashes" && \
+	$(MAKE) _check-phone-export && \
+	$(MAKE) test-resolver-http HTTP_FILTER=Phone.PhoneDecisionTests.FrozenSubmissionYieldsExactSwiftFrameAndHistoricalRetryUnderCurrentAccess
+
+.PHONY: _check-phone-export
+_check-phone-export:
+	@test -s "$$OHPP_MOBILE_REHEARSAL/finish.json" && test -s "$$OHPP_MOBILE_REHEARSAL/decision.json"
+
+test-ios-strict-native-host: ## Run native review logic on macOS without an iOS runtime
+	@work=$$(mktemp -d) || exit 1; trap 'rm -rf "$$work"' EXIT; \
+	swift test --package-path platform/client-app/ios/StrictNativeCore --scratch-path "$$work" $(if $(SWIFT_TEST_FILTER),--filter "$(SWIFT_TEST_FILTER)")
 
 flutter-test-file: ## Run a specific Flutter test file (usage: make flutter-test-file FILE=test/shared/models/foo_test.dart)
 	@[ -n "$(FILE)" ] || (echo "Error: pass FILE=<path under platform/client-app>, e.g. FILE=test/shared/models/participation_request_expiry_test.dart" && exit 1)
 	cd platform/client-app && flutter test $(FILE)
-
-flutter-test-golden: ## Verify Flutter golden baselines are up to date
-	cd platform/client-app && flutter test --update-goldens
-	@if [ -n "$$(git status --porcelain 'platform/client-app/test/**/goldens/*.png')" ]; then \
-		echo "Golden baselines have changed. Review and commit."; \
-		git diff --stat 'platform/client-app/test/**/goldens/*.png'; \
-	else \
-		echo "All golden baselines up to date."; \
-	fi
 
 flutter-golden-update: ## Update golden baselines (after intentional visual changes)
 	cd platform/client-app && flutter test --update-goldens
@@ -691,7 +768,7 @@ flutter-play-device: ## UX/UI hands-on: install a RELEASE build on the device (w
 	@echo "the release app runs standalone. Just tap the app icon on the phone to open it."
 
 flutter-lint: ## Run Flutter analyzer (lint)
-	cd platform/client-app && flutter analyze
+	cd platform/client-app && flutter analyze $(FLUTTER_HOST_FLAGS)
 
 flutter-build-ios: ## Build iOS app (debug, no codesign)
 	cd platform/client-app && flutter build ios --debug --no-codesign $(FLUTTER_OBS_DEFINES)

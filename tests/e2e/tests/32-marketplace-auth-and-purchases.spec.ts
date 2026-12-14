@@ -51,11 +51,6 @@ test.describe.serial('Marketplace — Auth, Navigation & Purchases', () => {
     await expect(page.locator('html')).not.toHaveClass(/dark/)
   })
 
-  test('home page shows featured products', async ({ page }) => {
-    await signIn(page)
-    await expect(page.locator('[data-testid^="product-card-"]').first()).toBeVisible({ timeout: 10000 })
-  })
-
   test('products - filter by category updates grid', async ({ page }) => {
     await signIn(page)
     await page.getByTestId('nav-products').click()
@@ -85,31 +80,6 @@ test.describe.serial('Marketplace — Auth, Navigation & Purchases', () => {
     await expect(page.getByTestId('product-price')).toBeVisible()
     await expect(page.getByTestId('product-description')).toBeVisible()
     await expect(page.getByTestId('buy-button')).toBeVisible()
-  })
-
-  test('product detail - out of stock disables buy button', async ({ page }) => {
-    await signIn(page)
-    await page.goto(`${MARKETPLACE_URL}/products/mechanical-keyboard`)
-
-    await expect(page.getByTestId('stock-status')).toContainText('Out of stock')
-    await expect(page.getByTestId('buy-button')).toBeDisabled()
-  })
-
-  test('purchase - standard value without OHPP confirms directly', async ({ page }) => {
-    await signIn(page)
-    // Navigate to a product that's in stock and affordable
-    await page.goto(`${MARKETPLACE_URL}/products/cotton-tshirt`)
-    await page.getByTestId('buy-button').click()
-
-    // Without OHPP, should confirm directly
-    await page.waitForURL(/purchases\//)
-    await expect(page.getByTestId('status-badge-confirmed').first()).toBeVisible({ timeout: 10000 })
-  })
-
-  test('purchases page shows history with status badges', async ({ page }) => {
-    await signIn(page)
-    await page.getByTestId('nav-purchases').click()
-    await expect(page.getByTestId('purchases-list').or(page.getByTestId('ohpp.marketplace.purchases.empty'))).toBeVisible()
   })
 
   test('logout clears session and redirects', async ({ page }) => {

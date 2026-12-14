@@ -10,6 +10,8 @@
     <ProjectReference Include="..\Bank.Domain\Bank.Domain.csproj" />
     <ProjectReference Include="..\Bank.Services\Bank.Services.csproj" />
     <ProjectReference Include="..\Bank.Infrastructure\Bank.Infrastructure.csproj" />
+    <!-- DEV 1 lab storage (service-only, not public SDK) -->
+    <ProjectReference Include="../../../../../../platform/lab/OHPP.Lab.PostgreSql/OHPP.Lab.PostgreSql.csproj" />
   </ItemGroup>
 
   <ItemGroup>

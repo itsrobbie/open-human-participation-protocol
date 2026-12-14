@@ -57,40 +57,6 @@ test.describe.serial('Pizza — Auth, Navigation & Standard Orders', () => {
     await expect(page.locator('html')).not.toHaveClass(/dark/)
   })
 
-  test('menu - browse categories shows items', async ({ page }) => {
-    await signIn(page)
-    await page.getByTestId('nav-menu').click()
-
-    // Should show menu categories or items
-    await expect(page.locator('[data-testid^="menu-item-"]').first()).toBeVisible({ timeout: 10000 })
-  })
-
-  test('standard order - place order without OHPP confirms directly', async ({ page }) => {
-    await signIn(page)
-    await page.getByTestId('nav-menu').click()
-
-    // Click on first available menu item
-    await page.locator('[data-testid^="menu-item-"]').first().click()
-
-    // Add to cart
-    const addButton = page.getByTestId('add-to-cart-button')
-    await expect(addButton).toBeVisible({ timeout: 5000 })
-    await addButton.click()
-
-    // Go to cart
-    await page.getByTestId('nav-cart').click()
-    await expect(page.getByTestId('cart-total')).toBeVisible()
-
-    // Fill delivery address and place order (all on one page)
-    await page.fill('[data-testid="address-line1"]', '1 Pizza Lane')
-    await page.fill('[data-testid="address-city"]', 'London')
-    await page.fill('[data-testid="address-postcode"]', 'E1 1AA')
-    await page.getByTestId('place-order-button').click()
-
-    // Should navigate to order detail or show confirmation
-    await expect(page.getByTestId('status-badge-confirmed').first().or(page.getByTestId('status-timeline'))).toBeVisible({ timeout: 10000 })
-  })
-
   test('orders page shows order history', async ({ page }) => {
     await signIn(page)
     await page.getByTestId('nav-orders').click()

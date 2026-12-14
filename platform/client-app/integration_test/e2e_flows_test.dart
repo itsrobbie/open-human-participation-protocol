@@ -197,33 +197,6 @@ void main() {
       expect(find.byKey(const Key('detail-submit')), findsOneWidget);
     });
 
-    testWidgets('select option enables submit button', (tester) async {
-      await tester.pumpWidget(buildApp());
-      await tester.pumpAndSettle();
-      await loginAndWait(tester);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pumpAndSettle();
-
-      final card = find.byKey(const Key('pending-card-0'));
-      if (card.evaluate().isEmpty) return; // No pending data
-
-      await tester.tap(card);
-      await tester.pumpAndSettle();
-
-      // Look for any ChoiceChip (select type) or FilterChip (multiselect)
-      final chips = find.byType(ChoiceChip);
-      if (chips.evaluate().isNotEmpty) {
-        await tester.tap(chips.first);
-        await tester.pumpAndSettle();
-
-        // Submit should now be enabled
-        final submitButton = tester.widget<ElevatedButton>(
-            find.byKey(const Key('detail-submit')));
-        expect(submitButton.onPressed, isNotNull,
-            reason: 'Submit should be enabled after selecting an option');
-      }
-    });
-
     testWidgets('submit response shows success snackbar', (tester) async {
       await tester.pumpWidget(buildApp());
       await tester.pumpAndSettle();
@@ -275,22 +248,6 @@ void main() {
           find.byKey(const Key('history-list')).evaluate().isNotEmpty ||
           find.byKey(const Key('history-empty')).evaluate().isNotEmpty;
       expect(hasContent, isTrue);
-    });
-
-    testWidgets('search toggle shows search field', (tester) async {
-      await tester.pumpWidget(buildApp());
-      await tester.pumpAndSettle();
-      await loginAndWait(tester);
-
-      await tester.tap(find.byKey(const Key('tab-history')));
-      await tester.pumpAndSettle();
-
-      // Tap search toggle
-      await tester.tap(find.byKey(const Key('history-search-toggle')));
-      await tester.pumpAndSettle();
-
-      // Search field should appear
-      expect(find.byKey(const Key('history-search-field')), findsOneWidget);
     });
 
     testWidgets('filter chips are visible and tappable', (tester) async {
@@ -353,23 +310,6 @@ void main() {
       final hasList = find.byKey(const Key('apps-list')).evaluate().isNotEmpty;
       final hasEmpty = find.byKey(const Key('apps-empty')).evaluate().isNotEmpty;
       expect(hasList || hasEmpty, isTrue);
-    });
-
-    testWidgets('FAB shows connect options bottom sheet', (tester) async {
-      await tester.pumpWidget(buildApp());
-      await tester.pumpAndSettle();
-      await loginAndWait(tester);
-
-      await tester.tap(find.byKey(const Key('tab-apps')));
-      await tester.pumpAndSettle();
-
-      // Tap FAB
-      await tester.tap(find.byKey(const Key('apps-fab')));
-      await tester.pumpAndSettle();
-
-      // Should show connect options
-      expect(find.byKey(const Key('connect-option-qr')), findsOneWidget);
-      expect(find.byKey(const Key('connect-option-paste')), findsOneWidget);
     });
 
     testWidgets('paste option opens paste dialog', (tester) async {

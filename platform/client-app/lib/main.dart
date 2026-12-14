@@ -32,6 +32,7 @@ import 'core/telemetry/otlp_telemetry_service.dart';
 import 'core/telemetry/telemetry_service.dart';
 import 'features/login/login_screen.dart';
 import 'features/pending/attestation_builder.dart';
+import 'features/pending/pending_screen.dart';
 import 'features/rules/rule_engine.dart';
 import 'shared/providers/analytics_sink_provider.dart';
 import 'shared/providers/apps_provider.dart';
@@ -86,6 +87,13 @@ const _isAgentTestMode = _antiAgentMode == 'test';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // No ordinary auth router, SSE, telemetry, or baseline signer is
+  // initialized in the isolated review build. Native must admit it.
+  if (const bool.fromEnvironment('OHPP_STRICT_REVIEW')) {
+    runApp(const ProviderScope(child: MaterialApp(home: PendingScreen())));
+    return;
+  }
 
   // --- Observability seams (U7.1) ---
   // Resolve each seam from its --dart-define; unset => no-op. Kept in main.dart
