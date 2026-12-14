@@ -25,6 +25,8 @@ COPY platform/resolver/src/OHPP.Infrastructure.Serilog/OHPP.Infrastructure.Seril
 COPY platform/resolver/src/OHPP.Infrastructure.OpenTelemetry/OHPP.Infrastructure.OpenTelemetry.csproj ./platform/resolver/src/OHPP.Infrastructure.OpenTelemetry/
 COPY platform/resolver/src/OHPP.Infrastructure.Protocol.Local/OHPP.Infrastructure.Protocol.Local.csproj ./platform/resolver/src/OHPP.Infrastructure.Protocol.Local/
 COPY platform/resolver/src/OHPP.Presentation.Api/OHPP.Presentation.Api.csproj ./platform/resolver/src/OHPP.Presentation.Api/
+COPY platform/lab/OHPP.Lab.PostgreSql/OHPP.Lab.PostgreSql.csproj ./platform/lab/OHPP.Lab.PostgreSql/
+COPY sdks/dotnet/src/OHPP.Protocol.StrictCrypto/ sdks/dotnet/src/OHPP.Protocol.StrictCrypto/
 COPY sdks/dotnet/src/OHPP.Protocol/OHPP.Protocol.csproj ./sdks/dotnet/src/OHPP.Protocol/
 COPY sdks/dotnet/src/OHPP.Sdk.Server/OHPP.Sdk.Server.csproj ./sdks/dotnet/src/OHPP.Sdk.Server/
 

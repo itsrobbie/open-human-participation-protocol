@@ -1,45 +1,30 @@
 name: Playwright E2E (web whole-case)
 
-# Runs the Playwright browser E2E suite against a REAL isolated stack built from
-# source in-run, so the web whole-case specs (WholeCaseScenario + PortalAttester,
-# the ohpp.* testids) get a cross-host amd64 gate. Mirrors `make test`:
-# global-setup.ts brings up the shared backing tier + this run's app tier
-# (docker-compose.backing.yml + docker-compose.apps.yml, built from source so the
-# branch's testids are included), resets the tenant DB, runs the specs sequentially
-# (workers: 1), and global-teardown.ts removes everything (TEARDOWN_FULL=1).
-#
-# Self-contained: no registry image, no cross-workflow dependency. ubuntu-latest
-# ships Docker + Compose; we add Node 20, python3 (keycloak redirect generator),
-# and the pinned Playwright browser.
-
-# Gating model (industry-standard two-trigger shape):
-#   pull_request  -> the PRE-MERGE gate. Path-filtered so a PR only pays for the
-#                    web E2E suite when it touches a surface that can affect it.
-#                    This is a required status check, so a red run blocks merge.
-#   push to main  -> the POST-MERGE trunk baseline. NO path filter: every commit
-#                    that lands on main runs the full suite unconditionally, so a
-#                    cross-cutting change that dodged every PR path filter still
-#                    gets caught on trunk. A future deploy job gates on this run.
-# There is no scheduled nightly: hosted CI cannot run the iOS-simulator device
-# suite (needs Docker + a simulator on one runner, which no hosted runner gives),
-# so the device leg runs locally via `make flutter-e2e-device` on the wired iPhone
-# — the documented hardware boundary. Per-push + per-PR CI plus local device runs
-# cover everything a nightly would, so the nightly was retired.
+# Main always exercises the source-built stack. On a qualifying PR, only the
+# browser job can omit work. Contracts and SDK coverage still run in full.
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
     paths:
       - 'tests/e2e/**'
+      - 'tests/contracts/**'
       - 'platform/portal/**'
       - 'platform/resolver/**'
+      - 'platform/lab/**'
       - 'demo/mock-apps/**'
+      - 'sdks/**'
       - 'docker-compose.backing.yml'
       - 'docker-compose.apps.yml'
+      - '.dockerignore'
+      - 'Directory.Build.props'
+      - 'global.json'
       - 'Makefile'
       - 'scripts/**'
-      - '.github/workflows/playwright-e2e.yml'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
 
 concurrency:
   group: playwright-e2e-${{ github.ref }}
@@ -52,15 +37,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # Fast gate, no Docker: lints the P1 data-testid/Key scheme across the UI
-      # surfaces and validates the Makefile + Compose developer surfaces. Fails a
-      # PR in seconds on a missing identifier, without waiting for the full e2e.
       - name: Run contracts lint
         run: make test-contracts
 
@@ -70,23 +54,34 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      # coverage-floors runs the Node SDK vitest coverage, which needs the SDK's
-      # dev deps (vitest/v8) installed first — setup-node alone does not install them.
+      - name: Restore Node SDK npm downloads
+        id: npm
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.npm/_cacache
+          key: npm-v1-${{ runner.os }}-${{ runner.arch }}-node20-sdk-${{ hashFiles('sdks/node/package-lock.json') }}
+
       - name: Install Node SDK dependencies
         working-directory: sdks/node
         run: npm ci
 
-      # Enforce the measured per-surface coverage floors (Node SDK 90/80;
-      # Portal + resolver are layer-gated by the e2e / integration jobs, not a
-      # misleading unit-line floor). Fast, Node-only, no Docker.
       - name: Enforce coverage floors
         run: make coverage-floors
+
+      - name: Save Node SDK npm downloads from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.npm.outputs.cache-primary-key }}
 
   e2e:
     name: Playwright whole-case E2E (isolated stack)
@@ -94,36 +89,129 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
 
       - name: Set up Node 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
+      # Compare the base parent with the exact synthetic merge commit under test.
+      # An independent path guard limits omission to test sources with live gates.
+      - name: Decide whether the browser suite is needed
+        id: route
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+          import { appendFileSync } from 'node:fs'
+
+          function decide() {
+            if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return 'full event'
+
+            const parents = run('git', ['show', '-s', '--format=%P', 'HEAD']).trim().split(' ')
+            const [base, head] = parents
+            if (parents.length !== 2 || base !== process.env.PR_BASE || head !== process.env.PR_HEAD) {
+              return 'checkout does not match PR merge parents'
+            }
+            if (run('git', ['merge-base', 'HEAD', base]).trim() !== base) {
+              return 'merge base is uncertain'
+            }
+
+            const diff = run('git', ['diff', '--no-ext-diff', '--name-only', '-z', '--no-renames', base, 'HEAD', '--'])
+            if (!diff) return 'empty diff'
+
+            const owners = new Set()
+            for (const path of diff.slice(0, -1).split('\0')) {
+              if (/^demo\/mock-apps\/dotnet\/bank\/tests\/Bank\.Tests\.Unit\/[^/]+\.cs$/.test(path)) {
+                owners.add('test-unit-bank')
+              } else if (/^demo\/mock-apps\/dotnet\/bank\/ui\/test\/.+\.test\.ts$/.test(path)) {
+                owners.add('test-unit-bank-ui')
+              } else if (/^sdks\/node\/tests\/unit\/.+\.test\.ts$/.test(path)) {
+                owners.add('test-unit-node-sdk')
+              } else if (/^sdks\/dotnet\/tests\/OHPP\.(?:Protocol|Sdk|Sdk\.Server)\.Tests\.Unit\/.+\.cs$/.test(path)) {
+                owners.add('test-unit-sdk')
+              } else if (/^platform\/lab\/OHPP\.Lab\.Tests\.Unit\/.+\.cs$/.test(path)) {
+                owners.add('test-unit-lab')
+              } else if (/^platform\/portal\/src\/.+\.test\.tsx?$/.test(path)) {
+                owners.add('test-unit-portal')
+              } else if (/^tests\/contracts\/[^/]+\.test\.mjs$/.test(path)) {
+                owners.add('test-contracts')
+              } else {
+                return 'change outside verified unit-test sources'
+              }
+            }
+
+            const plan = JSON.parse(run('make', ['--no-print-directory', '-s', 'verify-plan'], { VERIFY_BASE: base }))
+            // The coverage floor runs the Node SDK suite. Strict host runs
+            // the other admitted unit suites on their respective paths.
+            const covered = new Set([
+              'test-contracts', 'coverage-floors', 'test-unit-node-sdk',
+              'test-unit-sdk', 'test-unit-lab', 'test-unit-portal', 'test-unit-bank', 'test-unit-bank-ui',
+            ])
+            if (plan?.fallback !== false || !Array.isArray(plan.suites) ||
+                plan.suites.some(suite => !covered.has(suite)) ||
+                [...owners].some(owner => !plan.suites.includes(owner))) {
+              return 'planner requires full coverage or did not confirm every unit owner'
+            }
+            return ''
+          }
+
+          function run(command, args, env = {}) {
+            return execFileSync(command, args, {
+              encoding: 'utf8',
+              env: { ...process.env, ...env },
+              stdio: ['ignore', 'pipe', 'pipe'],
+              timeout: 30000,
+            })
+          }
+
+          let reason
+          try {
+            reason = decide()
+          } catch {
+            reason = 'history or planner unavailable'
+          }
+          console.log(reason ? `Playwright runs: ${reason}` : 'Playwright omitted: verified unit-test-only PR')
+          appendFileSync(process.env.GITHUB_OUTPUT, `browser=${reason ? 'run' : 'skip'}\n`)
+          JS
+
       - name: Set up Python 3 (keycloak redirect generator)
+        if: steps.route.outputs.browser != 'skip'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
+      - name: Restore E2E npm downloads
+        id: npm
+        if: steps.route.outputs.browser != 'skip'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.npm/_cacache
+          key: npm-v1-${{ runner.os }}-${{ runner.arch }}-node20-e2e-${{ hashFiles('tests/e2e/package-lock.json') }}
+
       - name: Install E2E dependencies
+        if: steps.route.outputs.browser != 'skip'
         working-directory: tests/e2e
         run: npm ci
 
       - name: Install Playwright browser (chromium)
+        if: steps.route.outputs.browser != 'skip'
         working-directory: tests/e2e
         run: npx playwright install --with-deps chromium
 
-      # make test delegates to playwright, whose global-setup builds the app tier
-      # from source (docker compose up --build) — so the branch's new ohpp.*
-      # testids are compiled into the Portal/app images this run tests against.
-      # TEARDOWN_FULL=1 makes global-teardown remove the whole stack + volumes.
       - name: Run Playwright whole-case E2E
+        if: steps.route.outputs.browser != 'skip'
         env:
           TEARDOWN_FULL: '1'
         run: make test
 
       - name: Upload Playwright report on failure
-        if: failure()
+        if: failure() && steps.route.outputs.browser != 'skip'
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
@@ -132,3 +220,10 @@ jobs:
             tests/e2e/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Save E2E npm downloads from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.npm.outputs.cache-primary-key }}

@@ -140,19 +140,13 @@ Most production implementations use push notifications as the primary channel wi
 
 ---
 
-## Reference implementation (planned)
+## Reference implementation
 
-A reference Resolver implementation in .NET 10 is planned as part of this project. It will handle:
-
-- ServiceMetadata serving
-- Registration ceremony (including TLS-based domain verification)
-- Token issuance and validation
-- Request routing
-- JWKS publication with key rotation support
-- Status polling
-- Request cancellation
-
-Until the reference implementation is available, the protocol specification in [section 04](../04-specification/01-message-schemas.md) defines everything needed to build a Resolver from scratch.
+The [reference Resolver](../../platform/resolver/) targets .NET 8. Use
+[the quick start](01-quick-start.md) for the local demo. The
+[protocol specification](../04-specification/01-message-schemas.md) defines
+the contract for independent implementations. The optional strict lab
+exercises a subset of the transport and requires separate configuration.
 
 ---
 

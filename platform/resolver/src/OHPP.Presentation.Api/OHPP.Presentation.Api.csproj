@@ -18,6 +18,8 @@
     <ProjectReference Include="..\OHPP.Infrastructure.Serilog\OHPP.Infrastructure.Serilog.csproj" />
     <ProjectReference Include="..\OHPP.Infrastructure.OpenTelemetry\OHPP.Infrastructure.OpenTelemetry.csproj" />
     <ProjectReference Include="..\OHPP.Infrastructure.Protocol.Local\OHPP.Infrastructure.Protocol.Local.csproj" />
+    <!-- DEV 1 lab storage (service-only, not public SDK) -->
+    <ProjectReference Include="..\..\..\lab\OHPP.Lab.PostgreSql\OHPP.Lab.PostgreSql.csproj" />
     <ProjectReference Include="..\..\..\..\sdks\dotnet\src\OHPP.Sdk.Server\OHPP.Sdk.Server.csproj" />
     <ProjectReference Include="..\..\..\..\sdks\dotnet\src\OHPP.Sdk\OHPP.Sdk.csproj" />
   </ItemGroup>

@@ -5,8 +5,12 @@ WORKDIR /src
 COPY Directory.Build.props .
 
 # Copy SDK dependencies
+COPY sdks/dotnet/src/OHPP.Protocol.StrictCrypto/ sdks/dotnet/src/OHPP.Protocol.StrictCrypto/
 COPY sdks/dotnet/src/OHPP.Protocol/ sdks/dotnet/src/OHPP.Protocol/
 COPY sdks/dotnet/src/OHPP.Sdk/ sdks/dotnet/src/OHPP.Sdk/
+
+# Copy lab storage dependency (DEV 1, service-only)
+COPY platform/lab/OHPP.Lab.PostgreSql/ platform/lab/OHPP.Lab.PostgreSql/
 
 # Copy bank projects
 COPY demo/mock-apps/dotnet/bank/src/ demo/mock-apps/dotnet/bank/src/

@@ -1,0 +1,32 @@
+name: Portal components
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'platform/portal/**'
+      - 'Makefile'
+      - '.github/workflows/portal.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: platform/portal/package-lock.json
+      - run: npm --prefix platform/portal ci
+      - run: make test-unit-portal

@@ -5,6 +5,7 @@ using Bank.Infrastructure;
 using Bank.Services;
 using OHPP.Protocol.Models;
 using OHPP.Sdk;
+using OHPP.Lab.PostgreSql;
 using Npgsql;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi.Any;
@@ -68,6 +69,9 @@ var worldDatabaseConnectionString = builder.Configuration.GetConnectionString("W
     ?? builder.Configuration["WorldDatabase:ConnectionString"]
     ?? "Host=postgres;Port=5432;Database=ohpp;Username=ohpp;Password=ohpp";
 builder.Services.AddSingleton(new NpgsqlDataSourceBuilder(worldDatabaseConnectionString).Build());
+// DEV 1 lab storage (default-off): dedicated lab data source, separate
+// from the base world data source. No lab routes in this slice.
+builder.Services.AddOhppLabStorage(builder.Configuration, LabStorageDefaults.BankRole);
 builder.Services.AddSingleton<WorldDatabaseInitializer>();
 builder.Services.AddSingleton<IAccountStore, PostgresAccountStore>();
 builder.Services.AddSingleton<ITransactionStore, PostgresTransactionStore>();

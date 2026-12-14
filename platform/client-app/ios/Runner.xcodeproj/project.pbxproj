@@ -18,6 +18,9 @@
 		A1B2C3D4E5F60001DEADBEEF /* CryptoChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60002DEADBEEF /* CryptoChannel.swift */; };
 		D34D45392BA85634F6387E65 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA8E0594BC0A5423BD569D79 /* Pods_Runner.framework */; };
 		F77367860BD09C8EB7CADCF8 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8C9CCF52D1419AC885B2DB4A /* Pods_RunnerTests.framework */; };
+		51A800000000000000000002 /* StrictPaymentKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A800000000000000000001 /* StrictPaymentKey.swift */; };
+		51A800000000000000000004 /* StrictNativeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 51A800000000000000000003 /* StrictNativeCore */; };
+		51A800000000000000000007 /* StrictReviewChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A800000000000000000006 /* StrictReviewChannel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +72,8 @@
 		A1B2C3D4E5F60002DEADBEEF /* CryptoChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CryptoChannel.swift; sourceTree = "<group>"; };
 		A29AD68B8D1D84B0F74A3AEF /* Pods-RunnerTests.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.profile.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.profile.xcconfig"; sourceTree = "<group>"; };
 		EA8E0594BC0A5423BD569D79 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		51A800000000000000000001 /* StrictPaymentKey.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrictPaymentKey.swift; sourceTree = "<group>"; };
+		51A800000000000000000006 /* StrictReviewChannel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StrictReviewChannel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,6 +90,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D34D45392BA85634F6387E65 /* Pods_Runner.framework in Frameworks */,
+				51A800000000000000000004 /* StrictNativeCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -151,6 +157,8 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				A1B2C3D4E5F60002DEADBEEF /* CryptoChannel.swift */,
+				51A800000000000000000001 /* StrictPaymentKey.swift */,
+				51A800000000000000000006 /* StrictReviewChannel.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -210,6 +218,9 @@
 			dependencies = (
 			);
 			name = Runner;
+			packageProductDependencies = (
+				51A800000000000000000003 /* StrictNativeCore */,
+			);
 			productName = Runner;
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
 			productType = "com.apple.product-type.application";
@@ -243,6 +254,9 @@
 				Base,
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
+			packageReferences = (
+				51A800000000000000000005 /* XCLocalSwiftPackageReference "StrictNativeCore" */,
+			);
 			productRefGroup = 97C146EF1CF9000F007C117D /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -384,6 +398,8 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				A1B2C3D4E5F60001DEADBEEF /* CryptoChannel.swift in Sources */,
+				51A800000000000000000002 /* StrictPaymentKey.swift in Sources */,
+				51A800000000000000000007 /* StrictReviewChannel.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
@@ -417,6 +433,22 @@
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		51A800000000000000000005 /* XCLocalSwiftPackageReference "StrictNativeCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = StrictNativeCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		51A800000000000000000003 /* StrictNativeCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 51A800000000000000000005 /* XCLocalSwiftPackageReference "StrictNativeCore" */;
+			productName = StrictNativeCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+
 
 /* Begin XCBuildConfiguration section */
 		249021D3217E4FDB00AE95B9 /* Profile */ = {

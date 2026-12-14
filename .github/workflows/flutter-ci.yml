@@ -1,41 +1,47 @@
 name: Flutter Client App CI
 
-# Builds the one-OS image from .devcontainer/Dockerfile INSIDE the CI run, then
-# runs lint / test / golden in it. No registry, no cross-workflow dependency:
-# the image is a pure function of the committed Dockerfile, so what CI runs is
-# byte-identical to what `make ci-flutter` runs locally. Font parity with the
-# image is what makes the golden tests deterministic across macOS/Linux/CI.
-
-# Gating model (see playwright-e2e.yml for the full rationale):
-#   pull_request  -> pre-merge gate, path-filtered to client-app changes.
-#   push to main  -> post-merge trunk baseline, no path filter so every commit on
-#                    main runs this unconditionally.
+# Use the same one-OS image and font environment as make ci-flutter.
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
     paths:
       - 'platform/client-app/**'
+      - 'demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/FrozenAppendix.json'
+      - 'Makefile'
       - '.github/workflows/flutter-ci.yml'
       - '.devcontainer/**'
+
+permissions:
+  contents: read
 
 concurrency:
   group: flutter-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  native:
+    name: Native review on the macOS host
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - run: make test-ios-strict-native-host
+
   flutter:
     name: Lint + Test + Goldens (one-OS image)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Build the image from the committed Dockerfile. gha cache keeps repeat
-      # runs fast; the first run pays the full Flutter/dotnet/node build once.
       - name: Build one-OS image
         uses: docker/build-push-action@v6
         with:
@@ -44,27 +50,21 @@ jobs:
           tags: ohpp-dev-image:ci
           load: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
 
-      - name: Lint (analyze, no-fatal-infos)
+      # Keep package resolution and the Flutter tool cache in the same container
+      # for analysis and tests. Plain flutter test compares the committed goldens.
+      - name: Analyze and run Flutter tests
         run: >
           docker run --rm -v "$PWD":/workspace -w /workspace/platform/client-app
-          ohpp-dev-image:ci bash -c "flutter pub get && flutter analyze --no-fatal-infos"
+          ohpp-dev-image:ci bash -c
+          "flutter pub get && flutter analyze --no-pub --no-fatal-infos && flutter test --no-pub"
 
-      - name: Unit + Widget + Integration + Golden tests
-        # Plain `flutter test` runs the golden tests too; the tolerant comparator
-        # in test/flutter_test_config.dart compares them against the committed
-        # baselines and passes sub-0.02% cross-arch drift. Do NOT use
-        # --update-goldens here: that rewrites the PNGs on disk instead of
-        # comparing, which defeats the comparator and fails a dirty-check on any
-        # cross-arch byte difference.
-        run: >
-          docker run --rm -v "$PWD":/workspace -w /workspace/platform/client-app
-          ohpp-dev-image:ci bash -c "flutter pub get && flutter test"
-
-  # E2E device tests require a real iOS simulator (Xcode), which no hosted CI
-  # runner can provide alongside the Docker-hosted backend stack. They run
-  # locally via `make flutter-e2e-device` on the wired iPhone — the documented
-  # hardware boundary — not in hosted CI. (The former macOS nightly that tried
-  # to run them was retired: hosted mac runners cannot boot Docker via Colima,
-  # so it could never pass.)
+      - name: Save failed golden comparisons
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-golden-diffs
+          path: platform/client-app/test/**/failures/*.png
+          if-no-files-found: ignore
+          retention-days: 3

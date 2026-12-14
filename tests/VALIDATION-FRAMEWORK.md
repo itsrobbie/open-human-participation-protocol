@@ -1,9 +1,86 @@
 # Validation framework (automated testing contract)
 
-> Canonical, version-controlled copy. A local mirror at
-> `.kiro/steering/validation-framework.md` auto-loads this for the AI agent, but
-> THIS file is the source of truth that travels with the repo and CI. Edit here.
+This is the version-controlled testing contract for contributors and CI.
 
+## One owner per assertion
+
+For every behavior, choose the fastest test that can show the actual failure.
+Keep its variations there. A higher layer may exercise the same code only to
+observe a different fact. Name that fact in the test. Before adding a case,
+check the existing owner. Extend or replace it instead of adding another copy.
+When moving coverage, show that the replacement catches the failure and passes
+on the fix before removing the old assertion.
+
+| Observation | Lowest suitable layer |
+| --- | --- |
+| Decisions, exact bytes, limits, timing, retry policy, state changes | Unit or property test with controlled inputs and clocks |
+| Rendering, focus, semantics, tap routing and bridge mapping | Component or widget |
+| Pixels for a distinct visual state | Golden within the widget suite |
+| Actual SQL constraints, transaction races and restart durability | Database integration |
+| Real listener binding and authenticated service handoff | Narrow transport integration |
+| Cross-system delivery and independently observed final effect | One shared whole-case journey |
+| Physical prompts, hardware behavior and witnessed accessibility | Separate device qualification |
+
+A missed response is an unknown result until the authoritative observer can
+reconcile it. Independent observations have their own inputs and acceptance
+criteria. A repeated calculation from the implementation under test cannot
+replace one of these observations.
+
+Keep the default unit gate free of containers, network services and devices.
+Use integration or E2E only when a lower layer cannot prove the connection in
+question. Do not replay the business rule matrix through a service or browser.
+Collect coverage during the same execution. Verification must leave golden
+baselines unchanged. Only regenerate them for intentional, reviewed changes.
+
+## Fast local verification
+
+Use `make verify-plan` first on a new checkout. It reads Git without fetching.
+The default baseline is the merge base with the local `origin/main` reference
+(or local `main` when that reference is absent). Refresh stale references before
+review. Override with a full commit or tree ID, for example
+`VERIFY_BASE=$(git rev-parse HEAD) make verify` for working changes alone.
+The comparison includes staged, unstaged and nonignored untracked files.
+Renames include both paths. A bad baseline is an error. Unknown and shared
+build inputs select the full host set.
+
+Provision the toolchains in the development guide. Install locked dependencies
+with `npm ci --prefix <directory>` in the selected Node projects, including
+`sdks/node` for its consumers. Use `make install-bank-ui` for the Bank form.
+The full host selection needs .NET, Node, Flutter and macOS Swift tools.
+The selector never starts the application stack, a simulator or a phone.
+
+| Command | Output |
+| --- | --- |
+| `make verify-plan` | JSON with the ordered union of suites, fast targets, deferred targets, changed file count and fallback reasons |
+| `make verify` | Concise results for the fast targets with timings and separate gates |
+| `make verify-json` | Same run with one JSON object on stdout, including each target, actual Make goals, counts and elapsed milliseconds |
+
+A clean tree reports `clean`. Changes with only separate checks report
+`deferred`. A `passed` result covers executed host tests only. Inspect
+`deferred` before deciding whether a change is verified. For example, E2E
+spec changes alone require `make test`. Missing results, skips or command
+failures stop execution with a nonzero exit. Inspect `remaining` and rerun
+the failing goal directly for its complete log. No host result qualifies
+hardware or grants release approval.
+
+## Maintaining the selection
+
+[The selector](../scripts/verify.mjs) maps paths to Make targets. Put narrow
+fixture and test ownership before broader source directories. Include every
+consumer of shared inputs, including linked test files. Keep a single owner
+per assertion and deduplicate the union of all changed paths. The Node SDK
+suite collects coverage once and evaluates the existing floors. The Node
+apps share a single SDK build during verification.
+
+When adding a project, a dependency or a test suite, update the selector,
+Make target and applicable workflow together. Add a positive route and a
+nearby exclusion in [the selection tests](contracts/verify.test.mjs). Run
+`make test-contracts`. The [CI checks](contracts/ci-layout.test.mjs) exercise
+the browser decision against selective, mixed and uncertain changes.
+Only verified test-only pull requests with independent owners may omit
+browser setup. Main keeps the full browser job. Strict host lanes run
+concurrently and all must succeed. The Flutter job resolves packages once
+before analysis and golden comparison.
 
 This repo's whole value is a cross-system handoff (requester -> Resolver ->
 attester -> back to requester, with a cryptographic audit trail). Tests that
@@ -64,9 +141,9 @@ Everything below removes these structurally.
 
 1. A new interactive element ships with its Key/data-testid in the same change. CI
    lints this; a missing identifier fails the build.
-2. A new requester app or request type ships a `WholeCaseScenario` (web attester at
-   minimum; app attester if a native app renders the flow) WITH the P5 audit
-   assertion.
+2. Add a `WholeCaseScenario` with the P5 audit assertion only for a new
+   cross-system connection. Reuse the existing journey for request types
+   sharing that connection. Cover differences at the lowest capable layer.
 3. No raw selector / `find.byType().first` / `getByText` as test LOGIC. Use page
    objects (web) or keyed finders + the driver (Flutter). Seeding/assertion via
    backend APIs is allowed in Dart integration tests (as the Bank test does), never
@@ -83,13 +160,10 @@ The Bank whole-case is the canonical example both sides ride:
 Shared fixtures live under `tests/e2e/pages/` + `tests/e2e/fixtures/` (web) and
 `platform/client-app/integration_test/support/` (Flutter).
 
-## How to add a whole-case test for a new app (the 5-line recipe)
+## How to cover a new cross-system connection
 1. Add `data-testid`/`Key` to the app's action-initiation control + result view.
 2. Add a page object (web) or reuse `OhppAttester` (app) for the attester steps.
 3. Instantiate `WholeCaseScenario` with: requester driver, attester driver, the
    action, the expected done-state.
 4. The fixture asserts the audit record automatically (P5).
 5. Run serially; it is deterministic by construction.
-
-Full plan + surface inventory:
-`aidlc-docs/construction/plans/agentic-validation-framework-plan.md`.

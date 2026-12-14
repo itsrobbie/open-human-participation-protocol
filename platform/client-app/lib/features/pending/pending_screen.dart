@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:ohpp_client/core/theme/app_colors.dart';
 import 'package:ohpp_client/features/pending/request_detail_sheet.dart';
+import 'package:ohpp_client/features/pending/strict_pending.dart';
 import 'package:ohpp_client/shared/models/attestation.dart';
 import 'package:ohpp_client/shared/models/participation_request.dart';
 import 'package:ohpp_client/shared/providers/attestation_service_provider.dart';
@@ -10,10 +11,17 @@ import 'package:ohpp_client/shared/providers/pending_provider.dart';
 
 /// Pending participation requests screen (Tab 1).
 class PendingScreen extends ConsumerWidget {
-  const PendingScreen({super.key});
+  const PendingScreen({
+    super.key,
+    this.strictReview = const bool.fromEnvironment('OHPP_STRICT_REVIEW'),
+  });
+
+  // Selects a surface only. No flag installs credentials or trust.
+  final bool strictReview;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (strictReview) return const StrictPending();
     final state = ref.watch(pendingProvider);
 
     return Scaffold(

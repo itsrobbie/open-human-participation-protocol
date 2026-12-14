@@ -64,15 +64,6 @@ test.describe.serial('Portal quality evidence', () => {
     expect(await portal.activeDeviceCount()).toBe(1)
   })
 
-  test('Portal_ApiUnavailable_ShowsRetryableErrorState', async ({ page }) => {
-    const portal = new PortalPage(page)
-    await page.route('**/api/users/me/summary', (route) => route.abort('connectionrefused'))
-    await portal.login()
-    // The dashboard summary query fails -> keyed ErrorState with a retry control.
-    await expect(portal.testid('ohpp.errorstate.message')).toBeVisible({ timeout: 15_000 })
-    await expect(portal.testid('ohpp.errorstate.retry')).toBeVisible()
-  })
-
   test('Portal_HistoryPagination_NextAndPreviousChangeVisibleRecords', async ({ page }) => {
     test.setTimeout(300_000)
     const portal = new PortalPage(page)

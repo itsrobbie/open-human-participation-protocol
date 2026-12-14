@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\OHPP.Protocol\OHPP.Protocol.csproj" />
+    <ProjectReference Include="..\..\src\OHPP.Protocol.StrictCrypto\OHPP.Protocol.StrictCrypto.csproj" />
   </ItemGroup>
 
   <ItemGroup>
