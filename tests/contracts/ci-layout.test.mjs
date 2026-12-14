@@ -76,6 +76,7 @@ test('main retains each workflow and Playwright still owns contracts, coverage a
   assert.match(container, /name: Lint \+ Test \+ Goldens \(one-OS image\)/)
   assert.match(container, /flutter pub get && flutter analyze --no-pub --no-fatal-infos && flutter test --no-pub/)
   assert.equal((container.match(/flutter pub get/g) ?? []).length, 1)
+  assert.match(container, /if: failure\(\)\n        uses: actions\/upload-artifact@v4[\s\S]+path: platform\/client-app\/test\/\*\*\/failures\/\*\.png/)
 })
 
 test('dependency caches are scoped to their inputs and shared saves originate on main', () => {
