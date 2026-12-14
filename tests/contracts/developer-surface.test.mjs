@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 const root = new URL('../../', import.meta.url)
@@ -72,4 +76,63 @@ test('PortalContract_ProtocolLabRouteAndNavigationAreFlagGated', async () => {
   assert.match(router, /import\.meta\.env\.VITE_ENABLE_PROTOCOL_LAB\s*===\s*'true'/)
   assert.match(router, /protocolLabEnabled\s*\?\s*\[/)
   assert.match(dockerfile, /ARG VITE_ENABLE_PROTOCOL_LAB=false/)
+})
+// Behavioural fixture: run the real Makefile's flutter-play-device recipe in
+// a temp dir with stubbed device-unlock check and `flutter` on PATH, and
+// assert the argv Make actually passes. _BANK_OFFLINE_ONLY=1 skips stack
+// allocation. No device, build or network.
+test('MakefileContract_FlutterPlayDevice_ResolverUrlBehaviour', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'ohpp-play-device-'))
+  try {
+    await mkdir(join(tmp, 'bin'), { recursive: true })
+    await mkdir(join(tmp, 'scripts'), { recursive: true })
+    await mkdir(join(tmp, 'platform/client-app'), { recursive: true })
+    await writeFile(join(tmp, 'Makefile'), await read('Makefile'))
+    await writeFile(join(tmp, 'bin/flutter'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$FLUTTER_STUB_LOG"\n', { mode: 0o755 })
+    await writeFile(join(tmp, 'scripts/check-ios-device-unlocked.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+
+    const run = async (label, vars) => {
+      const log = join(tmp, `${label}.argv`)
+      const env = { ...process.env, PATH: `${join(tmp, 'bin')}:${process.env.PATH}`, FLUTTER_STUB_LOG: log }
+      for (const key of ['FLUTTER_RESOLVER_URL', 'FLUTTER_DEVICE_HOST', 'FLUTTER_PLAY_CLEAN']) delete env[key]
+      const res = spawnSync('make', ['-C', tmp, '_BANK_OFFLINE_ONLY=1', 'flutter-play-device', 'FLUTTER_DEVICE_ID=test-device', ...vars], { encoding: 'utf8', env })
+      const argv = existsSync(log) ? await readFile(log, 'utf8') : ''
+      return { res, argv }
+    }
+
+    for (const [label, url] of [['url-port', 'https://resolver.example.com:8443'], ['url-plain', 'https://resolver.example.com']]) {
+      const vars = [`FLUTTER_RESOLVER_URL=${url}`]
+      if (label === 'url-port') vars.push('FLUTTER_DEVICE_HOST=old.example.org')
+      const { res, argv } = await run(label, vars)
+      assert.equal(res.status, 0, res.stdout + res.stderr)
+      assert.ok(argv.split('\n').includes(`--dart-define=RESOLVER_URL=${url}`), argv)
+      assert.ok(!argv.includes('KEYCLOAK_TOKEN_URL'), argv)
+      assert.ok(!argv.includes(':5050'), argv)
+      assert.ok(argv.split('\n').includes('--release'), argv)
+      assert.ok(!argv.includes('OHPP_ANTI_AGENT_MODE=test'), argv)
+    }
+
+    const host = await run('host-fallback', ['FLUTTER_DEVICE_HOST=mac.example.ts.net'])
+    assert.equal(host.res.status, 0, host.res.stdout + host.res.stderr)
+    assert.ok(host.argv.split('\n').includes('--dart-define=RESOLVER_URL=http://mac.example.ts.net:5050'), host.argv)
+    assert.ok(host.argv.split('\n').includes('--dart-define=KEYCLOAK_TOKEN_URL=http://mac.example.ts.net:8080/realms/ohpp/protocol/openid-connect/token'), host.argv)
+
+    const invalid = [
+      'http://resolver.example.com:8443',
+      'https://resolver.example.com:8443/path',
+      'https://resolver.example.com/?q=1',
+      'https://resolver.example.com#frag',
+      'https://user:secret@resolver.example.com',
+      'https://resolver.example.com:99999',
+      'https://resolver.example.com:0',
+      'https://resolver.example.com:8443:8443',
+    ]
+    for (const [i, url] of invalid.entries()) {
+      const { res, argv } = await run(`invalid-${i}`, [`FLUTTER_RESOLVER_URL=${url}`])
+      assert.notEqual(res.status, 0, `accepted invalid URL: ${url}`)
+      assert.equal(argv, '', `flutter ran for invalid URL: ${url}`)
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
 })

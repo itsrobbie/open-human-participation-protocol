@@ -61,7 +61,7 @@ help: ## Show the getting-started guide and common commands
 	@printf '  \033[1mFLUTTER ON DEVICE\033[0m\n'
 	@printf '    make flutter-test-e2e    \033[2mE2E on the iOS simulator (dev + first-round validation)\033[0m\n'
 	@printf '    make flutter-e2e-device  \033[2mE2E on a WIRED iPhone (validation sign-off)\033[0m\n'
-	@printf '    make flutter-play-device \033[2mRelease build on a WIRELESS iPhone for UX/UI play (tailnet/LAN)\033[0m\n'
+	@printf '    make flutter-play-device \033[2mInstall via USB for manual use (private HTTPS or LAN)\033[0m\n'
 	@printf '\n'
 	@printf '  \033[1mVERIFY (live checks against a running dev stack)\033[0m\n'
 	@printf '    make verify-landing        \033[2mFront door serves + links resolve\033[0m\n'
@@ -682,6 +682,17 @@ FLUTTER_E2E_DEVICE ?=
 FLUTTER_DEVICE_ID ?=
 FLUTTER_DEVICE_HOST ?=
 
+# Optional clean HTTPS Resolver origin for flutter-play-device only, as an
+# alternative to FLUTTER_DEVICE_HOST, e.g.
+#   FLUTTER_RESOLVER_URL=https://my-mac.my-tailnet.ts.net:8443
+# No path, query, fragment or credentials. When set, only RESOLVER_URL is
+# defined (no identity-provider define) and the host fallback is ignored.
+# Frozen unexpanded so a value containing $(...) is never executed by Make;
+# the recipe reads it from the shell environment and validates it there.
+FLUTTER_RESOLVER_URL ?=
+override FLUTTER_RESOLVER_URL := $(value FLUTTER_RESOLVER_URL)
+export FLUTTER_RESOLVER_URL
+
 # Backend --dart-defines the app reads to reach a non-localhost host. Empty
 # unless FLUTTER_DEVICE_HOST is set (then they point every backend URL at it
 # over the plain-HTTP dev ports; the dev TLS certs only have SANs for localhost
@@ -741,7 +752,7 @@ flutter-run-device: ## Run the app on a connected device with observability enab
 # Three-mode split (see also flutter-test-e2e for the simulator path):
 #   dev + first-round validation  -> simulator        (make flutter-test-e2e)
 #   validation sign-off           -> WIRED device      (make flutter-e2e-device)
-#   UX/UI hands-on feedback       -> WIRELESS device   (make flutter-play-device)
+#   UX/UI hands-on feedback       -> USB install       (make flutter-play-device)
 
 # Which integration_test/*.dart files the on-device sign-off drives, in order.
 # Override to run a subset while bringing tests up one at a time, e.g.:
@@ -777,9 +788,13 @@ flutter-e2e-device: ## Validation sign-off: automated E2E on a WIRED physical de
 	done
 	@echo "✓ On-device E2E passed (wired)"
 
-flutter-play-device: ## UX/UI hands-on: install a RELEASE build on the device (wireless OK) pointed at FLUTTER_DEVICE_HOST over your tailnet/LAN (not for automated testing)
+flutter-play-device: ## UX/UI hands-on: Install a release build via USB with FLUTTER_RESOLVER_URL (HTTPS origin) or FLUTTER_DEVICE_HOST
 	@[ -n "$(FLUTTER_DEVICE_ID)" ] || (echo "Error: set FLUTTER_DEVICE_ID in .env.local (see 'flutter devices')." && exit 1)
-	@[ -n "$(FLUTTER_DEVICE_HOST)" ] || (echo "Error: set FLUTTER_DEVICE_HOST in .env.local (LAN IP or tailnet host the phone can reach)." && exit 1)
+	@[ -n "$(FLUTTER_DEVICE_HOST)" ] || [ -n "$$FLUTTER_RESOLVER_URL" ] || (echo "Error: set FLUTTER_DEVICE_HOST in .env.local (LAN IP or tailnet host the phone can reach), or FLUTTER_RESOLVER_URL=https://<host>[:port]." && exit 1)
+	@if [ -n "$$FLUTTER_RESOLVER_URL" ]; then \
+		python3 -c 'import os,re,sys; u=os.environ["FLUTTER_RESOLVER_URL"]; m=re.fullmatch(r"https://((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?::([0-9]+))?", u); sys.exit(0 if m and (m.group(2) is None or 1 <= int(m.group(2)) <= 65535) else 1)' \
+		|| (echo "Error: FLUTTER_RESOLVER_URL must be a clean HTTPS origin, e.g. https://my-mac.my-tailnet.ts.net[:port] (no path, query, fragment or credentials)." >&2; exit 1); \
+	fi
 	@echo "Checking the iPhone is unlocked (a locked device can't install/launch)..."
 	@./scripts/check-ios-device-unlocked.sh "$(FLUTTER_DEVICE_ID)"
 	@# Incremental by default. Pass FLUTTER_PLAY_CLEAN=1 to force a fresh build
@@ -788,10 +803,14 @@ flutter-play-device: ## UX/UI hands-on: install a RELEASE build on the device (w
 		echo "FLUTTER_PLAY_CLEAN set: forcing a clean rebuild..."; \
 		cd platform/client-app && flutter clean > /dev/null 2>&1 && rm -rf build/ios && cd - > /dev/null; \
 	fi
-	@echo "Installing RELEASE build on $(FLUTTER_DEVICE_ID), backend host $(FLUTTER_DEVICE_HOST) ..."
-	cd platform/client-app && flutter run --release -d "$(FLUTTER_DEVICE_ID)" \
-		$(FLUTTER_DEVICE_DEFINES) $(FLUTTER_OBS_DEFINES)
-	@echo "Release build installed. Over wireless, flutter run may not stay attached — that's fine:"
+	@if [ -n "$$FLUTTER_RESOLVER_URL" ]; then \
+		echo "Installing RELEASE build on $(FLUTTER_DEVICE_ID), Resolver URL $$FLUTTER_RESOLVER_URL ..."; \
+		cd platform/client-app && flutter run --release -d "$(FLUTTER_DEVICE_ID)" --dart-define=RESOLVER_URL="$$FLUTTER_RESOLVER_URL" $(FLUTTER_OBS_DEFINES); \
+	else \
+		echo "Installing RELEASE build on $(FLUTTER_DEVICE_ID), backend host $(FLUTTER_DEVICE_HOST) ..."; \
+		cd platform/client-app && flutter run --release -d "$(FLUTTER_DEVICE_ID)" $(FLUTTER_DEVICE_DEFINES) $(FLUTTER_OBS_DEFINES); \
+	fi
+	@echo "Release build installed. You can now disconnect the USB cable."
 	@echo "the release app runs standalone. Just tap the app icon on the phone to open it."
 
 flutter-lint: ## Run Flutter analyzer (lint)
