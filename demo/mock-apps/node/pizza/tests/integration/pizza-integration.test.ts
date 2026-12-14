@@ -46,6 +46,13 @@ function createInMemoryFlowStore(): IOhppPizzaFlowStore {
     getByTransactionId: vi.fn(async (txnId: string) =>
       flows.find((f) => f.transactionId === txnId) ?? null),
     getAllActive: vi.fn(async () => flows.filter((f) => f.status === 'in_progress')),
+    completeWithOrder: vi.fn(async (f: OhppPizzaFlow) => {
+      const idx = flows.findIndex((x) => x.id === f.id && x.userId === f.userId
+        && x.status === 'in_progress' && x.activeRequestId === f.activeRequestId);
+      if (idx < 0) return false;
+      flows[idx] = { ...f, selections: { ...f.selections } };
+      return true;
+    }),
   };
 }
 

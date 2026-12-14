@@ -1,10 +1,11 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:ohpp_client/shared/models/models.dart';
 
 /// Interface for the platform crypto service (signing with secure enclave key).
 abstract class CryptoServiceInterface {
-  /// Sign the canonical attestation payload. Returns the device signature the
+  /// Sign the payload's exact UTF-8 bytes. Returns the device signature the
   /// resolver verifies against the registered public key (ES256, base64url).
   Future<String> sign(String payload);
 
@@ -43,27 +44,50 @@ class CryptoSigningError implements Exception {
   String toString() => 'CryptoSigningError: $message';
 }
 
-/// Builds and signs attestation payloads for submission to the Resolver.
+/// Builds and signs direct device attestations for submission to the Resolver.
+///
+/// The signed payload is a JSON object with no signature field: a fresh UUID
+/// v4 id, the request and device identifiers, the typed decision with its
+/// timestamp, a direct resolution naming this device as the endpoint, and
+/// the issued-at instant (the same instant as the decision timestamp). The
+/// exact UTF-8 bytes of that object are signed via [CryptoServiceInterface]
+/// and submitted as the attestation payload alongside the separate signature.
 class AttestationBuilder {
   final CryptoServiceInterface cryptoService;
 
   AttestationBuilder({required this.cryptoService});
 
   /// Build a signed attestation for the given request and decision.
-  /// Validates the decision payload, serializes to canonical JSON, signs, and returns.
+  /// Validates the decision payload, serializes the attestation, signs its
+  /// exact bytes, and returns the signed attestation.
   Future<SignedAttestation> build({
     required String requestId,
     required String deviceId,
     required AttestationDecision decision,
     required RequestType type,
   }) async {
+    if (requestId.isEmpty) {
+      throw AttestationValidationError('requestId is required');
+    }
+    if (deviceId.isEmpty) {
+      throw AttestationValidationError('deviceId is required');
+    }
     // Validate decision matches type
     _validate(decision, type);
 
-    // Build canonical JSON (sorted keys, no whitespace)
-    final payload = _buildCanonicalPayload(decision);
+    final canonicalRequestId = _canonicalId(requestId);
+    final canonicalDeviceId = _canonicalId(deviceId);
+    final now = DateTime.now().toUtc();
+    final payload = _buildPayload(
+      id: _uuidV4(),
+      requestId: canonicalRequestId,
+      deviceId: canonicalDeviceId,
+      decision: decision,
+      type: type,
+      timestamp: now.toIso8601String(),
+    );
 
-    // Sign the payload
+    // Sign the exact payload bytes
     final String signature;
     try {
       signature = await cryptoService.sign(payload);
@@ -73,11 +97,11 @@ class AttestationBuilder {
     }
 
     return SignedAttestation(
-      requestId: requestId,
+      requestId: canonicalRequestId,
       attestationPayload: payload,
       deviceSignature: signature,
-      deviceId: deviceId,
-      signedAt: DateTime.now().toUtc(),
+      deviceId: canonicalDeviceId,
+      signedAt: now,
     );
   }
 
@@ -117,30 +141,72 @@ class AttestationBuilder {
     }
   }
 
-  /// Serialize decision to canonical JSON: sorted keys, no whitespace, only non-null fields.
-  String _buildCanonicalPayload(AttestationDecision decision) {
+  /// Serialize the attestation object in wire order.
+  String _buildPayload({
+    required String id,
+    required String requestId,
+    required String deviceId,
+    required AttestationDecision decision,
+    required RequestType type,
+    required String timestamp,
+  }) {
+    return jsonEncode({
+      'id': id,
+      'requestId': requestId,
+      'version': '1.0',
+      'decision': _decisionJson(decision, type, timestamp),
+      'resolution': {
+        'method': 'direct',
+        'endpoint': {'type': 'device', 'id': deviceId},
+      },
+      'issuedAt': timestamp,
+    });
+  }
+
+  /// The typed decision only: the field applicable to [type], then timestamp.
+  /// Signature data is carried as the scalar value.
+  Map<String, dynamic> _decisionJson(
+    AttestationDecision decision,
+    RequestType type,
+    String timestamp,
+  ) {
     final map = <String, dynamic>{};
+    switch (type) {
+      case RequestType.select:
+        map['selectedOption'] = decision.selectedOption;
+      case RequestType.multiselect:
+        map['selectedOptions'] = decision.selectedOptions;
+      case RequestType.signature:
+        map['value'] = decision.signatureData;
+      case RequestType.text:
+      case RequestType.number:
+      case RequestType.date:
+      case RequestType.datetime:
+        map['value'] = decision.value;
+    }
+    map['timestamp'] = timestamp;
+    return map;
+  }
 
-    // Only include non-null fields
-    if (decision.selectedOption != null) {
-      map['selectedOption'] = decision.selectedOption;
-    }
-    if (decision.selectedOptions != null) {
-      map['selectedOptions'] = decision.selectedOptions;
-    }
-    if (decision.signatureData != null) {
-      map['signatureData'] = decision.signatureData;
-    }
-    if (decision.value != null) {
-      map['value'] = decision.value;
-    }
+  /// Canonical lowercase D spelling for UUID identifiers (hyphenated or
+  /// 32-hex); any other identifier passes through unchanged.
+  static String _canonicalId(String value) {
+    final hex = value.replaceAll('-', '').toLowerCase();
+    final isUuid = RegExp(r'^[0-9a-f]{32}$').hasMatch(hex) &&
+        (value.length == 32 || value.length == 36);
+    if (!isUuid) return value;
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+        '${hex.substring(20)}';
+  }
 
-    // Sort keys alphabetically for canonical form
-    final sorted = Map.fromEntries(
-      map.entries.toList()..sort((a, b) => a.key.compareTo(b.key)),
-    );
-
-    // Encode with no whitespace
-    return jsonEncode(sorted);
+  /// A fresh unpredictable UUID v4 in lowercase D spelling.
+  static String _uuidV4() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10xx
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return _canonicalId(hex);
   }
 }

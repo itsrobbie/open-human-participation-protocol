@@ -69,6 +69,11 @@ public sealed class ParticipationRequestService : IParticipationRequestService
         if (appRegistration is null || !appRegistration.IsActive)
             return Error.Unauthorized("App registration is revoked or not found");
 
+        // The payload appId must match the authenticated registration.
+        if (!string.Equals(request.AppId, appRegistration.AppId, StringComparison.Ordinal)
+            || !string.Equals(request.AppId, appId, StringComparison.Ordinal))
+            return Error.Forbidden("Request appId does not match the authenticated app registration");
+
         // Validate request payload using protocol validator
         var validationErrors = _requestValidator.Validate(requestPayloadJson, _clock.UtcNow);
         if (validationErrors.Count > 0)
@@ -78,6 +83,15 @@ public sealed class ParticipationRequestService : IParticipationRequestService
                 .ToArray();
             return Error.Validation("Request validation failed", failures);
         }
+
+        // A client-supplied UUID becomes the request identity; legacy opaque
+        // ids keep a Resolver-allocated id.
+        Guid? requestedId = Guid.TryParseExact(request.Id, "D", out var dFormat) ? dFormat
+            : Guid.TryParseExact(request.Id, "N", out var nFormat) ? nFormat
+            : null;
+        if (requestedId.HasValue
+            && await _pendingRequestRepo.GetByIdAsync(requestedId.Value, cancellationToken) is not null)
+            return Error.Conflict("A request with this id already exists");
 
         // Rate limit check
         var rateLimitKey = $"participation:{appId}:{userId}";
@@ -90,7 +104,7 @@ public sealed class ParticipationRequestService : IParticipationRequestService
         // Build and store PendingRequest
         var pendingRequest = new PendingRequest
         {
-            Id = Guid.NewGuid(),
+            Id = requestedId ?? Guid.NewGuid(),
             AppRegistrationId = appRegistrationId,
             UserId = userId,
             Status = "Pending",
@@ -103,7 +117,14 @@ public sealed class ParticipationRequestService : IParticipationRequestService
             ResolvedAt = null
         };
 
-        pendingRequest = await _pendingRequestRepo.CreateAsync(pendingRequest, cancellationToken);
+        try
+        {
+            pendingRequest = await _pendingRequestRepo.CreateAsync(pendingRequest, cancellationToken);
+        }
+        catch (DuplicateRequestException)
+        {
+            return Error.Conflict("A request with this id already exists");
+        }
 
         // Increment rate limit counter
         await _rateLimitStore.IncrementAsync(rateLimitKey, RateLimitWindow, cancellationToken);

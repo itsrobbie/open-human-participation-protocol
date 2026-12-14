@@ -84,7 +84,7 @@ export class OhppRequesterClient {
     const request = this.buildRequest(params);
 
     // Send to Resolver
-    const body = JSON.stringify({ payload: JSON.stringify(request) });
+    const body = JSON.stringify(request);
     const response = await this.httpClient.post(metadata.endpoints.participate, body, {
       Authorization: `Bearer ${credentials.accessToken}`,
     });
@@ -102,11 +102,14 @@ export class OhppRequesterClient {
       return { success: false, error: 'Could not parse participation response' };
     }
 
-    if (!result.requestId) {
+    if (typeof result?.requestId !== 'string' || !result.requestId) {
       return { success: false, error: 'Response missing requestId' };
     }
+    if (!requestIdsMatch(request.id, result.requestId)) {
+      return { success: false, error: 'Response requestId does not match submitted request id' };
+    }
 
-    return { success: true, requestId: result.requestId };
+    return { success: true, requestId: request.id };
   }
 
   /**
@@ -123,7 +126,8 @@ export class OhppRequesterClient {
       return { success: false, error: 'Resolver unreachable' };
     }
 
-    const url = metadata.endpoints.participate_status.replace('{requestId}', requestId);
+    const pollId = normalizeRequestId(requestId);
+    const url = metadata.endpoints.participate_status.replace('{requestId}', pollId);
     const response = await this.httpClient.get(url, {
       Authorization: `Bearer ${credentials.accessToken}`,
     });
@@ -142,24 +146,59 @@ export class OhppRequesterClient {
 
     const status = statusResponse.status as StatusResult['status'];
 
-    // Auto-verify attestation if present
-    if (status === 'resolved' && statusResponse.attestation) {
-      const verificationResult = await this.verifier.verify(
-        statusResponse.attestation,
-        this.options.resolverUrl,
-      );
-      if (!verificationResult.valid) {
-        // Return data but include verification error
+    // A resolved result is only actionable when a valid Resolver-signed
+    // envelope for the polled request verifies. The typed decision inside
+    // that verified attestation is the sole source of the public decision
+    // fields; unsigned status projections are never trusted.
+    if (status === 'resolved') {
+      const envelope = statusResponse.attestation;
+      const decision = envelope?.innerAttestation?.decision;
+      if (
+        !envelope ||
+        typeof envelope !== 'object' ||
+        !envelope.innerAttestation ||
+        typeof envelope.innerAttestation !== 'object' ||
+        !envelope.outerSignature ||
+        typeof envelope.outerSignature !== 'object' ||
+        !decision ||
+        typeof decision !== 'object' ||
+        (decision.selectedOption !== undefined && typeof decision.selectedOption !== 'string') ||
+        (decision.value !== undefined && typeof decision.value !== 'string') ||
+        (decision.selectedOptions !== undefined &&
+          (!Array.isArray(decision.selectedOptions) ||
+            decision.selectedOptions.some((option) => typeof option !== 'string')))
+      ) {
+        return { success: false, error: 'Resolved status missing valid attestation' };
+      }
+
+      if (!requestIdsMatch(pollId, envelope.innerAttestation.requestId)) {
         return {
-          success: true,
-          status,
-          attestation: statusResponse.attestation,
-          selectedOption: statusResponse.selectedOption,
-          selectedOptions: statusResponse.selectedOptions,
-          value: statusResponse.value,
-          error: `Attestation verification failed: ${verificationResult.error}`,
+          success: false,
+          error: 'Attestation requestId does not match polled request',
         };
       }
+
+      let verificationResult: VerificationResult;
+      try {
+        verificationResult = await this.verifier.verify(envelope, this.options.resolverUrl);
+      } catch {
+        return { success: false, error: 'Attestation verification failed' };
+      }
+      if (!verificationResult.valid) {
+        return {
+          success: false,
+          error: `Attestation verification failed: ${verificationResult.error ?? 'invalid attestation'}`,
+        };
+      }
+
+      return {
+        success: true,
+        status,
+        attestation: envelope,
+        selectedOption: decision.selectedOption,
+        selectedOptions: decision.selectedOptions,
+        value: decision.value,
+      };
     }
 
     return {
@@ -188,7 +227,7 @@ export class OhppRequesterClient {
 
     // Build cancel URL from status URL pattern
     const url = metadata.endpoints.participate_status
-      .replace('{requestId}', requestId)
+      .replace('{requestId}', normalizeRequestId(requestId))
       .replace('/status', '/cancel');
 
     const response = await this.httpClient.post(url, '', {
@@ -210,6 +249,18 @@ export class OhppRequesterClient {
     return this.verifier.verify(envelope, this.options.resolverUrl);
   }
 
+  /**
+   * Verifies an envelope bound to the expected request ID, requiring a valid
+   * device-signed proof in addition to the Resolver signatures. Fails closed
+   * when the device proof is missing or invalid.
+   */
+  async verifyDeviceAttestation(
+    envelope: AttestationEnvelope,
+    expectedRequestId: string,
+  ): Promise<VerificationResult> {
+    return this.verifier.verifyDeviceAttestation(envelope, normalizeRequestId(expectedRequestId), this.options.resolverUrl);
+  }
+
   /** Exposes metadata discovery for advanced use cases. */
   get metadata(): MetadataDiscovery {
     return this.discovery;
@@ -229,7 +280,7 @@ export class OhppRequesterClient {
     }
 
     return {
-      id: randomUUID().replace(/-/g, ''),
+      id: randomUUID(),
       version: this.protocolVersion,
       requester: { appId: this.options.appId },
       validation: { userId: params.userId },
@@ -281,4 +332,18 @@ export class OhppRequesterClient {
       return false;
     }
   }
+}
+
+function canonicalUuid(value: string): string | null {
+  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value)) return value.toLowerCase();
+  if (/^[0-9a-fA-F]{32}$/.test(value)) {
+    const h = value.toLowerCase();
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  return null;
+}
+/** Canonicalises D/N UUID spellings; legacy opaque ids pass through unchanged. */
+function normalizeRequestId(value: string): string { return canonicalUuid(value) ?? value; }
+function requestIdsMatch(expected: string, actual: string): boolean {
+  return normalizeRequestId(expected) === normalizeRequestId(actual);
 }

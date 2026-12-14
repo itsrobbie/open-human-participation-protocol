@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSign, generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { AttestationVerifier } from '../../src/services/attestation-verifier.js';
 import type { HttpClient } from '../../src/infrastructure/http-client.js';
 import { MetadataDiscovery } from '../../src/infrastructure/metadata-discovery.js';
-import type { AttestationEnvelope, ParticipationAttestation } from '../../src/domain/types.js';
+import type { AttestationEnvelope, JwkSet, ParticipationAttestation } from '../../src/domain/types.js';
 
 // Generate a real ES256 key pair for testing
 const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -194,5 +195,139 @@ describe('AttestationVerification', () => {
     const result = await mismatchVerifier.verify(envelope, 'http://localhost:5050');
     expect(result.valid).toBe(false);
     expect(result.error).toContain('mismatch');
+  });
+});
+
+// Shared device-attestation example
+const fixturePath = new URL(
+  '../../../../docs/04-specification/examples/device-attestation.json',
+  import.meta.url,
+);
+const vector = JSON.parse(readFileSync(fixturePath, 'utf-8')) as {
+  jwks: JwkSet;
+  attestation: AttestationEnvelope;
+};
+function vectorVerifier(): AttestationVerifier {
+  const client = mockHttpClient(JSON.stringify(vector.jwks));
+  const discovery = new MetadataDiscovery(client, 60_000);
+  return new AttestationVerifier(client, discovery);
+}
+function cloneVectorAttestation(): AttestationEnvelope {
+  return JSON.parse(JSON.stringify(vector.attestation)) as AttestationEnvelope;
+}
+const EXPECTED_REQUEST_ID = '22222222-2222-4222-8222-222222222222';
+
+describe('AttestationVerification device proof', () => {
+  it('verifies the .NET signed vector with supplementary Unicode', async () => {
+    expect(vector.attestation.innerAttestation.decision.value).toBe('café 🍕');
+    const result = await vectorVerifier().verifyDeviceAttestation(
+      cloneVectorAttestation(),
+      EXPECTED_REQUEST_ID,
+      'http://localhost:5050',
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it('verifyDeviceAttestation_missingProof_returnsInvalid', async () => {
+    const attestation = cloneVectorAttestation();
+    delete attestation.deviceAttestation;
+    const result = await vectorVerifier().verifyDeviceAttestation(
+      attestation,
+      EXPECTED_REQUEST_ID,
+      'http://localhost:5050',
+    );
+    expect(result.valid).toBe(false);
+  });
+
+  it('verifyDeviceAttestation_wrongExpectedRequestId_returnsInvalid', async () => {
+    const result = await vectorVerifier().verifyDeviceAttestation(
+      cloneVectorAttestation(),
+      '99999999-9999-4999-8999-999999999999',
+      'http://localhost:5050',
+    );
+    expect(result.valid).toBe(false);
+  });
+});
+
+describe('AttestationVerification device proof tampering', () => {
+  const { publicKey: rPub, privateKey: rPriv } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const { publicKey: dPub, privateKey: dPriv } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const rJwk = rPub.export({ format: 'jwk' });
+  const dJwk = dPub.export({ format: 'jwk' });
+  function signBytes(priv: ReturnType<typeof generateKeyPairSync>['privateKey'], bytes: Buffer): Buffer {
+    const s = createSign('SHA256');
+    s.update(bytes);
+    return s.sign({ key: priv, dsaEncoding: 'ieee-p1363' });
+  }
+  const { publicKey: r2Pub, privateKey: r2Priv } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const r2Jwk = r2Pub.export({ format: 'jwk' });
+  function makeDeviceEnvelope(opts: { options?: string[]; tamperDeviceSig?: boolean; linkageMismatch?: boolean; innerSigValueMismatch?: boolean; endpointMismatch?: boolean; differentResolverKey?: boolean } = {}): AttestationEnvelope {
+    const endpointId = opts.endpointMismatch ? 'other-dev' : 'dev-x';
+    const devicePayload = {
+      id: 'att-x', requestId: 'req-x', version: '1.0',
+      decision: { selectedOptions: opts.options ?? ['a'], timestamp: '2026-01-01T00:00:00Z' },
+      resolution: { method: 'direct', endpoint: { type: 'device', id: endpointId } },
+      issuedAt: '2026-01-01T00:00:00Z',
+    };
+    const payloadBytes = Buffer.from(JSON.stringify(devicePayload), 'utf-8');
+    const devSig = signBytes(dPriv, payloadBytes);
+    const legacyInnerSigValue = opts.innerSigValueMismatch
+      ? base64urlEncode(Buffer.alloc(64, 9))
+      : base64urlEncode(devSig);
+    if (opts.tamperDeviceSig) devSig[0] = devSig[0]! ^ 0xff;
+    const legacyInner: ParticipationAttestation = {
+      id: 'att-x', requestId: 'req-x', version: '1.0',
+      decision: { selectedOptions: ['a'], timestamp: '2026-01-01T00:00:00Z' },
+      resolution: { method: 'direct', endpoint: { type: 'device', id: endpointId } },
+      signature: { algorithm: 'ES256', value: legacyInnerSigValue, keyId: 'dev-x' },
+      issuedAt: '2026-01-01T00:00:00Z',
+    };
+    const signedInnerObj = {
+      payload: base64urlEncode(payloadBytes),
+      signature: { algorithm: 'ES256', keyId: 'dev-x', value: base64urlEncode(devSig) },
+      publicKeyJwk: { kid: opts.linkageMismatch ? 'other' : 'dev-x', kty: 'EC', crv: 'P-256', use: 'sig', alg: 'ES256', x: dJwk.x, y: dJwk.y },
+    };
+    const signedInnerBytes = Buffer.from(JSON.stringify(signedInnerObj), 'utf-8');
+    return {
+      innerAttestation: legacyInner,
+      outerSignature: { algorithm: 'ES256', keyId: 'resolver-key-1', value: base64urlEncode(signBytes(rPriv, Buffer.from(JSON.stringify(legacyInner), 'utf-8'))) },
+      issuedAt: '2026-01-01T00:00:00Z',
+      deviceAttestation: {
+        signedInner: base64urlEncode(signedInnerBytes),
+        outerSignature: opts.differentResolverKey
+          ? { algorithm: 'ES256', keyId: 'resolver-key-2', value: base64urlEncode(signBytes(r2Priv, signedInnerBytes)) }
+          : { algorithm: 'ES256', keyId: 'resolver-key-1', value: base64urlEncode(signBytes(rPriv, signedInnerBytes)) },
+      },
+    };
+  }
+  function generatedVerifier(): AttestationVerifier {
+    const client = mockHttpClient(JSON.stringify({ keys: [{ kty: 'EC', kid: 'resolver-key-1', crv: 'P-256', x: rJwk.x, y: rJwk.y }, { kty: 'EC', kid: 'resolver-key-2', crv: 'P-256', x: r2Jwk.x, y: r2Jwk.y }] }));
+    return new AttestationVerifier(client, new MetadataDiscovery(client, 60_000));
+  }
+  it('verifyDeviceAttestation_generatedValidEnvelope_returnsValid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope(), 'req-x', 'http://localhost:5050')).valid).toBe(true);
+  });
+  it('verifyDeviceAttestation_decisionMismatch_returnsInvalid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope({ options: ['b'] }), 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+  it('verifyDeviceAttestation_tamperedDeviceSignature_returnsInvalid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope({ tamperDeviceSig: true }), 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+  it('verifyDeviceAttestation_keyLinkageMismatch_returnsInvalid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope({ linkageMismatch: true }), 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+  it('verifyDeviceAttestation_differentResolverKey_returnsInvalid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope({ differentResolverKey: true }), 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+  it('verifyDeviceAttestation_innerSignatureValueMismatch_returnsInvalid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope({ innerSigValueMismatch: true }), 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+  it('verifyDeviceAttestation_endpointIdMismatch_returnsInvalid', async () => {
+    expect((await generatedVerifier().verifyDeviceAttestation(makeDeviceEnvelope({ endpointMismatch: true }), 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+  it('verifyDeviceAttestation_tamperedResolverOuter_returnsInvalid', async () => {
+    const env = makeDeviceEnvelope();
+    env.deviceAttestation!.outerSignature = { algorithm: 'ES256', keyId: 'resolver-key-1', value: base64urlEncode(Buffer.alloc(64, 7)) };
+    expect((await generatedVerifier().verifyDeviceAttestation(env, 'req-x', 'http://localhost:5050')).valid).toBe(false);
   });
 });

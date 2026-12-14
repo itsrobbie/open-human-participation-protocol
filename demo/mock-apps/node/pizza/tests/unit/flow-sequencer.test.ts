@@ -21,6 +21,7 @@ function flow(id: string, userId: string): OhppPizzaFlow {
 function mockFlowStore(active: OhppPizzaFlow[]): IOhppPizzaFlowStore {
   return {
     save: vi.fn(),
+    completeWithOrder: vi.fn(async () => false),
     getById: vi.fn(),
     getActiveByUserId: vi.fn(),
     getByTransactionId: vi.fn(),

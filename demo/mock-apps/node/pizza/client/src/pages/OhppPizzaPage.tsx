@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -33,32 +34,28 @@ const STEP_NAMES = [
 export function OhppPizzaPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // The sequencer advances the order. Keep polling the same flow through completion.
+  const [trackedFlowId, setTrackedFlowId] = useState<string>();
 
-  // Check for active flow
   const { data: flowData, isLoading } = useQuery({
-    queryKey: ['ohpp-pizza-flow'],
-    queryFn: () => api.get<FlowResponse>('/api/orders/ohpp-pizza/status').catch(() => null),
-    refetchInterval: 5000,
+    queryKey: ['ohpp-pizza-flow', trackedFlowId],
+    queryFn: () => api.get<FlowResponse>(
+      `/api/orders/ohpp-pizza/status${trackedFlowId ? `?flowId=${trackedFlowId}` : ''}`,
+    ).catch(() => null),
+    refetchInterval: (query) => {
+      const f = query.state.data?.flow;
+      return !f || f.status === 'in_progress' ? 3000 : false;
+    },
   });
 
   const startFlow = useMutation({
     mutationFn: () => api.post<FlowResponse>('/api/orders/ohpp-pizza'),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      setTrackedFlowId(data.flow.id);
       queryClient.invalidateQueries({ queryKey: ['ohpp-pizza-flow'] });
       toast.success('OHPP Pizza flow started! Check your device.');
     },
     onError: (err: Error) => toast.error(err.message),
-  });
-
-  const advanceFlow = useMutation({
-    mutationFn: (flowId: string) => api.post<FlowResponse>(`/api/orders/ohpp-pizza/${flowId}/advance`),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['ohpp-pizza-flow'] });
-      if (data?.order) {
-        toast.success('Pizza ordered successfully!');
-        navigate(`/orders/${data.order.id}`);
-      }
-    },
   });
 
   const cancelFlow = useMutation({
@@ -72,15 +69,12 @@ export function OhppPizzaPage() {
 
   const flow = flowData?.flow;
   const hasActiveFlow = flow && flow.status === 'in_progress';
+  useEffect(() => {
+    if (flow?.status === 'in_progress') setTrackedFlowId(flow.id);
+  }, [flow?.id, flow?.status]);
 
-  // Auto-advance polling
-  if (hasActiveFlow && flow.id) {
-    // The refetchInterval on the query handles polling.
-    // We attempt advance on each poll to check if the current step resolved.
-    if (!advanceFlow.isPending) {
-      advanceFlow.mutate(flow.id);
-    }
-  }
+  const toppingNames = (flow?.selections?.toppingNames as string[] | undefined)
+    ?? (flow?.selections?.toppings as string[] | undefined);
 
   if (isLoading) {
     return <div className="animate-pulse h-64 bg-stone-100 dark:bg-stone-800 rounded-lg" />;
@@ -108,9 +102,18 @@ export function OhppPizzaPage() {
         )}
 
         {isCompleted && (
-          <p className="text-green-600 dark:text-green-400 text-sm mb-4" data-testid="flow-completed-message">
-            Order placed! Check your order history.
-          </p>
+          <>
+            <p className="text-green-600 dark:text-green-400 text-sm mb-4" data-testid="flow-completed-message">
+              Order placed! Check your order history.
+            </p>
+            <button
+              onClick={() => navigate('/orders')}
+              className="text-amber-600 hover:text-amber-700 dark:text-amber-400 underline text-sm mb-6 block mx-auto"
+              data-testid="view-completed-order"
+            >
+              View your orders
+            </button>
+          </>
         )}
 
         <button
@@ -150,8 +153,8 @@ export function OhppPizzaPage() {
           <dl className="space-y-2 text-sm">
             {flow.selections.pizzaName ? <div className="flex justify-between"><dt className="text-stone-500">Pizza</dt><dd>{String(flow.selections.pizzaName)}</dd></div> : null}
             {flow.selections.size ? <div className="flex justify-between"><dt className="text-stone-500">Size</dt><dd>{String(flow.selections.size)}</dd></div> : null}
-            {Array.isArray(flow.selections.toppings) && (flow.selections.toppings as string[]).length > 0 ? (
-              <div className="flex justify-between"><dt className="text-stone-500">Toppings</dt><dd>{(flow.selections.toppings as string[]).join(', ')}</dd></div>
+            {toppingNames && toppingNames.length > 0 ? (
+              <div className="flex justify-between"><dt className="text-stone-500">Toppings</dt><dd>{toppingNames.join(', ')}</dd></div>
             ) : null}
           </dl>
         </div>

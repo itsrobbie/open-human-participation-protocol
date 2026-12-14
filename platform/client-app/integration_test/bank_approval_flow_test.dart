@@ -169,7 +169,7 @@ void main() {
     final device = await setupDevice(identityToken!);
     expect(device, isNotNull, reason: 'device registration should succeed');
 
-    final harness = E2EHarness.create(deviceToken: device!.deviceToken);
+    final harness = E2EHarness.create(deviceToken: device!.deviceToken, deviceId: device.deviceId);
     // Publish the harness signer's public key so the resolver can verify the
     // attestation signature the app will produce on approve.
     await harness.registerDeviceKey();

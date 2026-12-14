@@ -5,22 +5,34 @@ import type { OhppPizzaFlow, Order } from '../../src/domain/types.js';
 import type { OhppRequesterClient } from '@ohpp/sdk';
 import type { PostgresRegistrationStore } from '../../src/infrastructure/postgres-registration-store.js';
 
-function mockFlowStore(): IOhppPizzaFlowStore {
+function mockFlowStore(): IOhppPizzaFlowStore & { savedOrders: Order[] } {
   const flows = new Map<string, OhppPizzaFlow>();
+  const savedOrders: Order[] = [];
+  const copy = (f: OhppPizzaFlow): OhppPizzaFlow => ({ ...f, selections: { ...f.selections } });
   return {
-    save: vi.fn(async (flow: OhppPizzaFlow) => { flows.set(flow.id, { ...flow }); }),
+    savedOrders,
+    save: vi.fn(async (flow: OhppPizzaFlow) => { flows.set(flow.id, copy(flow)); }),
+    completeWithOrder: vi.fn(async (flow: OhppPizzaFlow, order: Order) => {
+      const cur = flows.get(flow.id);
+      if (!cur || cur.userId !== flow.userId || cur.status !== 'in_progress'
+        || cur.activeRequestId !== flow.activeRequestId) return false;
+      if (savedOrders.some((o) => o.id === order.id)) return false;
+      flows.set(flow.id, copy(flow));
+      savedOrders.push(order);
+      return true;
+    }),
     getById: vi.fn(async (id: string, userId: string) => {
-      const f = flows.get(id); return f && f.userId === userId ? f : null;
+      const f = flows.get(id); return f && f.userId === userId ? copy(f) : null;
     }),
     getActiveByUserId: vi.fn(async (userId: string) => {
       for (const f of flows.values()) {
-        if (f.userId === userId && f.status === 'in_progress') return f;
+        if (f.userId === userId && f.status === 'in_progress') return copy(f);
       }
       return null;
     }),
     getByTransactionId: vi.fn(async () => null),
     getAllActive: vi.fn(async () =>
-      [...flows.values()].filter((f) => f.status === 'in_progress')),
+      [...flows.values()].filter((f) => f.status === 'in_progress').map(copy)),
   };
 }
 
@@ -54,7 +66,7 @@ function mockRegistrationStore(connected = true): PostgresRegistrationStore {
 
 describe('OhppPizzaFlowController', () => {
   let controller: OhppPizzaFlowController;
-  let flowStore: IOhppPizzaFlowStore;
+  let flowStore: IOhppPizzaFlowStore & { savedOrders: Order[] };
   let ohppClient: OhppRequesterClient;
 
   beforeEach(() => {
@@ -147,6 +159,7 @@ describe('OhppPizzaFlowController', () => {
     const result = await controller.advanceFlow(start.flow!.id, 'user-1');
     expect(result.success).toBe(true);
     expect(result.flow?.selections.toppings).toEqual(['bacon', 'mushrooms']);
+    expect(result.flow?.selections.toppingNames).toEqual(['Crispy Bacon', 'Mushrooms']);
   });
 
   it('advanceFlow_step5Date_validatesWithin7Days', async () => {
@@ -279,6 +292,63 @@ describe('OhppPizzaFlowController', () => {
 
   it('cancelFlow_noActiveRequest_returnsError', async () => {
     const result = await controller.cancelFlow('nonexistent', 'user-1');
+    expect(result.success).toBe(false);
+  });
+
+  it('getFlowStatus_byId_returnsTerminalFlow_withoutPollingResolver', async () => {
+    const start = await controller.startFlow('user-1');
+    (ohppClient.getStatus as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ success: true, status: 'expired' });
+    const abandoned = await controller.advanceFlow(start.flow!.id, 'user-1');
+    expect(abandoned.flow?.status).toBe('expired');
+
+    // Without flowId there is no active flow any more.
+    expect((await controller.getFlowStatus('user-1')).success).toBe(false);
+
+    // With flowId the terminal flow is observable, read-only: the status
+    // lookup must not poll the Resolver (the sequencer is the sole writer).
+    (ohppClient.getStatus as ReturnType<typeof vi.fn>).mockClear();
+    const byId = await controller.getFlowStatus('user-1', start.flow!.id);
+    expect(byId.success).toBe(true);
+    expect(byId.flow?.id).toBe(start.flow!.id);
+    expect(byId.flow?.status).toBe('expired');
+    expect(ohppClient.getStatus).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed completion and records the final answer only once', async () => {
+    const { flow } = await controller.startFlow('user-1');
+    await flowStore.save({ ...flow!, currentStep: 7, activeRequestId: 'final' });
+    vi.mocked(flowStore.completeWithOrder).mockRejectedValueOnce(new Error('db down'));
+    vi.mocked(ohppClient.getStatus).mockResolvedValue({
+      success: true, status: 'resolved', selectedOption: 'confirm',
+    });
+
+    const advance = () => controller.advanceFlow(flow!.id, 'user-1');
+    expect((await advance()).success).toBe(false);
+    expect((await flowStore.getById(flow!.id, 'user-1'))?.status).toBe('in_progress');
+    expect(flowStore.savedOrders).toHaveLength(0);
+
+    const retry = await advance();
+    expect(retry.flow?.status).toBe('completed');
+    expect(retry.order?.participationRequestId).toBe('final');
+    expect((await advance()).success).toBe(false);
+    expect(flowStore.savedOrders).toEqual([retry.order]);
+  });
+
+  it('does not report an order after losing the final request', async () => {
+    const { flow } = await controller.startFlow('user-1');
+    await flowStore.save({ ...flow!, currentStep: 7, activeRequestId: 'final' });
+    vi.mocked(flowStore.completeWithOrder).mockResolvedValueOnce(false);
+    vi.mocked(ohppClient.getStatus).mockResolvedValue({
+      success: true, status: 'resolved', selectedOption: 'confirm',
+    });
+    const result = await controller.advanceFlow(flow!.id, 'user-1');
+    expect(result.success).toBe(false);
+    expect(result.order).toBeUndefined();
+  });
+
+  it('getFlowStatus_byId_otherUsersFlow_notFound', async () => {
+    const start = await controller.startFlow('user-1');
+    const result = await controller.getFlowStatus('user-2', start.flow!.id);
     expect(result.success).toBe(false);
   });
 });

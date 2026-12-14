@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using OHPP.Domain.Attestation;
 using OHPP.Domain.Shared;
@@ -26,26 +27,58 @@ public sealed class CounterSigningService : ICounterSigningService
         _clock = clock;
     }
 
-    public async Task<Result<string>> CounterSignAsync(
+    public Task<Result<string>> CounterSignAsync(
         string innerAttestationJson,
         string deviceSignature,
         string deviceKeyId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? boundRequestId = null) =>
+        SignEnvelopeAsync(BuildInnerAttestation(innerAttestationJson, deviceSignature, deviceKeyId, boundRequestId),
+            null, null, cancellationToken);
+
+    public Task<Result<string>> CounterSignDeviceAsync(
+        ParticipationAttestation innerAttestation,
+        string signedPayload,
+        Jwk publicKeyJwk,
+        CancellationToken cancellationToken = default) =>
+        SignEnvelopeAsync(innerAttestation, signedPayload, publicKeyJwk, cancellationToken);
+
+    private async Task<Result<string>> SignEnvelopeAsync(
+        ParticipationAttestation innerAttestation,
+        string? signedPayload,
+        Jwk? publicKeyJwk,
+        CancellationToken cancellationToken)
     {
         var activeKey = await _keyStore.GetActiveKeyAsync(cancellationToken);
-        if (activeKey is null)
+        if (activeKey is null || (signedPayload is not null && activeKey.Algorithm != "ES256"))
         {
-            return Error.ServiceUnavailable("No active resolver signing key available");
+            return Error.ServiceUnavailable("No compatible active resolver signing key available");
         }
 
         var decryptedPrivateKey = _keyEncryptor.Decrypt(activeKey.PrivateKeyPem);
-
-        var innerAttestation = BuildInnerAttestation(
-            innerAttestationJson,
-            deviceSignature,
-            deviceKeyId);
         var canonicalInnerAttestation = OhppJsonSerialiser.SerialiseCanonical(innerAttestation);
         var resolverSignature = _signer.Sign(canonicalInnerAttestation, decryptedPrivateKey);
+
+        DeviceAttestation? deviceAttestation = null;
+        if (signedPayload is not null)
+        {
+            var signedInner = OhppJsonSerialiser.Serialise(new
+            {
+                Payload = EncodeUtf8(signedPayload),
+                innerAttestation.Signature,
+                PublicKeyJwk = publicKeyJwk
+            });
+            deviceAttestation = new DeviceAttestation
+            {
+                SignedInner = EncodeUtf8(signedInner),
+                OuterSignature = new SignatureInfo
+                {
+                    Algorithm = SignatureAlgorithm.ES256,
+                    Value = _signer.Sign(signedInner, decryptedPrivateKey),
+                    KeyId = activeKey.KeyId
+                }
+            };
+        }
 
         var signedEnvelope = new AttestationEnvelope
         {
@@ -56,7 +89,8 @@ public sealed class CounterSigningService : ICounterSigningService
                 Value = resolverSignature,
                 KeyId = activeKey.KeyId
             },
-            IssuedAt = _clock.UtcNow
+            IssuedAt = _clock.UtcNow,
+            DeviceAttestation = deviceAttestation
         };
 
         return OhppJsonSerialiser.Serialise(signedEnvelope);
@@ -65,11 +99,12 @@ public sealed class CounterSigningService : ICounterSigningService
     private ParticipationAttestation BuildInnerAttestation(
         string innerAttestationJson,
         string deviceSignature,
-        string deviceKeyId)
+        string deviceKeyId,
+        Guid? boundRequestId)
     {
         using var document = JsonDocument.Parse(innerAttestationJson);
         var root = document.RootElement;
-        var requestId = GetString(root, "requestId") ?? Guid.NewGuid().ToString();
+        var requestId = boundRequestId?.ToString() ?? GetString(root, "requestId") ?? Guid.NewGuid().ToString();
         var decisionTimestamp = DateTimeOffset.TryParse(
             GetString(root, "decisionTimestamp"),
             out var parsedTimestamp)
@@ -123,6 +158,9 @@ public sealed class CounterSigningService : ICounterSigningService
             IssuedAt = decisionTimestamp
         };
     }
+
+    private static string EncodeUtf8(string value) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes(value)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     private static string? GetString(JsonElement element, string propertyName) =>
         element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String

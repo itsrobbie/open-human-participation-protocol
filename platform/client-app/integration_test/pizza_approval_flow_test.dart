@@ -111,7 +111,7 @@ void main() {
           reason: 'demo user should authenticate against Keycloak (ohpp realm)');
       final device = await setupDevice(identityToken!);
       expect(device, isNotNull, reason: 'device registration should succeed');
-      final harness = E2EHarness.create(deviceToken: device!.deviceToken);
+      final harness = E2EHarness.create(deviceToken: device!.deviceToken, deviceId: device.deviceId);
       await harness.registerDeviceKey();
 
       final pizzaToken = await getPizzaToken();

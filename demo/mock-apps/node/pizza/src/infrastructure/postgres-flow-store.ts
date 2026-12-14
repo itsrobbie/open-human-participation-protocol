@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
+import { PostgresOrderStore } from './postgres-order-store.js';
 import type { IOhppPizzaFlowStore } from '../domain/interfaces.js';
-import type { OhppPizzaFlow } from '../domain/types.js';
+import type { OhppPizzaFlow, Order } from '../domain/types.js';
 
 export class PostgresFlowStore implements IOhppPizzaFlowStore {
   constructor(private readonly pool: Pool) {}
@@ -22,12 +23,38 @@ export class PostgresFlowStore implements IOhppPizzaFlowStore {
         flow.currentStep,
         flow.totalSteps,
         flow.status,
-        flow.activeRequestId ?? null,
+        flow.activeRequestId,
         JSON.stringify(flow.selections),
         flow.createdAt,
         flow.updatedAt,
       ],
     );
+  }
+
+  async completeWithOrder(flow: OhppPizzaFlow, order: Order): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const claimed = await client.query(
+        `UPDATE pizza.ohpp_pizza_flows
+            SET status = 'completed', selections = $4, updated_at = $5
+          WHERE id = $1 AND user_id = $2 AND status = 'in_progress'
+            AND active_request_id = $3`,
+        [flow.id, flow.userId, flow.activeRequestId, JSON.stringify(flow.selections), flow.updatedAt],
+      );
+      if (claimed.rowCount !== 1) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      await new PostgresOrderStore(client).save(order);
+      await client.query('COMMIT');
+      return true;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async getById(id: string, userId: string): Promise<OhppPizzaFlow | null> {

@@ -51,14 +51,19 @@ An attacker would need to control the DNS and TLS certificate for the target dom
 
 ### Signing
 
-Attestations are signed using the device's private key (stored in the secure enclave on mobile devices). The signature covers the full attestation payload minus the `signature` field.
+Two distinct signatures appear in the stored envelope (see [Attestation envelope](01-message-schemas.md#attestation-envelope)):
+
+- **Resolver (outer) signature.** The Resolver signs the canonical inner attestation. Every reader verifies this against the Resolver's JWKS. This is the baseline check.
+- **Device signature.** For new direct answers, the client signs the exact UTF-8 bytes of a response object that contains no signature field (`id`, `requestId`, `version`, `decision`, `resolution`, `issuedAt`). Those bytes are submitted as the existing `attestationPayload` string with a separate `deviceSignature`. Private keys never leave the device; where the private key is stored (for example a secure enclave) is a provider implementation decision.
+
+Embedded device verification makes that device signature independently checkable: the Resolver endorses the device public-key snapshot taken from authenticated enrollment in the optional sibling `deviceAttestation`, so no public device directory or extra service is needed. No signature over reconstructed bytes is ever claimed for legacy payloads.
 
 ### Approved algorithms
 
 | Algorithm | Key type | Curve | Notes |
 |-----------|----------|-------|-------|
-| ES256 | EC | P-256 | Default. Wide hardware and library support. |
-| EdDSA | OKP | Ed25519 | Faster, smaller signatures. Growing support. |
+| ES256 | EC | P-256 | Resolver signatures and embedded device proof. SHA-256, 64-byte P1363 signatures, unpadded base64url. |
+| EdDSA | OKP | Ed25519 | Outer-signature readers may support it where the Resolver advertises it. Not used for embedded device proof in this version. |
 
 No other algorithms are permitted. This keeps the verification surface small and auditable.
 
@@ -66,10 +71,11 @@ No other algorithms are permitted. This keeps the verification surface small and
 
 Any party can verify an attestation by:
 1. Fetching the Resolver's JWKS from `endpoints.keys`
-2. Matching `signature.keyId` to a `kid` in the key set
-3. Running the cryptographic verification
+2. Matching `outerSignature.keyId` to a `kid` in the key set and verifying the Resolver signature over the inner attestation
+3. Checking `innerAttestation.requestId` is the expected request and reading the typed answer from the verified inner attestation
+4. When device proof is required, additionally verifying `deviceAttestation` strictly: Resolver signature over the raw decoded `signedInner` bytes with the same JWKS key, device signature over the raw decoded `payload` bytes with `publicKeyJwk`, matching device key identifier (`innerAttestation.signature.keyId` = `signedInner.signature.keyId` = `publicKeyJwk.kid` = `resolution.endpoint.id`), and matching every signed field between the two copies (timestamps compared as instants). A missing or invalid proof must be rejected for direct-device-required operations; never silently downgrade it to outer-only evidence and call it device proof.
 
-No live connection to the signing device is needed. No service calls beyond the JWKS fetch (which can be cached).
+No live connection to the signing device is needed. No service calls beyond the JWKS fetch (which can be cached). A worked example with synthetic keys is in [device-attestation.json](examples/device-attestation.json). Even fully verified embedded proof establishes only typed participation under an enrolled key: it does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the same device public key can be correlated across recipients.
 
 ---
 
@@ -95,9 +101,9 @@ The protocol recommends (but does not mandate) that private keys are stored in d
 
 ## Replay protection
 
-Each ParticipationRequest has a unique `id` (UUID v4). Resolvers must reject duplicate request IDs from the same Requester. Combined with the `createdAt` timestamp and optional `expiry`, this prevents replay attacks.
+Each ParticipationRequest has a unique `id` (UUID v4 for new clients, in canonical lowercase hyphenated spelling wherever it appears). Resolvers must reject a duplicate request id atomically, without changing the existing request. Combined with the `createdAt` timestamp and optional `expiry`, this prevents replay attacks.
 
-Attestations also carry unique IDs and reference the original request ID, making it impossible to reuse an attestation for a different request.
+Attestations also carry unique IDs and reference the original request ID (the returned `requestId`, device inbox, cancellation, and response all use the same canonical spelling), so an attestation for one request cannot be replayed as the answer to another. Verifiers must still check that the `requestId` inside the signed data is the request they expected.
 
 ---
 
@@ -144,7 +150,7 @@ The protocol intentionally leaves these to the provider implementation:
 |---------|------------------------------|
 | Biometric verification method | Provider differentiator. iOS Face ID, Android fingerprint, PIN - all valid. |
 | User identity verification | How the Resolver knows the user is who they claim to be. Out of scope. |
-| Device attestation | Whether the device itself is genuine hardware. Platform-level concern. |
+| Device attestation (hardware genuineness) | Whether the device itself is genuine hardware. Platform-level concern. Embedded `deviceAttestation` proves only that an enrolled key signed the exact bytes; it is not hardware attestation. |
 | Client App distribution | How users get the app. App stores, sideloading - not protocol business. |
 | Resolver ↔ Attester transport | Internal to provider. Push, WebSocket, carrier pigeon. |
 

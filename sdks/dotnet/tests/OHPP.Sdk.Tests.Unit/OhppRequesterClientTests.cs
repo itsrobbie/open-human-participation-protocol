@@ -33,15 +33,53 @@ public sealed class OhppRequesterClientTests
         var handler = new MultiResponseHandler(new Dictionary<string, (string body, HttpStatusCode status)>
         {
             ["/.well-known/ohpp/metadata"] = (metadataJson, HttpStatusCode.OK),
-            ["/api/participate"] = ("{\"requestId\":\"request-created\"}", HttpStatusCode.OK)
+            ["/api/participate"] = ("{\"requestId\":\"__echo__\"}", HttpStatusCode.OK)
         });
         var httpClient = new HttpClient(handler) { BaseAddress = new Uri(ResolverBaseUrl) };
         var client = new OhppRequesterClient(httpClient, new EndpointDiscovery(httpClient));
+        var request = CreateRequest();
 
-        var result = await client.SendRequestAsync(CreateRequest(), ResolverBaseUrl, "app-token");
+        var result = await client.SendRequestAsync(request, ResolverBaseUrl, "app-token");
 
         result.Success.Should().BeTrue();
-        result.RequestId.Should().Be("request-created");
+        result.RequestId.Should().Be(request.Id);
+    }
+
+    [Fact]
+    public async Task SendRequest_ReturnedDifferentRequestId_Fails()
+    {
+        var client = CreateClient(new Dictionary<string, (string body, HttpStatusCode status)>
+        {
+            ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
+            ["/api/participate"] = ("{\"requestId\":\"22222222-2222-4222-8222-222222222222\"}", HttpStatusCode.OK)
+        });
+        var result = await client.SendRequestAsync(CreateRequest(), ResolverBaseUrl, "app-token");
+        result.Success.Should().BeFalse();
+        result.RequestId.Should().BeNull();
+        result.Error.Should().Contain("requestId");
+    }
+
+    [Theory]
+    [InlineData("legacy-opaque-123")]
+    [InlineData("22222222-2222-4222-8222-222222222222")]
+    public async Task SendRequest_LegacyOpaqueCallerId_AllowsResolverAssignedId(string assigned)
+    {
+        var opaque = new ParticipationRequest
+        {
+            Id = "legacy-opaque-123", Version = ProtocolConstants.Version,
+            Requester = new RequesterInfo { AppId = "requester.test" },
+            Validation = new ValidationInfo { UserId = "demo-user" },
+            Action = new ActionInfo { Summary = "Test request" },
+            Type = RequestType.Text, CreatedAt = DateTimeOffset.UtcNow
+        };
+        var client = CreateClient(new Dictionary<string, (string body, HttpStatusCode status)>
+        {
+            ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
+            ["/api/participate"] = (OhppJsonSerialiser.Serialise(new { requestId = assigned }), HttpStatusCode.OK)
+        });
+        var result = await client.SendRequestAsync(opaque, ResolverBaseUrl, "app-token");
+        result.Success.Should().BeTrue();
+        result.RequestId.Should().Be(assigned);
     }
 
     [Fact]
@@ -55,7 +93,7 @@ public sealed class OhppRequesterClientTests
             new Dictionary<string, (string body, HttpStatusCode status)>
             {
                 ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
-                ["/api/participate"] = ("{\"requestId\":\"request-created\"}", HttpStatusCode.OK)
+                ["/api/participate"] = ("{\"requestId\":\"__echo__\"}", HttpStatusCode.OK)
             },
             capturedRequests,
             capturedBodies);
@@ -65,7 +103,7 @@ public sealed class OhppRequesterClientTests
         var result = await client.SendRequestAsync(request, ResolverBaseUrl, "app-token");
 
         result.Success.Should().BeTrue();
-        result.RequestId.Should().Be("request-created");
+        result.RequestId.Should().Be(request.Id);
 
         var participate = capturedRequests
             .Single(r => r.RequestUri!.AbsolutePath == "/api/participate");
@@ -232,6 +270,61 @@ public sealed class OhppRequesterClientTests
 
         result.Success.Should().BeFalse();
         result.HttpStatusCode.Should().Be(409);
+    }
+
+    [Fact]
+    public async Task GetStatus_NFormatRequestId_NormalizesToCanonicalForPolling()
+    {
+        var dId = "11111111-1111-4111-8111-111111111111";
+        var nId = "11111111111141118111111111111111";
+        var statusJson = OhppJsonSerialiser.Serialise(new { status = RequestStatus.Pending });
+        var captured = new List<HttpRequestMessage>();
+        var bodies = new List<string>();
+        var handler = new MultiResponseHandler(new Dictionary<string, (string body, HttpStatusCode status)>
+        {
+            ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
+            [$"/api/participate/{dId}/status"] = (statusJson, HttpStatusCode.OK)
+        }, captured, bodies);
+        var httpClient = new HttpClient(handler) { BaseAddress = new Uri(ResolverBaseUrl) };
+        var client = new OhppRequesterClient(httpClient, new EndpointDiscovery(httpClient));
+        var result = await client.GetStatusAsync(nId, ResolverBaseUrl, "app-token");
+        result.Success.Should().BeTrue();
+        captured.Any(r => r.RequestUri!.AbsolutePath == $"/api/participate/{dId}/status").Should().BeTrue();
+    }
+
+
+    [Fact]
+    public async Task VerifyDirectDeviceAttestation_DefaultInterfaceImplementation_FailsClosedWithoutConcreteMethod()
+    {
+        // A hand-written implementer that does NOT override the direct-device
+        // method must not silently accept an outer-only envelope.
+        var inner = new ParticipationAttestation
+        {
+            Id = "att-1", RequestId = "11111111-1111-4111-8111-111111111111", Version = "1.0",
+            Decision = new DecisionInfo { Timestamp = DateTimeOffset.UtcNow },
+            Resolution = new ResolutionInfo { Method = ResolutionMethod.Direct, Endpoint = new EndpointInfo { Type = "device", Id = "dev-1" } },
+            Signature = new SignatureInfo { Algorithm = SignatureAlgorithm.ES256, Value = "x", KeyId = "dev-key" },
+            IssuedAt = DateTimeOffset.UtcNow
+        };
+        var envelope = new AttestationEnvelope
+        {
+            InnerAttestation = inner,
+            OuterSignature = new SignatureInfo { Algorithm = SignatureAlgorithm.ES256, Value = "y", KeyId = "resolver-key" },
+            IssuedAt = DateTimeOffset.UtcNow
+        };
+        IOhppRequesterClient fake = new MinimalFakeRequesterClient();
+        var result = await fake.VerifyDirectDeviceAttestationAsync(envelope, inner.RequestId, ResolverBaseUrl);
+        result.Valid.Should().BeFalse();
+        result.Error.Should().Contain("not implemented");
+    }
+
+    private sealed class MinimalFakeRequesterClient : IOhppRequesterClient
+    {
+        public Task<ParticipationResult> SendRequestAsync(ParticipationRequest request, string resolverBaseUrl, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(ParticipationResult.Fail("n/a"));
+        public Task<RequestStatusResult> GetStatusAsync(string requestId, string resolverBaseUrl, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(RequestStatusResult.Fail("n/a"));
+        public Task<CancelResult> CancelRequestAsync(string requestId, string resolverBaseUrl, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(CancelResult.Fail("n/a"));
+        public Task<VerificationResult> VerifyAttestationAsync(AttestationEnvelope envelope, string resolverBaseUrl, CancellationToken cancellationToken = default) => Task.FromResult(VerificationResult.Verified());
+        public Task<ServiceMetadata?> DiscoverMetadataAsync(string resolverBaseUrl, CancellationToken cancellationToken = default) => Task.FromResult<ServiceMetadata?>(null);
     }
 
     [Fact]
@@ -594,9 +687,20 @@ public sealed class OhppRequesterClientTests
             var path = request.RequestUri!.AbsolutePath;
             if (_responses.TryGetValue(path, out var response))
             {
-                return new HttpResponseMessage(response.status)
+                var body = response.body;
+            if (request.Method == HttpMethod.Post && path == "/api/participate" && body.Contains("__echo__"))
+            {
+                var sent = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
+                using var sentDoc = JsonDocument.Parse(sent);
+                var rootEl = sentDoc.RootElement.TryGetProperty("payload", out var pl) && pl.ValueKind == JsonValueKind.String
+                    ? JsonDocument.Parse(pl.GetString()!).RootElement.Clone()
+                    : sentDoc.RootElement;
+                var sentId = rootEl.GetProperty("id").GetString();
+                body = "{\"requestId\":\"" + sentId + "\"}";
+            }
+            return new HttpResponseMessage(response.status)
                 {
-                    Content = new StringContent(response.body, Encoding.UTF8, "application/json")
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
                 };
             }
 

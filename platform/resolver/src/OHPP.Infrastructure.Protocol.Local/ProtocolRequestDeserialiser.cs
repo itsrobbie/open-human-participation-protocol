@@ -14,6 +14,8 @@ public sealed class ProtocolRequestDeserialiser : IRequestDeserialiser
 
         return new DeserialisedRequest
         {
+            Id = request.Id,
+            AppId = request.Requester.AppId,
             UserId = request.Validation.UserId,
             Summary = request.Action.Summary,
             Description = request.Action.Description,

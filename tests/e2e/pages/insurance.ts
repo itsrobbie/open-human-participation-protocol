@@ -3,6 +3,22 @@ import { INSURANCE_URL } from '../test-urls'
 import type { RequesterDriver } from '../fixtures/whole-case-scenario'
 
 /**
+ * Refresh until the status confirms the asynchronous connection callback.
+ * Match the full label because the disconnected label also contains "connected".
+ */
+export async function waitForInsuranceConnected(page: Page, timeoutMs = 30_000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await page.getByTestId('refresh-connection').click({ timeout: 3000 })
+        return (await page.locator('#ohpp-status').innerText()).trim()
+      },
+      { timeout: timeoutMs },
+    )
+    .toBe('Connected to the Resolver')
+}
+
+/**
  * InsurancePage — the Insurance Claims requester driver (RequesterDriver for
  * WholeCaseScenario).
  *
@@ -65,19 +81,7 @@ export class InsurancePage implements RequesterDriver {
   }
 
   async confirmConnected(): Promise<void> {
-    // #ohpp-status flips to "Connected" after the async resolver->app callback.
-    // Poll refresh-then-check, bounded; no fixed sleep.
-    const status = this.page.locator('#ohpp-status')
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      if (await status.filter({ hasText: 'Connected' }).isVisible().catch(() => false)) return
-      if (Date.now() > deadline) {
-        await expect(status).toContainText('Connected', { timeout: 5_000 })
-        return
-      }
-      await this.page.getByTestId('refresh-connection').click().catch(() => {})
-      await this.page.waitForTimeout(1_000) // between polls only; connect is async server-side
-    }
+    await waitForInsuranceConnected(this.page)
   }
 
   async initiateAction(): Promise<void> {

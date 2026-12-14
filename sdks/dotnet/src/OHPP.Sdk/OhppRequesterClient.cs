@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -58,10 +59,12 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         {
             return ParticipationResult.Fail("Could not parse participation response");
         }
-        if (result?.RequestId is null)
+        if (string.IsNullOrWhiteSpace(result?.RequestId))
             return ParticipationResult.Fail("Response missing requestId");
+        if (TryCanonicalUuid(request.Id, out var expected) && expected != NormalizeRequestId(result.RequestId))
+            return ParticipationResult.Fail("Response requestId does not match submitted request id");
 
-        return ParticipationResult.Ok(result.RequestId);
+        return ParticipationResult.Ok(NormalizeRequestId(result.RequestId));
     }
 
     public async Task<RequestStatusResult> GetStatusAsync(
@@ -74,7 +77,7 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (metadata is null)
             return RequestStatusResult.Fail("Could not discover Resolver metadata");
 
-        var url = metadata.Endpoints.ParticipateStatus.Replace("{requestId}", requestId);
+        var url = metadata.Endpoints.ParticipateStatus.Replace("{requestId}", NormalizeRequestId(requestId));
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Get, url);
         httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
@@ -120,7 +123,7 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
 
         // The cancel endpoint pattern uses the status URL base with /cancel
         var url = metadata.Endpoints.ParticipateStatus
-            .Replace("{requestId}", requestId)
+            .Replace("{requestId}", NormalizeRequestId(requestId))
             .Replace("/status", "/cancel");
 
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
@@ -143,11 +146,30 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         string resolverBaseUrl,
         CancellationToken cancellationToken = default)
     {
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId: null, requireDeviceProof: false, cancellationToken);
+    }
+
+    public async Task<VerificationResult> VerifyDirectDeviceAttestationAsync(
+        AttestationEnvelope envelope,
+        string expectedRequestId,
+        string resolverBaseUrl,
+        CancellationToken cancellationToken = default)
+    {
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId, requireDeviceProof: true, cancellationToken);
+    }
+
+    private async Task<VerificationResult> VerifyAsync(
+        AttestationEnvelope envelope,
+        string resolverBaseUrl,
+        string? expectedRequestId,
+        bool requireDeviceProof,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
         var metadata = await _discovery.GetMetadataAsync(resolverBaseUrl, cancellationToken);
         if (metadata is null)
             return VerificationResult.Invalid("Could not discover Resolver metadata");
 
-        // Fetch JWKS
         var jwksResponse = await _httpClient.GetAsync(metadata.Endpoints.Keys, cancellationToken);
         if (!jwksResponse.IsSuccessStatusCode)
             return VerificationResult.Invalid("Could not fetch Resolver JWKS");
@@ -165,7 +187,6 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (jwks is null)
             return VerificationResult.Invalid("Could not parse JWKS response");
 
-        // Find the key matching the outer signature
         var keyId = envelope.OuterSignature.KeyId;
         var matchingKey = jwks.Keys.FirstOrDefault(k => k.Kid == keyId);
         if (matchingKey is null)
@@ -174,7 +195,6 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (envelope.OuterSignature.Algorithm != SignatureAlgorithm.ES256)
             return VerificationResult.Invalid($"Unsupported signature algorithm '{envelope.OuterSignature.Algorithm}'");
 
-        // Verify the outer signature using the public key
         var payload = OhppJsonSerialiser.SerialiseCanonical(envelope.InnerAttestation);
         var payloadBytes = Encoding.UTF8.GetBytes(payload);
         byte[] signatureBytes;
@@ -192,10 +212,230 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
             signatureBytes,
             matchingKey,
             envelope.OuterSignature.Algorithm);
+        if (!isValid)
+            return VerificationResult.Invalid("Outer signature verification failed");
 
-        return isValid
-            ? VerificationResult.Verified()
-            : VerificationResult.Invalid("Outer signature verification failed");
+        if (envelope.DeviceAttestation is null)
+        {
+            return requireDeviceProof
+                ? VerificationResult.Invalid("Direct device proof is required but was not supplied.")
+                : VerificationResult.Verified();
+        }
+
+        var deviceError = VerifyDeviceAttestation(envelope, jwks);
+        if (deviceError is not null)
+            return VerificationResult.Invalid(deviceError);
+
+        if (expectedRequestId is not null && !RequestIdsMatch(expectedRequestId, envelope.InnerAttestation.RequestId))
+            return VerificationResult.Invalid("Attestation request ID does not match the expected request ID.");
+
+        return VerificationResult.Verified();
+    }
+
+    private static string? VerifyDeviceAttestation(AttestationEnvelope envelope, JwkSet jwks)
+    {
+        var device = envelope.DeviceAttestation!;
+        if (!TryDecodeBase64Url(device.SignedInner, out var signedInnerBytes))
+            return "Device attestation payload is not valid unpadded base64url.";
+        if (device.OuterSignature.Algorithm != SignatureAlgorithm.ES256)
+            return "Device attestation countersignature algorithm is not ES256.";
+        if (!string.Equals(device.OuterSignature.KeyId, envelope.OuterSignature.KeyId, StringComparison.Ordinal))
+            return "Device attestation countersignature key does not match the Resolver key.";
+        var resolverKey = jwks.Keys.FirstOrDefault(k => k.Kid == device.OuterSignature.KeyId);
+        if (resolverKey is null)
+            return "Device attestation countersigning key was not found in Resolver JWKS.";
+        if (!TryDecodeBase64Url(device.OuterSignature.Value, out var countersignature) || countersignature.Length != 64)
+            return "Device attestation countersignature is not a valid ES256 signature.";
+        if (!VerifySignature(signedInnerBytes, countersignature, resolverKey, SignatureAlgorithm.ES256))
+            return "Device attestation countersignature verification failed.";
+
+        JsonDocument signedInnerDoc;
+        try
+        {
+            signedInnerDoc = JsonDocument.Parse(signedInnerBytes);
+        }
+        catch (JsonException)
+        {
+            return "Device attestation payload is not valid JSON.";
+        }
+
+        using (signedInnerDoc)
+        {
+            var root = signedInnerDoc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !TryGetString(root, "payload", out var payloadValue)
+                || !root.TryGetProperty("signature", out var signatureElement) || signatureElement.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("publicKeyJwk", out var jwkElement) || jwkElement.ValueKind != JsonValueKind.Object)
+                return "Device attestation is missing required fields.";
+            if (!TryDecodeBase64Url(payloadValue, out var payloadBytes))
+                return "Device signature payload is not valid unpadded base64url.";
+            if (!TryGetString(signatureElement, "algorithm", out var deviceAlgorithm) || deviceAlgorithm != "ES256"
+                || !TryGetString(signatureElement, "keyId", out var deviceKeyId)
+                || !TryGetString(signatureElement, "value", out var deviceSignatureValue))
+                return "Device signature is missing or unsupported.";
+            if (!TryDecodeBase64Url(deviceSignatureValue, out var deviceSignature) || deviceSignature.Length != 64)
+                return "Device signature is not a valid ES256 signature.";
+            if (!TryGetString(jwkElement, "kid", out var jwkKid)
+                || !TryGetString(jwkElement, "kty", out var kty)
+                || !TryGetString(jwkElement, "crv", out var crv)
+                || !TryGetString(jwkElement, "use", out var use)
+                || !TryGetString(jwkElement, "alg", out var alg)
+                || !TryGetString(jwkElement, "x", out var x)
+                || !TryGetString(jwkElement, "y", out var y))
+                return "Device public key is missing required fields.";
+            if (kty != "EC" || crv != "P-256" || use != "sig" || alg != "ES256"
+                || !string.Equals(jwkKid, deviceKeyId, StringComparison.Ordinal))
+                return "Device public key does not match the device signature.";
+            if (!TryDecodeBase64Url(x, out var xBytes) || xBytes.Length != 32
+                || !TryDecodeBase64Url(y, out var yBytes) || yBytes.Length != 32)
+                return "Device public key coordinates are not valid P-256 values.";
+            if (!VerifyEcSignature(payloadBytes, deviceSignature, xBytes, yBytes))
+                return "Device signature verification failed.";
+            return VerifyPayloadMatchesInner(payloadBytes, envelope, deviceKeyId, deviceSignatureValue);
+        }
+    }
+
+    private static string? VerifyPayloadMatchesInner(byte[] payloadBytes, AttestationEnvelope envelope, string deviceKeyId, string deviceSignatureValue)
+    {
+        var inner = envelope.InnerAttestation;
+        const string mismatch = "Device-signed payload does not match the Resolver attestation.";
+        JsonDocument payloadDoc;
+        try
+        {
+            payloadDoc = JsonDocument.Parse(payloadBytes);
+        }
+        catch (JsonException)
+        {
+            return "Device-signed payload is not valid JSON.";
+        }
+
+        using (payloadDoc)
+        {
+            var root = payloadDoc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return mismatch;
+            if (!TryGetString(root, "id", out var id) || id != inner.Id)
+                return mismatch;
+            if (!TryGetString(root, "requestId", out var requestId) || requestId != inner.RequestId)
+                return mismatch;
+            if (!TryGetString(root, "version", out var version) || version != inner.Version)
+                return mismatch;
+            if (!TryGetString(root, "issuedAt", out var issuedAtText) || !TryParseInstant(issuedAtText, out var issuedAt) || issuedAt != inner.IssuedAt)
+                return mismatch;
+            if (!root.TryGetProperty("decision", out var decision) || decision.ValueKind != JsonValueKind.Object)
+                return mismatch;
+            if (!TryGetOptionalString(decision, "selectedOption", out var selectedOption) || selectedOption != inner.Decision.SelectedOption)
+                return mismatch;
+            if (!TryGetStringArray(decision, "selectedOptions", out var selectedOptions) || !StringListsEqual(selectedOptions, inner.Decision.SelectedOptions))
+                return mismatch;
+            if (!TryGetOptionalString(decision, "value", out var value) || value != inner.Decision.Value)
+                return mismatch;
+            if (!TryGetString(decision, "timestamp", out var timestampText) || !TryParseInstant(timestampText, out var timestamp) || timestamp != inner.Decision.Timestamp)
+                return mismatch;
+            if (!root.TryGetProperty("resolution", out var resolution) || resolution.ValueKind != JsonValueKind.Object)
+                return mismatch;
+            if (!TryGetString(resolution, "method", out var method) || method != "direct" || inner.Resolution.Method != ResolutionMethod.Direct)
+                return mismatch;
+            if (!resolution.TryGetProperty("endpoint", out var endpoint) || endpoint.ValueKind != JsonValueKind.Object)
+                return mismatch;
+            if (!TryGetString(endpoint, "type", out var endpointType) || endpointType != inner.Resolution.Endpoint.Type)
+                return mismatch;
+            if (!TryGetString(endpoint, "id", out var endpointId) || endpointId != inner.Resolution.Endpoint.Id)
+                return mismatch;
+            if (deviceKeyId != inner.Signature.KeyId || deviceSignatureValue != inner.Signature.Value
+                || endpointId != deviceKeyId
+                || inner.Signature.Algorithm != SignatureAlgorithm.ES256)
+                return mismatch;
+            return null;
+        }
+    }
+
+    private static bool TryGetString(JsonElement element, string propertyName, out string value)
+    {
+        value = string.Empty;
+        if (!element.TryGetProperty(propertyName, out var property) || property.ValueKind != JsonValueKind.String)
+            return false;
+        value = property.GetString()!;
+        return true;
+    }
+
+    private static bool TryGetOptionalString(JsonElement element, string propertyName, out string? value)
+    {
+        value = null;
+        if (!element.TryGetProperty(propertyName, out var property) || property.ValueKind == JsonValueKind.Null)
+            return true;
+        if (property.ValueKind != JsonValueKind.String)
+            return false;
+        value = property.GetString();
+        return true;
+    }
+
+    private static bool TryGetStringArray(JsonElement element, string propertyName, out IReadOnlyList<string>? value)
+    {
+        value = null;
+        if (!element.TryGetProperty(propertyName, out var property) || property.ValueKind == JsonValueKind.Null)
+            return true;
+        if (property.ValueKind != JsonValueKind.Array)
+            return false;
+        var items = new List<string>();
+        foreach (var item in property.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+                return false;
+            items.Add(item.GetString()!);
+        }
+        value = items;
+        return true;
+    }
+
+    private static bool StringListsEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right)
+    {
+        if (left is null || right is null)
+            return left is null && right is null;
+        return left.SequenceEqual(right);
+    }
+
+    private static bool TryParseInstant(string text, out DateTimeOffset value)
+    {
+        return DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out value);
+    }
+
+    private static bool TryCanonicalUuid(string value, out string canonical)
+    {
+        if (Guid.TryParseExact(value, "D", out var g) || Guid.TryParseExact(value, "N", out g))
+        {
+            canonical = g.ToString("D");
+            return true;
+        }
+        canonical = string.Empty;
+        return false;
+    }
+
+    private static string NormalizeRequestId(string requestId) =>
+        TryCanonicalUuid(requestId, out var canonical) ? canonical : requestId;
+
+    private static bool RequestIdsMatch(string expected, string actual) =>
+        NormalizeRequestId(expected) == NormalizeRequestId(actual);
+
+    private static bool TryDecodeBase64Url(string? value, out byte[] bytes)
+    {
+        bytes = Array.Empty<byte>();
+        if (string.IsNullOrEmpty(value) || value.Length % 4 == 1)
+            return false;
+        foreach (var c in value)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_')
+                return false;
+        }
+        try
+        {
+            bytes = Base64UrlDecode(value);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     public async Task<ServiceMetadata?> DiscoverMetadataAsync(
@@ -210,14 +450,23 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         try
         {
             if (algorithm != SignatureAlgorithm.ES256)
-                return false; // Only ES256 supported in this implementation
+                return false;
 
             if (key.Crv != "P-256" || key.Kty != "EC")
                 return false;
 
-            var xBytes = Base64UrlDecode(key.X);
-            var yBytes = key.Y is not null ? Base64UrlDecode(key.Y) : Array.Empty<byte>();
+            return VerifyEcSignature(payload, signature, Base64UrlDecode(key.X), Base64UrlDecode(key.Y ?? string.Empty));
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
+    private static bool VerifyEcSignature(byte[] payload, byte[] signature, byte[] xBytes, byte[] yBytes)
+    {
+        try
+        {
             using var ecdsa = System.Security.Cryptography.ECDsa.Create(new System.Security.Cryptography.ECParameters
             {
                 Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP256,
