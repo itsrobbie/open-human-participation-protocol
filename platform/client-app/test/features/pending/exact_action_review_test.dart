@@ -161,8 +161,9 @@ void main() {
 
   for (final brightness in [Brightness.light, Brightness.dark]) {
     testWidgets('golden ${brightness.name}', (tester) async {
-      // Keep the 480 x 900 logical viewport at the suite's 3x pixel density.
-      const scale = 3.0;
+      // At 3x, glyph edges alone differed by 1.13% across hosts. Render
+      // this text-heavy screen at 4x with the same logical viewport.
+      const scale = 4.0;
       tester.view.devicePixelRatio = scale;
       tester.view.physicalSize = const Size(480, 900) * scale;
       addTearDown(tester.view.reset);
