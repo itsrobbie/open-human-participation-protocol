@@ -16,10 +16,11 @@ public interface IPolicyRepository
 public interface IParticipationClient
 {
     Task<ParticipationRequestResult> RequestAsync(InsuranceClaim claim, ParticipationScenario scenario, CancellationToken cancellationToken = default);
-    Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default);
+    Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default, ParticipationBinding? binding = null);
 }
 
-public sealed record ParticipationRequestResult(bool IsSuccess, string? RequestId = null, string? Error = null);
+public sealed record ParticipationBinding(string ResolverOrigin, string ChallengeId);
+public sealed record ParticipationRequestResult(bool IsSuccess, string? RequestId = null, string? Error = null, ParticipationBinding? Binding = null);
 
 public interface IClock
 {

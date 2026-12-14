@@ -13,6 +13,8 @@ on:
       - 'platform/resolver/**'
       - 'platform/lab/**'
       - 'demo/mock-apps/**'
+      - 'demo/interop/alternate/**'
+      - 'docker-compose.substitution.yml'
       - 'sdks/**'
       - 'docker-compose.backing.yml'
       - 'docker-compose.apps.yml'

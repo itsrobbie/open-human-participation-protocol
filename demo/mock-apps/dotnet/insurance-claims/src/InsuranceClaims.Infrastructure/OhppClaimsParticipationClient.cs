@@ -6,6 +6,34 @@ using System.Text.Json;
 
 namespace InsuranceClaims.Infrastructure;
 
+/// <summary>
+/// Opt-in allow-list of exact trusted HTTPS Resolver origins.
+/// Active only when at least one origin is configured (Insurance:ResolverOrigins).
+/// When inactive, legacy behaviour is preserved unchanged.
+/// </summary>
+public sealed class TrustedResolverOrigins
+{
+    private readonly HashSet<string> _origins = new(StringComparer.OrdinalIgnoreCase);
+
+    public TrustedResolverOrigins(IEnumerable<string>? origins)
+    {
+        foreach (var value in origins ?? [])
+            _origins.Add(Origin(value) ?? throw new ArgumentException("Expected an HTTPS Resolver origin."));
+    }
+
+    public bool IsActive => _origins.Count > 0;
+
+    public bool IsAdmittedOrigin(string? value) => Origin(value) is { } origin && _origins.Contains(origin);
+
+    private static string? Origin(string? value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            uri.UserInfo.Length > 0 || uri.PathAndQuery != "/" || uri.Fragment.Length > 0)
+            return null;
+        return uri.GetLeftPart(UriPartial.Authority);
+    }
+}
+
 public sealed class OhppClaimsParticipationClient : IParticipationClient
 {
     private readonly IOhppRequesterClient _client;
@@ -13,25 +41,45 @@ public sealed class OhppClaimsParticipationClient : IParticipationClient
     private readonly string _accessToken;
     private readonly string _appId;
     private readonly IInsuranceRegistrationStore _registrations;
+    private readonly TrustedResolverOrigins _trustedOrigins;
 
     public OhppClaimsParticipationClient(IOhppRequesterClient client, IInsuranceRegistrationStore registrations, string resolverUrl, string accessToken, string appId)
+        : this(client, registrations, resolverUrl, accessToken, appId, new TrustedResolverOrigins(null))
+    {
+    }
+
+    public OhppClaimsParticipationClient(IOhppRequesterClient client, IInsuranceRegistrationStore registrations, string resolverUrl, string accessToken, string appId, TrustedResolverOrigins trustedOrigins)
     {
         _client = client;
         _resolverUrl = resolverUrl;
         _accessToken = accessToken;
         _appId = appId;
         _registrations = registrations;
+        _trustedOrigins = trustedOrigins ?? new TrustedResolverOrigins(null);
+    }
+
+    private (string Origin, string Token, string User, ParticipationBinding? Binding)? Route(
+        RegistrationResponse? registration, string userId)
+    {
+        if (!_trustedOrigins.IsActive)
+        {
+            var origin = string.IsNullOrWhiteSpace(_resolverUrl) ? registration?.ResolverBaseUrl ?? "" : _resolverUrl;
+            return (origin, registration?.AccessToken ?? _accessToken, registration?.UserId ?? userId, null);
+        }
+        if (registration is null || !_trustedOrigins.IsAdmittedOrigin(registration.ResolverBaseUrl) ||
+            string.IsNullOrWhiteSpace(registration.ChallengeId) || string.IsNullOrWhiteSpace(registration.AccessToken) ||
+            string.IsNullOrWhiteSpace(registration.UserId))
+            return null;
+        return (registration.ResolverBaseUrl, registration.AccessToken, registration.UserId,
+            new ParticipationBinding(registration.ResolverBaseUrl, registration.ChallengeId));
     }
 
     public async Task<ParticipationRequestResult> RequestAsync(InsuranceClaim claim, ParticipationScenario scenario, CancellationToken cancellationToken = default)
     {
         var registration = await _registrations.GetForAppUserAsync(claim.UserId, cancellationToken);
-        var resolverUrl = string.IsNullOrWhiteSpace(_resolverUrl)
-            ? registration?.ResolverBaseUrl ?? string.Empty
-            : _resolverUrl;
-        var accessToken = registration?.AccessToken ?? _accessToken;
-        var resolverUserId = registration?.UserId ?? claim.UserId;
-        var request = new ParticipationRequestBuilder().ForUser(resolverUserId).FromApp(_appId)
+        if (Route(registration, claim.UserId) is not { } route)
+            return new ParticipationRequestResult(false, Error: "No admitted Resolver registration for this user.");
+        var request = new ParticipationRequestBuilder().ForUser(route.User).FromApp(_appId)
             .WithSummary($"Insurance claim {claim.ClaimNumber}").WithDescription(scenario.Description)
             .WithCategory("insurance-claim").OfType(scenario.RequestType);
         if (scenario.RequestType is RequestType.Select or RequestType.Multiselect)
@@ -52,19 +100,25 @@ public sealed class OhppClaimsParticipationClient : IParticipationClient
                 });
             }
         }
-        var result = await _client.SendRequestAsync(request.ExpiresIn(TimeSpan.FromMinutes(10)).Build(), resolverUrl, accessToken, cancellationToken);
+        var result = await _client.SendRequestAsync(request.ExpiresIn(TimeSpan.FromMinutes(10)).Build(), route.Origin, route.Token, cancellationToken);
         return result.Success
-            ? new ParticipationRequestResult(true, result.RequestId)
+            ? new ParticipationRequestResult(true, result.RequestId, Binding: route.Binding)
             : new ParticipationRequestResult(false, Error: result.Error);
     }
 
-    public async Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default)
+    public async Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default, ParticipationBinding? binding = null)
     {
         var registration = await _registrations.GetForAppUserAsync(userId, cancellationToken);
-        var resolverUrl = string.IsNullOrWhiteSpace(_resolverUrl)
-            ? registration?.ResolverBaseUrl ?? string.Empty
-            : _resolverUrl;
-        var result = await _client.GetStatusAsync(requestId, resolverUrl, registration?.AccessToken ?? _accessToken, cancellationToken);
+        // The reference Resolver reuses a registration id on relink, so pin the challenge too.
+        if (Route(registration, userId) is not { } route || route.Binding != binding)
+            return new ParticipationStatus(false, IsAttestationValid: false, AttestationError: "Resolver link changed.");
+        var resolverUrl = route.Origin;
+        var result = await _client.GetStatusAsync(requestId, resolverUrl, route.Token, cancellationToken);
+
+        // A lost synthetic registration or request cannot produce a decision. End the local
+        // wait on refresh so the user can disconnect. Transient errors remain retryable.
+        if (_trustedOrigins.IsActive && !result.Success && result.HttpStatusCode is 401 or 404)
+            return new ParticipationStatus(false, IsExpired: true);
 
         // Only expose actionable fields from a verified decision bound to the polled request.
         if (result.Status != RequestStatus.Resolved)
@@ -94,7 +148,9 @@ public sealed class OhppClaimsParticipationClient : IParticipationClient
                 AttestationError: mismatch.Error);
         }
 
-        var verification = await _client.VerifyAttestationAsync(attestation, resolverUrl, cancellationToken);
+        var verification = _trustedOrigins.IsActive
+            ? await _client.VerifyDirectDeviceAttestationAsync(attestation, requestId, resolverUrl, cancellationToken)
+            : await _client.VerifyAttestationAsync(attestation, resolverUrl, cancellationToken);
         if (!verification.Valid)
         {
             return new ParticipationStatus(

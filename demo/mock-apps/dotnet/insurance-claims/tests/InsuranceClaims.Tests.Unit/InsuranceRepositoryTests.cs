@@ -58,6 +58,31 @@ public sealed class InsuranceRepositoryTests : IClassFixture<InsuranceRepository
         _dataSource = fixture.DataSource;
 
     [Fact]
+    public async Task TrustedRelinkConsumesNewestChallengeOnceAndRetiresOldChallenges()
+    {
+        var store = new PostgresInsuranceRegistrationStore(_dataSource, new TrustedResolverOrigins(["https://service.test"]));
+        var now = DateTimeOffset.UtcNow;
+        await store.RecordChallengeAsync("first", "switching", now.AddMinutes(-1));
+        await store.RecordChallengeAsync("second", "switching", now);
+        Task Link(string id) => store.StoreRegistrationAsync(new RegistrationResponse
+        {
+            ChallengeId = id,
+            ResolverBaseUrl = "https://service.test",
+            UserId = "participant",
+            AccessToken = "synthetic",
+            RegistrationId = "stable",
+            CreatedAt = now
+        });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Link("first"));
+        await Link("second");
+        await store.RevokeForAppUserAsync("switching");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Link("first"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Link("second"));
+        Assert.Null(await store.GetForAppUserAsync("switching"));
+    }
+
+    [Fact]
     public async Task InsurancePolicyRepository_SeedIsIdempotent_DoesNotDuplicatePolicies()
     {
         var policies = await new PostgresPolicyRepository(_dataSource).GetAllAsync("demo-user");

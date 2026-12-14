@@ -78,6 +78,7 @@ The protocol specification is complete. A working reference implementation and d
 | Demo Pizza App (Node SDK, Express + React) | Working — `demo/mock-apps/node/pizza/` |
 | Demo Marketplace App (Node SDK, Express + React) | Working — `demo/mock-apps/node/marketplace/` |
 | Docker Compose demo | Working — `make dev` |
+| [Provider and client substitution](demo/interop/README.md) | Local select demo with two Resolvers, CLI and Flutter |
 | OHPP World landing page (single front door) | Working — `platform/landing/` (http://localhost:8888) |
 | Client App (Flutter, iOS/Android) | Working — `platform/client-app/` |
 | Repo-wide observability (OTel → Grafana/Loki/Tempo/Prometheus) | Working — `platform/observability/` |
