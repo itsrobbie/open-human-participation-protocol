@@ -78,9 +78,30 @@ This uses the ordinary Flutter app on a simulator (no Bank) against Node Pizza a
 6. In Flutter `History`, the Pizza steps and Insurance answer are listed; tap one
    to see `Resolved` and `YOUR RESPONSE`.
 
-This shows only that this client + local Resolver handled typed requests from these
-two requesters unchanged. The simulator path uses a dev test signer, so this is not
-a device, biometric-presence, provider-switching, or other-client/provider test.
+The simulator uses a development test signer. To try the same flow on an
+iPhone with Face ID enabled, use a private HTTPS origin for the Resolver
+that the phone can reach and whose certificate it trusts. Keep the requester
+sites on the development machine. Use an Xcode development team and profile
+that cover the client and the connected phone.
+
+For step 1, connect the iPhone by USB and unlock it. Run the following
+command with your device ID and Resolver origin to launch the app on the phone.
+
+```sh
+make flutter-play-device FLUTTER_DEVICE_ID='<device-id>' \
+  FLUTTER_RESOLVER_URL='https://resolver.example.org:8443'
+```
+
+Supply only the HTTPS scheme, hostname and optional port. This setting
+takes precedence over `FLUTTER_DEVICE_HOST` for manual runs. Sign in once
+and transfer each fresh link privately to the same app, for example using
+Universal Clipboard. Review each request before submitting it and use the
+system prompt on the phone. Use synthetic data throughout.
+
+The app signs responses with the enrolled device key. A witnessed interaction
+and a verified signature are separate observations. Neither establishes
+who responded or proves the screen contents. The automated device target
+uses a test signer and cannot demonstrate this manual flow.
 
 ---
 
