@@ -121,6 +121,12 @@ export interface AttestationEnvelope {
   innerAttestation: ParticipationAttestation;
   outerSignature: SignatureInfo;
   issuedAt: string;
+  deviceAttestation?: DeviceAttestation;
+}
+
+export interface DeviceAttestation {
+  signedInner: string;
+  outerSignature: SignatureInfo;
 }
 
 export interface ParticipationAttestation {

@@ -74,7 +74,7 @@ Implement a POST endpoint at your `registrationCallback` path. The Resolver will
   "resolverBaseUrl": "https://participate.example.net",
   "userId": "user-abc-123",
   "accessToken": "opaque-token-xyz",
-  "registrationId": "reg-550e8400",
+  "registrationId": "b2e8f3a4-5c6d-4e7f-8a9b-0c1d2e3f4a5b",
   "createdAt": "2026-07-15T10:30:30Z"
 }
 ```
@@ -94,6 +94,12 @@ Cache the response. You'll need `endpoints.participate` and `endpoints.keys`.
 
 ---
 
+### Upgrading an existing deployment
+
+Let active flows finish on the old stack first. Upgrade the Resolver before the SDKs and clients. New Node requests use the direct JSON body, which older wrapper-only Resolvers cannot read. The .NET SDK continues sending the compatible wrapper.
+
+Some older responses carry a signed ID unrelated to the submitted request. Keep those records for history and never use them to fulfil a new request. If a Pizza order is stuck after upgrading, check Orders for an existing order first. If none exists, cancel the stuck flow and start a fresh one. Do not disable ID verification.
+
 ## Step 4: Send participation requests
 
 When your app reaches a decision point:
@@ -104,7 +110,7 @@ Authorization: Bearer opaque-token-xyz
 Content-Type: application/json
 
 {
-  "id": "req-uuid-here",
+  "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
   "version": "1.0",
   "requester": { "appId": "pizza.example.com" },
   "validation": { "userId": "user-abc-123" },
@@ -121,23 +127,74 @@ Content-Type: application/json
 }
 ```
 
-Response: `{ "requestId": "req-uuid-here", "status": "pending" }`
+Response: `{ "requestId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d", "status": "pending" }`
 
-Then poll `endpoints.participate_status` (or use webhooks if the Resolver supports them) until the status changes to `resolved`, `expired`, or `cancelled`.
+Send the request body directly, as above. For compatibility, an older caller may instead send the same request JSON as a string in a sole `payload` field (`{ "payload": "<request JSON>" }`). A body that mixes the direct fields with `payload` is ambiguous and is rejected.
+
+Use these `id` rules:
+
+- Choose an unpredictable UUID (for example UUID v4) for new requests.
+- Use its canonical lowercase hyphenated spelling (`9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d`) in the returned `requestId`, the status and cancel URLs, and everywhere you store or compare it.
+- A duplicate `id` fails without changing the request already stored under that `id`, so generate a fresh `id` for each new request. Older non-UUID ids that a Resolver already accepts remain that Resolver's legacy behaviour; do not rely on them in new code.
+
+Then poll until the status changes to `resolved`, `expired`, or `cancelled`. Substitute the canonical `requestId` into the discovered `participate_status` template and send the GET request with your Bearer token, for example `GET https://participate.example.net/api/participate/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d/status`. To cancel a pending request, `POST` to the same URL with the final `status` segment replaced by `cancel` (`.../cancel`). Always discover these URLs from `/.well-known/ohpp/metadata` rather than assuming a host's path layout. A resolution notification published by the Resolver, if any, is only a prompt to poll; it is not the attestation.
 
 ---
 
 ## Step 5: Verify attestations
 
-When you receive a ParticipationAttestation:
+When status is `resolved`, the status response carries the stored envelope at `attestation`:
 
-1. Fetch the Resolver's JWKS: `GET {endpoints.keys}`
-2. Find the key where `kid` matches `attestation.signature.keyId`
-3. Verify the signature over the attestation payload (minus the `signature` field)
-4. Read `decision.selectedOption` (or `decision.value` for input types)
-5. Act on the decision
+```json
+{
+  "attestation": {
+    "innerAttestation": { "...": "..." },
+    "outerSignature": { "algorithm": "ES256", "keyId": "resolver-key-1", "value": "..." },
+    "issuedAt": "2026-12-01T09:30:00Z",
+    "deviceAttestation": { "...": "... see below ..." }
+  }
+}
+```
+
+That envelope is the evidence. Any `selectedOption`, `selectedOptions`, or `value` fields beside it in the status response are unsigned convenience copies. Do not act on them alone; take the typed answer only from verified signed data.
+
+### Always verify the Resolver signature
+
+1. Fetch the Resolver's JWKS: `GET {endpoints.keys}`.
+2. Find the key where `kid` matches `attestation.outerSignature.keyId`, and check the algorithm matches that key.
+3. Verify `outerSignature` over the canonical bytes of `innerAttestation`. Both SDKs handle this step. The reference Resolver uses compact JSON in model field order and escapes supplementary characters as pairs of uppercase UTF-16 escapes. For example, the [signed example](../04-specification/examples/device-attestation.json) encodes the pizza emoji as `\uD83C\uDF55` in the Resolver signature input. Always verify the device signature over the original bytes.
+4. Confirm `innerAttestation.requestId` is the canonical `id` you submitted, and read the typed answer (`decision.selectedOption`, `decision.selectedOptions`, or `decision.value`) from the verified inner attestation.
+5. Apply your own checks (amount, account, expiry, policy) before acting. A valid signature does not make a decision acceptable to your application.
 
 If verification fails, treat the attestation as invalid. Do not proceed with the action.
+
+### Optional embedded device verification
+
+Device answers can also carry `attestation.deviceAttestation`, a sibling of `innerAttestation` (not inside it, so older readers keep working):
+
+```json
+{
+  "deviceAttestation": {
+    "signedInner": "<base64url UTF-8 JSON>",
+    "outerSignature": { "algorithm": "ES256", "keyId": "<same Resolver kid>", "value": "<signature over the decoded signedInner bytes>" }
+  }
+}
+```
+
+The decoded `signedInner` is JSON of the form `{ "payload": "<base64url>", "signature": { ... }, "publicKeyJwk": { ... } }`. To verify it:
+
+1. Decode `signedInner` strictly as unpadded base64url. Verify `deviceAttestation.outerSignature` (ES256) over those raw decoded bytes with the *same* Resolver JWKS key as the envelope. This Resolver signature endorses the enclosed device public key.
+2. Decode `payload` strictly as unpadded base64url. Those bytes are the exact UTF-8 JSON the device signed. The object includes `id`, `requestId`, `version`, `decision`, `resolution`, and `issuedAt`, and omits the signature field. Verify its ES256 signature (64-byte P1363) with `publicKeyJwk`.
+3. Match the keys: `innerAttestation.signature.keyId`, `signedInner.signature.keyId`, and `signedInner.publicKeyJwk.kid` must all be the same device identifier, equal to `resolution.endpoint.id` in both signed copies.
+4. Match every signed field (`id`, `requestId`, `version`, `decision` including its `timestamp`, `resolution.method`, `resolution.endpoint`, `issuedAt`) between the decoded device payload and `innerAttestation`, comparing timestamps as instants. Any mismatch, malformed encoding, or failed signature means the embedded proof is invalid.
+
+A complete worked example with synthetic keys is in [device-attestation.json](../04-specification/examples/device-attestation.json). To require embedded device proof, use `VerifyDirectDeviceAttestationAsync` in the .NET SDK or `verifyDeviceAttestation` in the Node.js SDK and pass the expected request ID. If your operation requires device proof, reject an answer whose `deviceAttestation` is missing or invalid. An outer-only answer may still be acceptable under your own policy for lower-assurance cases, but label it honestly as Resolver-signed only.
+
+### What verification does not prove
+
+- It does not prove who the human is. The `userId` you registered is an opaque identifier on that Resolver, not an identity check.
+- It does not prove physical presence, attention, comprehension, genuine hardware, or that protected on-screen content was shown. How the Resolver reaches the client app (push, polling, or another provider-specific transport) is outside this protocol.
+- The same device public key can be recognised across recipients that receive answers from that device. No private key material is ever sent.
 
 ---
 
@@ -185,7 +242,7 @@ Your business logic decides.
 This repository includes [.NET](../../sdks/dotnet/) and
 [Node.js](../../sdks/node/) requester libraries. For other languages,
 use the [protocol specification](../04-specification/01-message-schemas.md).
-Python and Go libraries remain planned.
+Other languages can implement the [protocol specification](../04-specification/01-message-schemas.md) directly. Check a library's version for which verification steps it performs before relying on them.
 
 ---
 

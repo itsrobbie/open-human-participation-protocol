@@ -522,6 +522,10 @@ test-unit-node-sdk: ## Run Node OHPP SDK unit + integration tests
 test-unit-pizza: ## Run Pizza app unit + integration tests
 	npm --prefix demo/mock-apps/node/pizza run test
 
+.PHONY: test-pizza-postgres
+test-pizza-postgres: ## Check order rollback against the running test Pizza stack
+	$(TEST_COMPOSE) exec -T pizza node --input-type=module < demo/mock-apps/node/pizza/tests/postgres/completion.mjs
+
 test-unit-marketplace: ## Run Marketplace app unit + integration tests
 	npm --prefix demo/mock-apps/node/marketplace run test
 

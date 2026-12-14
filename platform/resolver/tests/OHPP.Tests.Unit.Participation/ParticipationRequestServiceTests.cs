@@ -70,7 +70,7 @@ public class ParticipationRequestServiceTests
         var json = SerialiseValidRequest();
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
-            UserId = _userId.ToString(), Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
         });
 
         var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
@@ -89,7 +89,7 @@ public class ParticipationRequestServiceTests
         var json = SerialiseValidRequest(userId: Guid.NewGuid().ToString());
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
-            UserId = Guid.NewGuid().ToString(), Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+            Id = "legacy-opaque", UserId = Guid.NewGuid().ToString(), AppId = AppId, Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
         });
 
         var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
@@ -118,7 +118,7 @@ public class ParticipationRequestServiceTests
         var json = SerialiseValidRequest(expiry: Now.AddMinutes(-5));
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
-            UserId = _userId.ToString(), Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(-5)
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(-5)
         });
         _requestValidator.Validate(json, Arg.Any<DateTimeOffset>()).Returns(new[] { "expiry must be in the future" });
 
@@ -134,7 +134,7 @@ public class ParticipationRequestServiceTests
         var json = SerialiseValidRequest(expiry: null, useDefaultExpiry: false);
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
-            UserId = _userId.ToString(), Summary = "Approve payment", Type = "Select", Expiry = null
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment", Type = "Select", Expiry = null
         });
 
         var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
@@ -197,7 +197,7 @@ public class ParticipationRequestServiceTests
         var json = SerialiseValidRequest(summary: longSummary);
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
-            UserId = _userId.ToString(), Summary = longSummary, Type = "Select", Expiry = Now.AddMinutes(30)
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = longSummary, Type = "Select", Expiry = Now.AddMinutes(30)
         });
         _requestValidator.Validate(json, Arg.Any<DateTimeOffset>()).Returns(new[] { $"action.summary must not exceed {ProtocolConstants.MaxLengths.Summary} characters" });
 
@@ -320,6 +320,102 @@ public class ParticipationRequestServiceTests
     }
 
     [Fact]
+    public async Task SubmitRequest_UuidId_UsesCallerUuidAsRequestId()
+    {
+        var clientId = Guid.NewGuid();
+        var json = SerialiseValidRequest(id: clientId.ToString("N"));
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = clientId.ToString("N"), UserId = _userId.ToString(), AppId = AppId,
+            Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+        });
+
+        var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Id.Should().Be(clientId);
+        result.Value.Id.ToString("D").Should().Be(clientId.ToString("D"));
+        await _pendingRequestRepo.Received(1).CreateAsync(
+            Arg.Is<PendingRequest>(r => r.Id == clientId), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SubmitRequest_DuplicateUuid_ReturnsConflictWithoutSecondCreate()
+    {
+        var clientId = Guid.NewGuid();
+        var json = SerialiseValidRequest(id: clientId.ToString("D"));
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = clientId.ToString("D"), UserId = _userId.ToString(), AppId = AppId,
+            Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+        });
+        _pendingRequestRepo.GetByIdAsync(clientId, Arg.Any<CancellationToken>())
+            .Returns(new PendingRequest
+            {
+                Id = clientId, AppRegistrationId = _appRegistrationId, UserId = _userId, Status = "Pending",
+                RequestPayload = json, AppId = AppId, ActionSummary = "Approve payment", Type = "Select", CreatedAt = Now
+            });
+
+        var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("CONFLICT");
+        await _pendingRequestRepo.DidNotReceive().CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SubmitRequest_ConcurrentDuplicate_TranslatesRepositoryRaceToConflict()
+    {
+        var clientId = Guid.NewGuid();
+        var json = SerialiseValidRequest(id: clientId.ToString("D"));
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = clientId.ToString("D"), UserId = _userId.ToString(), AppId = AppId,
+            Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+        });
+        _pendingRequestRepo.CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new DuplicateRequestException(clientId));
+
+        var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("CONFLICT");
+    }
+
+    [Fact]
+    public async Task SubmitRequest_OpaqueLegacyId_KeepsResolverAllocatedId()
+    {
+        var json = SerialiseValidRequest(id: "order-42");
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = "order-42", UserId = _userId.ToString(), AppId = AppId,
+            Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+        });
+
+        var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Id.Should().NotBe(Guid.Empty);
+    }
+
+    [Fact]
+    public async Task SubmitRequest_AppIdMismatch_ReturnsForbidden()
+    {
+        var json = SerialiseValidRequest();
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = "other.app",
+            Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+        });
+
+        var result = await _sut.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("FORBIDDEN");
+        await _pendingRequestRepo.DidNotReceive().CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task SubmitRequest_InvalidJson_ReturnsError()
     {
         var json = "not valid json";
@@ -336,6 +432,7 @@ public class ParticipationRequestServiceTests
         RequestType type = RequestType.Select,
         IReadOnlyList<RequestOption>? options = null,
         DateTimeOffset? expiry = null,
+        string? id = null,
         string summary = "Approve payment",
         string? description = null,
         bool useDefaultExpiry = true,
@@ -357,7 +454,7 @@ public class ParticipationRequestServiceTests
 
         var request = new ParticipationRequest
         {
-            Id = Guid.NewGuid().ToString(),
+            Id = id ?? Guid.NewGuid().ToString("D"),
             Version = ProtocolConstants.Version,
             Requester = new RequesterInfo { AppId = AppId },
             Validation = new ValidationInfo { UserId = userId ?? _userId.ToString() },
@@ -375,7 +472,7 @@ public class ParticipationRequestServiceTests
     {
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
-            UserId = _userId.ToString(), Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment", Type = "Select", Expiry = Now.AddMinutes(30)
         });
     }
 

@@ -54,7 +54,7 @@ public class AttestationProcessingServiceTests
         _deviceRepo.GetByIdAsync(_deviceId, Arg.Any<CancellationToken>()).Returns(device);
         _pendingRequestRepo.GetByIdAsync(request.Id, Arg.Any<CancellationToken>()).Returns(request);
         _signatureVerifier.Verify(attestationPayload, deviceSignature, device.PublicKey!).Returns(true);
-        _counterSigningService.CounterSignAsync(attestationPayload, deviceSignature, device.Id.ToString(), Arg.Any<CancellationToken>())
+        _counterSigningService.CounterSignAsync(attestationPayload, deviceSignature, device.Id.ToString(), Arg.Any<CancellationToken>(), request.Id)
             .Returns(Result<string>.Success(counterSignedEnvelope));
 
         var result = await _sut.ProcessDeviceAttestationAsync(
@@ -97,7 +97,7 @@ public class AttestationProcessingServiceTests
         _deviceRepo.GetByIdAsync(_deviceId, Arg.Any<CancellationToken>()).Returns(device);
         _pendingRequestRepo.GetByIdAsync(request.Id, Arg.Any<CancellationToken>()).Returns(request);
         _signatureVerifier.Verify(payload, "signature", device.PublicKey!).Returns(true);
-        _counterSigningService.CounterSignAsync(payload, "signature", device.Id.ToString(), Arg.Any<CancellationToken>())
+        _counterSigningService.CounterSignAsync(payload, "signature", device.Id.ToString(), Arg.Any<CancellationToken>(), request.Id)
             .Returns(Result<string>.Success("counter-signed"));
         _pendingRequestRepo.TryUpdateStatusAsync(
                 request.Id, "Pending", "Resolved", Now, Arg.Any<CancellationToken>())

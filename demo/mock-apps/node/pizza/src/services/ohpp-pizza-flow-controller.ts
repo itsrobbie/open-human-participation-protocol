@@ -12,6 +12,14 @@ export interface FlowResult {
   error?: string;
 }
 
+const TOPPINGS = [
+  { key: 'extra-cheese', label: 'Extra Mozzarella' },
+  { key: 'jalapenos', label: 'Jalapenos' },
+  { key: 'mushrooms', label: 'Mushrooms' },
+  { key: 'olives', label: 'Black Olives' },
+  { key: 'bacon', label: 'Crispy Bacon' },
+  { key: 'none', label: 'No extras' },
+];
 const TOTAL_STEPS = 7;
 const FIRST_STEP_EXPIRY_MS = 15 * 60 * 1000;
 const DEFAULT_STEP_EXPIRY_MS = 10 * 60 * 1000;
@@ -78,11 +86,11 @@ export class OhppPizzaFlowController {
     return { success: true, flow };
   }
 
-  /**
-   * Gets the current flow status for a user.
-   */
-  async getFlowStatus(userId: string): Promise<FlowResult> {
-    const flow = await this.flowStore.getActiveByUserId(userId);
+  // A tracked flow stays visible to its owner after completion.
+  async getFlowStatus(userId: string, flowId?: string): Promise<FlowResult> {
+    const flow = flowId
+      ? await this.flowStore.getById(flowId, userId)
+      : await this.flowStore.getActiveByUserId(userId);
     if (!flow) {
       return { success: false, error: 'No active flow' };
     }
@@ -172,7 +180,7 @@ export class OhppPizzaFlowController {
       case 3: // Toppings (multiselect)
         const toppings = (selectedOptions ?? []).filter((t) => t !== 'none');
         flow.selections.toppings = toppings;
-        flow.selections.toppingNames = toppings; // will be resolved to names later
+        flow.selections.toppingNames = toppings.map((t) => TOPPINGS.find(({ key }) => key === t)?.label ?? t);
         break;
 
       case 4: // Special instructions (text)
@@ -231,13 +239,24 @@ export class OhppPizzaFlowController {
   }
 
   private async completeFlow(flow: OhppPizzaFlow): Promise<FlowResult> {
-    flow.status = 'completed';
-    flow.updatedAt = this.clock.isoNow();
-    await this.flowStore.save(flow);
+    const order = this.buildOrderFromSelections(flow);
+    const completed: OhppPizzaFlow = { ...flow, status: 'completed', updatedAt: this.clock.isoNow() };
+    try {
+      const claimed = await this.flowStore.completeWithOrder(completed, order);
+      if (claimed) return { success: true, flow: completed, order };
 
-    // Create the order from collected selections
-    const order = await this.createOrderFromSelections(flow);
-    return { success: true, flow, order };
+      // A concurrent advance can win the final step. Only return durable results.
+      const persisted = await this.flowStore.getById(flow.id, flow.userId);
+      if (persisted?.status === 'completed' && flow.activeRequestId) {
+        const existing = await this.orderStore.getByParticipationRequestId(flow.activeRequestId);
+        if (existing?.userId === flow.userId && existing.transactionId === flow.transactionId) {
+          return { success: true, flow: persisted, order: existing };
+        }
+      }
+      return { success: false, error: 'Order confirmation is no longer current' };
+    } catch {
+      return { success: false, error: 'Unable to complete the order' };
+    }
   }
 
   private async abandonFlow(flow: OhppPizzaFlow, reason: 'expired' | 'cancelled'): Promise<FlowResult> {
@@ -318,14 +337,7 @@ export class OhppPizzaFlowController {
             summary: `Add extra toppings to your ${flow.selections.size} ${flow.selections.pizzaName}?`,
             description: "Select any additional toppings (£1.50 each). Select 'No extras' if you're happy.",
           },
-          options: [
-            { key: 'extra-cheese', label: 'Extra Mozzarella' },
-            { key: 'jalapenos', label: 'Jalapenos' },
-            { key: 'mushrooms', label: 'Mushrooms' },
-            { key: 'olives', label: 'Black Olives' },
-            { key: 'bacon', label: 'Crispy Bacon' },
-            { key: 'none', label: 'No extras' },
-          ],
+          options: TOPPINGS,
           inputValidation: { required: true },
           transaction: txn,
           expiresInMs: expiry,
@@ -379,9 +391,11 @@ export class OhppPizzaFlowController {
       case 7: {
         const total = this.calculateRunningTotal(flow.selections) + (flow.selections.tip ?? 0);
         const totalStr = `£${(total / 100).toFixed(2)}`;
-        const toppingsStr = flow.selections.toppings?.length
-          ? flow.selections.toppings.join(', ')
-          : 'None';
+        const toppingsStr = flow.selections.toppingNames?.length
+          ? flow.selections.toppingNames.join(', ')
+          : flow.selections.toppings?.length
+            ? flow.selections.toppings.join(', ')
+            : 'None';
         return {
           userId,
           type: 'select',
@@ -412,7 +426,7 @@ export class OhppPizzaFlowController {
     return total;
   }
 
-  private async createOrderFromSelections(flow: OhppPizzaFlow): Promise<Order> {
+  private buildOrderFromSelections(flow: OhppPizzaFlow): Order {
     const s = flow.selections;
     const toppingCount = s.toppings?.length ?? 0;
     const itemPrice = (s.pizzaPrice ?? 0) + (s.sizePrice ?? 0) + toppingCount * TOPPING_PRICE;
@@ -442,11 +456,11 @@ export class OhppPizzaFlowController {
       scheduledFor: s.deliveryDate,
       specialInstructions: s.specialInstructions,
       transactionId: flow.transactionId,
+      participationRequestId: flow.activeRequestId,
       createdAt: this.clock.isoNow(),
       updatedAt: this.clock.isoNow(),
     };
 
-    await this.orderStore.save(order);
     return order;
   }
 

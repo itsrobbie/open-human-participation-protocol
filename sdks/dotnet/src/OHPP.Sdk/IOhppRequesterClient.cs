@@ -37,11 +37,30 @@ public interface IOhppRequesterClient
 
     /// <summary>
     /// Verifies an attestation envelope's outer signature against the Resolver's JWKS.
+    /// When the envelope carries direct-device proof, that proof is verified as well
+    /// and any failure is rejected without falling back to the Resolver-only evidence.
     /// </summary>
     Task<VerificationResult> VerifyAttestationAsync(
         AttestationEnvelope envelope,
         string resolverBaseUrl,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Verifies an attestation envelope and requires direct-device proof
+    /// bound to <paramref name="expectedRequestId"/>. A missing or invalid
+    /// device proof is rejected; there is no fallback to Resolver-only evidence.
+    /// </summary>
+    Task<VerificationResult> VerifyDirectDeviceAttestationAsync(
+        AttestationEnvelope envelope,
+        string expectedRequestId,
+        string resolverBaseUrl,
+        CancellationToken cancellationToken = default)
+    {
+        // Fail closed: only a concrete implementation that verifies the device
+        // proof may succeed here. Never silently accept outer-only evidence.
+        return Task.FromResult(VerificationResult.Invalid(
+            "VerifyDirectDeviceAttestationAsync is not implemented by this client; direct device proof cannot be verified."));
+    }
 
     /// <summary>
     /// Discovers the Resolver's service metadata from /.well-known/ohpp/metadata.

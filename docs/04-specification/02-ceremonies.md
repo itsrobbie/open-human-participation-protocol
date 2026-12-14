@@ -102,32 +102,39 @@ Requester                         Resolver                      Attester (Client
 
 ### Step details
 
-**Step 1** - Requester sends a ParticipationRequest to the `endpoints.participate` URL (discovered from metadata). Includes `Authorization: Bearer {accessToken}` header and `validation.userId` in the body.
+**Step 1** - Requester sends a ParticipationRequest (direct JSON body; see the legacy sole-`payload` wrapper in [Message schemas](01-message-schemas.md#participationrequest)) to the discovered `endpoints.participate` URL. Includes `Authorization: Bearer {accessToken}` header and top-level `validation.userId` in the body. Input constraints, when any, go in the separate top-level `inputValidation` field. The request `id` is a UUID v4 in canonical lowercase hyphenated form; that same spelling is the returned `requestId` and is used in the status/cancel URLs and the signed response.
 
-**Step 2** - Resolver validates: Bearer token is valid, token matches the userId in the body, request schema is correct, request hasn't expired, app is registered for this user, rate limits not exceeded.
+**Step 2** - Resolver validates: Bearer token is valid, token matches the userId in the body, request schema is correct, request hasn't expired, app is registered for this user, rate limits not exceeded. A duplicate request `id` fails atomically without overwriting the existing request.
 
-**Step 3** - Resolver delivers the request to the user's registered device(s). How this happens (push notification, WebSocket, polling) is internal to the provider.
+**Step 3** - Resolver delivers the request to the user's registered device(s). How this happens (push notification, WebSocket, polling, or another transport) is provider-specific and internal to the provider; this protocol does not standardise it, and changing requesters must not require client changes.
 
 **Step 4** - Client App shows the request: app name, action summary, description (if provided), and options or input field based on the type.
 
-**Step 5** - Human authenticates (biometric, PIN, or other method chosen by the provider) and makes their decision.
+**Step 5** - Human authenticates (biometric, PIN, or other method chosen by the provider) and makes their decision. The authentication method is the provider's choice and is not itself evidence in the attestation.
 
-**Step 6** - Client App constructs a ParticipationAttestation containing the decision, timestamps, resolution metadata, and signs it with the device's private key (typically stored in the secure enclave).
+**Step 6** - For new direct device answers, the Client App builds a JSON object with `id` (new UUID v4), `requestId`, `version` (`"1.0"`), `decision` (`timestamp` and only the applicable `selectedOption`, `selectedOptions`, or `value` field), `resolution` (`method: "direct"`, `endpoint: { type: "device", id }` using the real registered device identifier), and `issuedAt` (the same UTC instant as `decision.timestamp`). The object omits the signature field. The Client App signs its exact UTF-8 bytes with the enrolled device key (ES256) and submits the object to the Resolver as the existing `attestationPayload` string together with the separate `deviceSignature` and `requestId`. Older payloads that contain only a decision field are the legacy form: the Resolver binds the actual pending request id into its representation without claiming device-signed context, and no signature over reconstructed bytes is claimed for them. The Resolver checks the registered key, the authenticated device and user, the submitted request/owner, direct method, times within the request lifetime, and that the typed answer uses allowed option keys or a `value`.
 
-**Step 7** - Attestation flows back through the Resolver to the Requester. The delivery method (held connection, polling, callback) is an implementation decision.
+The reference Resolver allows a device clock at most 30 seconds ahead of its own clock. The signed time must still fall between request creation and expiry. If a slow device clock places a fresh answer before creation, synchronise the clock and answer again while the request remains open.
 
-**Step 8** - Requester fetches the Resolver's JWKS (from `endpoints.keys`), finds the key matching `signature.keyId`, and verifies the signature. Then acts on the decision.
+**Step 7** - The Resolver countersigns and stores the existing envelope (`innerAttestation`, `outerSignature`, `issuedAt`). For a new direct device answer the inner attestation carries the same `id`, `requestId`, `version`, `decision`, `method`/`endpoint`, and `issuedAt`, plus the device signature block. When embedded proof is supplied, the Resolver also stores the optional sibling `deviceAttestation`, in which it signs the device public-key snapshot taken from authenticated enrollment. The Requester then reads the envelope via status polling (Step 8); any resolution notification is only a prompt to poll.
+
+**Step 8** - Requester polls status (below), fetches the Resolver's JWKS (from `endpoints.keys`), verifies `outerSignature` over `innerAttestation`, checks `innerAttestation.requestId` matches the submitted canonical id, and reads the typed answer from the verified inner attestation. The status projection fields beside the envelope are unsigned. When the operation requires device proof, it additionally verifies `deviceAttestation` per [Message schemas](01-message-schemas.md#deviceattestation-optional-embedded-device-verification) and rejects the answer if that proof is missing or invalid. Only then does it apply its own business checks and act.
 
 ### Polling and status
 
-Requesters can check request status via `endpoints.participate_status`:
+Requesters discover `endpoints.participate_status`, whose value contains a `{requestId}` placeholder, and substitute the canonical request id. For example, with the default path layout:
+
+```
+GET  {resolverBaseUrl}/api/participate/{requestId}/status    (Bearer token required)
+POST {resolverBaseUrl}/api/participate/{requestId}/cancel    (Bearer token required)
+```
 
 - `pending` - waiting for human response
-- `resolved` - attestation available
+- `resolved` - attestation envelope available at `attestation`
 - `expired` - request timed out (if `expiry` was set)
 - `cancelled` - Requester cancelled the request
 
-Requesters can cancel pending requests via the same endpoint.
+To cancel a pending request, `POST` the cancel URL derived from the discovered status template by replacing the final `status` segment with `cancel`, with the same Bearer token. Always use the discovered URLs rather than assuming this layout.
 
 Polling is the baseline, always-available mechanism. It is simple and requires nothing of the Requester beyond a periodic `GET`, but it trades latency (the poll interval) for that simplicity, and it means a Requester that is not actively polling learns about a resolution late or not at all.
 
@@ -200,9 +207,9 @@ Verifier                          Resolver (JWKS endpoint only)
 
 ### What "valid" means
 
-A valid signature proves: the attestation was produced by a device holding the private key corresponding to the public key published by that Resolver. It has not been tampered with since signing.
+A valid outer (Resolver) signature proves the Resolver signed that inner attestation, and it has not been tampered with since. When `deviceAttestation` is present and also verifies, it additionally proves the enrolled device key signed those exact response bytes and the Resolver endorsed the enclosed device public key. See [Attestation envelope](01-message-schemas.md#attestation-envelope) for the full check sequence and the public example in [device-attestation.json](examples/device-attestation.json).
 
-It does not prove the identity of the human (that's the provider's responsibility) or that the human carefully considered their decision (that's a UX concern, not a cryptographic one).
+Neither result proves the identity of the human (identity verification is the provider's responsibility; `userId` is an opaque identifier on that Resolver), that the human carefully considered their decision, protected on-screen presentation, or physical presence. Resolver-to-client transport is provider-specific; changing the requester does not change the client, and changing the provider may change that transport.
 
 ### What the current .NET checks establish
 

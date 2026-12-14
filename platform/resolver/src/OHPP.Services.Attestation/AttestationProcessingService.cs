@@ -3,12 +3,13 @@ using OHPP.Domain.Attestation;
 using OHPP.Domain.Auth;
 using OHPP.Domain.Participation;
 using OHPP.Domain.Shared;
+using OHPP.Protocol.Serialisation;
 
 namespace OHPP.Services.Attestation;
 
 public sealed class AttestationProcessingService : IAttestationProcessingService
 {
-    private const int MaxTextDecisionLength = 5000;
+    internal const int MaxTextDecisionLength = 5000;
 
     private readonly IDeviceTokenRepository _deviceRepo;
     private readonly IPendingRequestRepository _pendingRequestRepo;
@@ -42,7 +43,7 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
         CancellationToken cancellationToken = default)
     {
         var device = await _deviceRepo.GetByIdAsync(deviceId, cancellationToken);
-        if (device is null)
+        if (device is null || !device.IsActive || device.UserId != userId)
         {
             return Error.NotFound("Device not found");
         }
@@ -79,20 +80,45 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
             return Error.Conflict($"Request is in '{request.Status}' state and cannot be attested");
         }
 
-        var isSignatureValid = _signatureVerifier.Verify(attestationPayloadJson, deviceSignature, device.PublicKey);
-        if (!isSignatureValid)
+        var payloadResult = ParsePayload(attestationPayloadJson);
+        if (payloadResult.IsFailure)
         {
-            return Error.Unauthorized("Device signature verification failed");
+            return payloadResult.Error!;
         }
 
-        var validationError = ValidateAttestationPayload(attestationPayloadJson, request);
-        if (validationError is not null)
+        var payload = payloadResult.Value;
+        var decisionPayload = attestationPayloadJson;
+        Result<string> counterSignResult;
+        if (DeviceProofInput.IsDeviceProof(payload))
         {
-            return validationError;
-        }
+            var verified = DeviceProofInput.Verify(payload, attestationPayloadJson, deviceSignature, device,
+                request, _clock.UtcNow);
+            if (verified.IsFailure)
+            {
+                return verified.Error!;
+            }
 
-        var counterSignResult = await _counterSigningService.CounterSignAsync(
-            attestationPayloadJson, deviceSignature, device.Id.ToString(), cancellationToken);
+            var (attestation, publicKeyJwk) = verified.Value;
+            decisionPayload = OhppJsonSerialiser.Serialise(attestation.Decision);
+            counterSignResult = await _counterSigningService.CounterSignDeviceAsync(
+                attestation, attestationPayloadJson, publicKeyJwk, cancellationToken);
+        }
+        else
+        {
+            if (!_signatureVerifier.Verify(attestationPayloadJson, deviceSignature, device.PublicKey))
+            {
+                return Error.Unauthorized("Device signature verification failed");
+            }
+
+            var validationError = ValidateLegacyPayload(payload, request);
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            counterSignResult = await _counterSigningService.CounterSignAsync(
+                attestationPayloadJson, deviceSignature, device.Id.ToString(), cancellationToken, request.Id);
+        }
 
         if (counterSignResult.IsFailure)
         {
@@ -118,7 +144,7 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
             AppName = request.AppId,
             ActionSummary = request.ActionSummary,
             Type = request.Type,
-            DecisionPayload = attestationPayloadJson,
+            DecisionPayload = decisionPayload,
             AttestationPayload = counterSignResult.Value,
             ResolutionMethod = "Device",
             ResolvingDeviceId = deviceId,
@@ -129,21 +155,26 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
         return counterSignResult.Value!;
     }
 
-    private Error? ValidateAttestationPayload(string attestationPayloadJson, PendingRequest request)
+    private static Result<JsonElement> ParsePayload(string json)
     {
-        JsonElement payload;
         try
         {
-            payload = JsonSerializer.Deserialize<JsonElement>(attestationPayloadJson);
+            var payload = JsonSerializer.Deserialize<JsonElement>(json);
+            if (payload.ValueKind == JsonValueKind.Object)
+                return payload;
         }
         catch (JsonException)
         {
-            return Error.Validation("Invalid attestation payload JSON", new List<ValidationFailure>
-            {
-                new() { Field = "attestationPayloadJson", Message = "Payload is not valid JSON" }
-            });
         }
 
+        return Error.Validation("Invalid attestation payload JSON", new List<ValidationFailure>
+        {
+            new() { Field = "attestationPayloadJson", Message = "Payload must be a JSON object" }
+        });
+    }
+
+    private static Error? ValidateLegacyPayload(JsonElement payload, PendingRequest request)
+    {
         if (payload.TryGetProperty("decisionTimestamp", out var timestampElement))
         {
             if (DateTimeOffset.TryParse(timestampElement.GetString(), out var decisionTimestamp))

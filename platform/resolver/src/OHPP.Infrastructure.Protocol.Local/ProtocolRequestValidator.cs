@@ -1,4 +1,5 @@
 using OHPP.Domain.Participation;
+using OHPP.Protocol;
 using OHPP.Protocol.Models;
 using OHPP.Protocol.Serialisation;
 using OHPP.Protocol.Validation;
@@ -13,6 +14,9 @@ public sealed class ProtocolRequestValidator : IRequestValidator
         if (request is null)
             return new[] { "Could not deserialise request payload" };
 
-        return ParticipationRequestValidator.Validate(request, currentTime);
+        var errors = ParticipationRequestValidator.Validate(request, currentTime);
+        if (request.Version != ProtocolConstants.Version)
+            errors = errors.Append($"version '{request.Version}' is not supported (expected '{ProtocolConstants.Version}')").ToArray();
+        return errors;
     }
 }

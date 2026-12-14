@@ -17,6 +17,12 @@ export interface IOrderStore {
 
 export interface IOhppPizzaFlowStore {
   save(flow: OhppPizzaFlow): Promise<void>;
+  /**
+   * Atomically complete the flow and insert its single confirmed order.
+   * Guarded on owner + in_progress + current active request. Returns false
+   * if that request is no longer active for the flow.
+   */
+  completeWithOrder(flow: OhppPizzaFlow, order: Order): Promise<boolean>;
   getById(id: string, userId: string): Promise<OhppPizzaFlow | null>;
   getActiveByUserId(userId: string): Promise<OhppPizzaFlow | null>;
   getByTransactionId(transactionId: string): Promise<OhppPizzaFlow | null>;

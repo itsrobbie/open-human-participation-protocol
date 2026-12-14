@@ -81,7 +81,7 @@ function createMockStandardOrderService() {
 function createMockFlowController() {
   return {
     startFlow: vi.fn(async () => ({ success: true, flow: { id: 'flow-1', currentStep: 1, status: 'in_progress' } })),
-    getFlowStatus: vi.fn(async () => ({ success: true, flow: { id: 'flow-1', currentStep: 2, status: 'in_progress' } })),
+    getFlowStatus: vi.fn(async (user: string, id?: string) => ({ success: user === 'test-user', flow: { id: id ?? 'flow-1', currentStep: 2, status: 'in_progress' } })),
     advanceFlow: vi.fn(async () => ({ success: true, flow: { id: 'flow-1', currentStep: 3, status: 'in_progress' } })),
     cancelFlow: vi.fn(async () => ({ success: true, flow: { id: 'flow-1', status: 'cancelled' } })),
   } as unknown as OhppPizzaFlowController;
@@ -309,6 +309,11 @@ describe('Pizza API Routes', () => {
       const res = await request(app).post('/api/orders/ohpp-pizza/flow-1/cancel');
       expect(res.status).toBe(200);
       expect(res.body.flow.status).toBe('cancelled');
+    });
+
+    it('forwards the tracked flow ID with the signed-in user', async () => {
+      const res = await request(app).get('/api/orders/ohpp-pizza/status?flowId=flow-done');
+      expect(res.body.flow.id).toBe('flow-done');
     });
   });
 });

@@ -1,13 +1,18 @@
 namespace OHPP.Protocol.Models;
 
 /// <summary>
-/// Nested attestation envelope containing device signature (inner) and Resolver signature (outer).
-/// Requesters verify the outer signature against the Resolver's JWKS.
-/// The inner signature is preserved for audit/transparency.
+/// Resolver-signed attestation with optional independently verifiable device evidence.
 /// </summary>
 public sealed class AttestationEnvelope
 {
     public required ParticipationAttestation InnerAttestation { get; init; }
     public required SignatureInfo OuterSignature { get; init; }
     public required DateTimeOffset IssuedAt { get; init; }
+    public DeviceAttestation? DeviceAttestation { get; init; }
+}
+
+public sealed class DeviceAttestation
+{
+    public required string SignedInner { get; init; }
+    public required SignatureInfo OuterSignature { get; init; }
 }

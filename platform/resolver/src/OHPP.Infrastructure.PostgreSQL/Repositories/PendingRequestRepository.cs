@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OHPP.Domain.Participation;
 
 namespace OHPP.Infrastructure.PostgreSQL.Repositories;
@@ -40,9 +41,23 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
     public async Task<PendingRequest> CreateAsync(PendingRequest request, CancellationToken cancellationToken = default)
     {
         _db.PendingRequests.Add(request);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsDuplicatePrimaryKey(ex))
+        {
+            _db.Entry(request).State = EntityState.Detached;
+            throw new DuplicateRequestException(request.Id);
+        }
         return request;
     }
+
+    // True when the failure is a primary-key violation on pending_requests
+    // (Postgres SQLSTATE 23505), i.e. a duplicate client-supplied request id.
+    private static bool IsDuplicatePrimaryKey(DbUpdateException ex)
+        => ex.InnerException is PostgresException { SqlState: "23505" } pg
+           && pg.ConstraintName == "PK_pending_requests";
 
     public async Task UpdateStatusAsync(Guid id, string status, DateTimeOffset? resolvedAt, CancellationToken cancellationToken = default)
     {

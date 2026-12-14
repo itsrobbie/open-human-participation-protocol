@@ -65,19 +65,51 @@ public sealed class OhppClaimsParticipationClient : IParticipationClient
             ? registration?.ResolverBaseUrl ?? string.Empty
             : _resolverUrl;
         var result = await _client.GetStatusAsync(requestId, resolverUrl, registration?.AccessToken ?? _accessToken, cancellationToken);
-        var attestationVerification = result.Status == RequestStatus.Resolved
-            ? result.Attestation is null
-                ? VerificationResult.Invalid("Resolved response did not include an attestation.")
-                : await _client.VerifyAttestationAsync(result.Attestation, resolverUrl, cancellationToken)
-            : VerificationResult.Verified();
+
+        // Only expose actionable fields from a verified decision bound to the polled request.
+        if (result.Status != RequestStatus.Resolved)
+        {
+            return new ParticipationStatus(
+                IsResolved: false,
+                IsExpired: result.Status == RequestStatus.Expired);
+        }
+
+        if (result.Attestation?.InnerAttestation?.Decision is null)
+        {
+            var missing = VerificationResult.Invalid("Resolved response did not include an attestation.");
+            return new ParticipationStatus(
+                IsResolved: true,
+                IsAttestationValid: missing.Valid,
+                AttestationError: missing.Error);
+        }
+
+        var attestation = result.Attestation;
+        if (!string.Equals(attestation.InnerAttestation.RequestId, requestId, StringComparison.Ordinal))
+        {
+            var mismatch = VerificationResult.Invalid(
+                $"Attestation request ID '{attestation.InnerAttestation.RequestId}' does not match polled request '{requestId}'.");
+            return new ParticipationStatus(
+                IsResolved: true,
+                IsAttestationValid: mismatch.Valid,
+                AttestationError: mismatch.Error);
+        }
+
+        var verification = await _client.VerifyAttestationAsync(attestation, resolverUrl, cancellationToken);
+        if (!verification.Valid)
+        {
+            return new ParticipationStatus(
+                IsResolved: true,
+                IsAttestationValid: verification.Valid,
+                AttestationError: verification.Error);
+        }
+
+        var decision = attestation.InnerAttestation.Decision;
         return new ParticipationStatus(
-            result.Status == RequestStatus.Resolved,
-            result.SelectedOption,
-            result.SelectedOptions,
-            result.Value,
-            result.Status == RequestStatus.Expired,
-            result.Attestation is null ? null : JsonSerializer.Serialize(result.Attestation),
-            attestationVerification.Valid,
-            attestationVerification.Error);
+            IsResolved: true,
+            SelectedOption: decision.SelectedOption,
+            SelectedOptions: decision.SelectedOptions,
+            Value: decision.Value,
+            AttestationPayload: JsonSerializer.Serialize(attestation),
+            IsAttestationValid: true);
     }
 }

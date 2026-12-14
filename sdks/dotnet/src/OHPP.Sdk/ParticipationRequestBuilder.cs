@@ -137,7 +137,7 @@ public sealed class ParticipationRequestBuilder
 
         return new ParticipationRequest
         {
-            Id = Guid.NewGuid().ToString("N"),
+            Id = Guid.NewGuid().ToString("D"),
             Version = ProtocolConstants.Version,
             Requester = new RequesterInfo { AppId = _appId },
             Validation = new ValidationInfo { UserId = _userId },

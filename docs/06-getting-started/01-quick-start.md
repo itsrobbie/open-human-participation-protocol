@@ -51,6 +51,37 @@ See [the observability guide](../../platform/observability/README.md) for setup.
 6. For terminal testing, run `make cli` and follow the setup and response prompts. The CLI simulates an attester during development.
 7. In a development stack, open Protocol Lab from Portal to create, resolve, and inspect all seven request types in the browser. The Lab is disabled by default in unconfigured and production builds.
 
+### Try one Flutter client with Pizza and Insurance
+
+This uses the ordinary Flutter app on a simulator (no Bank) against Node Pizza and
+.NET Insurance through the same local Resolver: set the app up once and reuse it.
+
+1. Start the three services with `make dev-apps-up STACK_ID=0 APP_SERVICES="resolver pizza insurance-claims"`, then `make urls STACK_ID=0` (Pizza `:5030`,
+   Insurance `:5020`, Resolver `:5050`). An auto-allocated tenant shifts host ports.
+   Use `make urls` to check them. Run
+   `make flutter-play-sim` with a simulator booted; sign in as `demo` / `demo`.
+2. Connect Pizza: sign in as `demo` / `demo` (`Sign In`), open Settings, click
+   `Connect OHPP`, and copy the `ohpp://` link. In Flutter `Apps` → `+` →
+   `Connect an app` → `Paste link`, paste it, and tap `Register`.
+3. Connect Insurance the same way: `OHPP settings` → `Generate connection link`, copy
+   the challenge URI, and paste + `Register` it in Flutter.
+4. Pizza: `Quick Order via OHPP` → `Start OHPP Pizza Order`. In Flutter `Pending`,
+   open each request and tap `Submit Response`: pick any pizza/size; at Extra
+   Toppings select only `Mushrooms` and `Crispy Bacon`; enter `None` for special
+   instructions, pick tomorrow, enter `0` for tip, then choose `Confirm Order (...)`.
+   Check both toppings under Selections. After confirmation, open Orders and check the confirmed order marked `Via OHPP`.
+5. Insurance: `New claim` → fill Policy, Claimant name, Incident date, Incident
+   description, Estimated amount → `Submit claim`. On the card leave the scenario at
+   `Select next action`, click `Request human participation`, then in Flutter
+   `Pending` choose `Request More Information` → `Submit Response`. The claim shows
+   `MoreInformationRequired` (`More information required` filter), answer `more-information`.
+6. In Flutter `History`, the Pizza steps and Insurance answer are listed; tap one
+   to see `Resolved` and `YOUR RESPONSE`.
+
+This shows only that this client + local Resolver handled typed requests from these
+two requesters unchanged. The simulator path uses a dev test signer, so this is not
+a device, biometric-presence, provider-switching, or other-client/provider test.
+
 ---
 
 ## What's in this repository

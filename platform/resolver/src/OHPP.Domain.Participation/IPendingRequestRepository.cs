@@ -14,3 +14,11 @@ public interface IPendingRequestRepository
     Task CancelAllForAppRegistrationAsync(Guid appRegistrationId, CancellationToken cancellationToken = default);
     Task<int> CountPendingByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
 }
+
+public sealed class DuplicateRequestException : Exception
+{
+    public DuplicateRequestException(Guid requestId)
+        : base($"A request with id '{requestId}' already exists.") => RequestId = requestId;
+
+    public Guid RequestId { get; }
+}

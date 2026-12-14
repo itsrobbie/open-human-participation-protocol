@@ -3,7 +3,7 @@ import type { IOrderStore } from '../domain/interfaces.js';
 import type { Order } from '../domain/types.js';
 
 export class PostgresOrderStore implements IOrderStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pick<Pool, 'query'>) {}
 
   async save(order: Order): Promise<void> {
     await this.pool.query(

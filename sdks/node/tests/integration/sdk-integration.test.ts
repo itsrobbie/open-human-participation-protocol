@@ -5,6 +5,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import express from 'express';
 import type { Server } from 'http';
+import { createSign, generateKeyPairSync } from 'node:crypto';
+import type {
+  AttestationEnvelope,
+  ParticipationAttestation,
+} from '../../src/domain/types.js';
 import {
   OhppRequesterClient,
   ChallengeGenerator,
@@ -21,9 +26,49 @@ let resolverUrl: string;
 
 // In-memory state for the mock Resolver
 const resolverState = {
-  requests: new Map<string, { status: string; selectedOption?: string; value?: string; selectedOptions?: string[] }>(),
+  requests: new Map<
+    string,
+    {
+      status: string;
+      selectedOption?: string;
+      value?: string;
+      selectedOptions?: string[];
+      attestation?: AttestationEnvelope;
+    }
+  >(),
   lastReceivedPayload: null as string | null,
 };
+
+// Real ES256 Resolver key: resolved status must carry a valid signed envelope
+// for the polled requestId (see unit requester-client tests).
+const { publicKey: resolverPub, privateKey: resolverPriv } = generateKeyPairSync('ec', {
+  namedCurve: 'P-256',
+});
+const resolverPubJwk = resolverPub.export({ format: 'jwk' });
+
+function base64urlEncode(buf: Buffer): string {
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function makeSignedEnvelope(requestId: string, selectedOption: string): AttestationEnvelope {
+  const inner: ParticipationAttestation = {
+    id: 'att-integration-1',
+    requestId,
+    version: '1.0',
+    decision: { selectedOption, timestamp: '2026-01-01T00:00:00Z' },
+    resolution: { method: 'direct', endpoint: { type: 'web', id: 'dev-1' } },
+    signature: { algorithm: 'ES256', value: 'inner-sig', keyId: 'device-key-1' },
+    issuedAt: '2026-01-01T00:00:00Z',
+  };
+  const signer = createSign('SHA256');
+  signer.update(JSON.stringify(inner));
+  const sig = base64urlEncode(signer.sign({ key: resolverPriv, dsaEncoding: 'ieee-p1363' }));
+  return {
+    innerAttestation: inner,
+    outerSignature: { algorithm: 'ES256', value: sig, keyId: 'resolver-key-1' },
+    issuedAt: '2026-01-01T00:00:00Z',
+  };
+}
 
 function createMockResolver(): express.Express {
   const app = express();
@@ -50,8 +95,8 @@ function createMockResolver(): express.Express {
       return;
     }
 
-    resolverState.lastReceivedPayload = req.body?.payload ?? null;
-    const requestId = `req-${Date.now()}`;
+    resolverState.lastReceivedPayload = JSON.stringify(req.body ?? null);
+    const requestId = typeof req.body?.id === 'string' ? req.body.id : `req-${Date.now()}`;
     resolverState.requests.set(requestId, { status: 'pending' });
     res.status(201).json({ requestId, status: 'pending' });
   });
@@ -75,9 +120,13 @@ function createMockResolver(): express.Express {
     res.json({ status: 'cancelled' });
   });
 
-  // JWKS endpoint (minimal - returns empty for now)
+  // JWKS endpoint: serve the mock Resolver's real public key.
   app.get('/api/keys', (_req, res) => {
-    res.json({ keys: [] });
+    res.json({
+      keys: [
+        { kty: 'EC', kid: 'resolver-key-1', crv: 'P-256', x: resolverPubJwk.x, y: resolverPubJwk.y },
+      ],
+    });
   });
 
   return app;
@@ -203,16 +252,20 @@ describe('SDK Integration Tests', () => {
 
       expect(sendResult.success).toBe(true);
       expect(sendResult.requestId).toBeTruthy();
+      expect(sendResult.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(JSON.parse(resolverState.lastReceivedPayload!).payload).toBeUndefined();
+      expect(JSON.parse(resolverState.lastReceivedPayload!).version).toBe('1.0');
 
       // Poll - should be pending initially
       const pendingStatus = await client.getStatus(sendResult.requestId!, 'integration-user');
       expect(pendingStatus.success).toBe(true);
       expect(pendingStatus.status).toBe('pending');
 
-      // Simulate resolution on the mock resolver
+      // Simulate resolution on the mock resolver with a signed envelope.
       resolverState.requests.set(sendResult.requestId!, {
         status: 'resolved',
         selectedOption: 'yes',
+        attestation: makeSignedEnvelope(sendResult.requestId!, 'yes'),
       });
 
       // Poll again - should be resolved
@@ -220,6 +273,8 @@ describe('SDK Integration Tests', () => {
       expect(resolvedStatus.success).toBe(true);
       expect(resolvedStatus.status).toBe('resolved');
       expect(resolvedStatus.selectedOption).toBe('yes');
+      expect(resolvedStatus.attestation).toBeDefined();
+      expect(resolvedStatus.attestation?.innerAttestation.requestId).toBe(sendResult.requestId);
     });
 
     it('fullCancellationFlow_sendRequest_cancel_pollCancelled', async () => {

@@ -47,13 +47,35 @@ public static class OhppResolverEndpoints
             using var reader = new StreamReader(context.Request.Body);
             var body = await reader.ReadToEndAsync();
 
-            // Extract the payload field from the wrapper
-            string? payload = null;
+            // Accept either the direct participation-request JSON body (the public
+            // guide form, forwarded unchanged) or the legacy {"payload": "<json>"}
+            // wrapper as the sole field. A body mixing both forms is ambiguous.
+            string? payload;
             try
             {
-                var doc = JsonDocument.Parse(body);
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return Results.BadRequest(new { error = "Invalid request body" });
+
                 if (doc.RootElement.TryGetProperty("payload", out var payloadProp))
-                    payload = payloadProp.GetString();
+                {
+                    foreach (var property in doc.RootElement.EnumerateObject())
+                    {
+                        if (!string.Equals(property.Name, "payload", StringComparison.Ordinal))
+                            return Results.BadRequest(new { error = "Ambiguous request body: send either a participation request or a legacy payload wrapper, not both." });
+                    }
+
+                    if (payloadProp.ValueKind == JsonValueKind.Null)
+                        payload = null;
+                    else if (payloadProp.ValueKind != JsonValueKind.String)
+                        return Results.BadRequest(new { error = "Invalid request body" });
+                    else
+                        payload = payloadProp.GetString();
+                }
+                else
+                {
+                    payload = body;
+                }
             }
             catch
             {

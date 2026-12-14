@@ -48,15 +48,23 @@ class E2EHarness {
     required this.attestationService,
     required this.cryptoService,
     required this.deviceToken,
+    required List<String> deviceIdHolder,
     required Dio deviceDio,
     required Dio identityDio,
-  })  : _deviceDio = deviceDio,
+  })  : _deviceIdHolder = deviceIdHolder,
+        _deviceDio = deviceDio,
         _identityDio = identityDio;
 
   final ResolverPendingDataSource pendingSource;
   final AttestationService attestationService;
   final AgentCryptoService cryptoService;
   final String deviceToken;
+
+  // Shared with getDeviceId so signing uses the latest enrolled ID.
+  final List<String> _deviceIdHolder;
+
+  /// Record the real enrolled device id.
+  void setDeviceId(String deviceId) => _deviceIdHolder[0] = deviceId;
 
   /// The device-scoped Dio that the pending/attestation calls share (device
   /// token). Re-pointable via [setDeviceToken].
@@ -90,7 +98,7 @@ class E2EHarness {
 
   /// Build the harness. Pass [deviceToken] so device-scoped API calls
   /// (pending fetch, attestation submit) authenticate as that device.
-  static E2EHarness create({required String deviceToken}) {
+  static E2EHarness create({required String deviceToken, String? deviceId}) {
     final dio = Dio(BaseOptions(
       baseUrl: e2eResolverUrl,
       headers: {
@@ -108,6 +116,7 @@ class E2EHarness {
       headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
     ));
     final crypto = AgentCryptoService();
+    final deviceIdHolder = [deviceId ?? 'e2e-device'];
 
     final attestation = AttestationService(
       ruleEngine: RuleEngine(),
@@ -116,7 +125,7 @@ class E2EHarness {
           BiometricService(provider: const AutoApproveBiometricProvider()),
       attestationBuilder: AttestationBuilder(cryptoService: crypto),
       api: typedApi,
-      getDeviceId: () async => 'e2e-device',
+      getDeviceId: () async => deviceIdHolder[0],
       // A no-condition AuthLevel.none rule so the (auto-approving) biometric is
       // skipped entirely; the signing + submit are still real.
       getRules: () => [
@@ -136,6 +145,7 @@ class E2EHarness {
       attestationService: attestation,
       cryptoService: crypto,
       deviceToken: deviceToken,
+      deviceIdHolder: deviceIdHolder,
       deviceDio: dio,
       identityDio: identityDio,
     );
@@ -182,8 +192,7 @@ class E2EHarness {
           (ref) => AppsNotifier(dataSource: ResolverAppsDataSource(api: identityApi))),
       attestationServiceProvider.overrideWithValue(attestationService),
       // Profile loads the real device list via the identity client. A fresh
-      // user has exactly one enrolled device, so mark it current (the harness
-      // does not track the resolver-assigned device GUID locally).
+      // user has exactly one enrolled device, so mark it current.
       profileDataLoaderProvider.overrideWithValue(() async {
         List<Map<String, dynamic>> devices = const [];
         try {
@@ -238,6 +247,7 @@ class E2EHarness {
         // was built with) — otherwise a request raised for the new user never
         // appears in the app.
         setDeviceToken(device.deviceToken);
+        setDeviceId(device.deviceId);
         // Publish THIS harness's signing key so attestations verify (the
         // harness instance method, not the free helper of the same name).
         await registerDeviceKey();
@@ -292,6 +302,8 @@ class E2EHarness {
     required String deviceToken,
     String username = e2eTestUsername,
   }) {
+    setIdentityToken(identityToken);
+    setDeviceToken(deviceToken);
     return ProviderScope(
       overrides: [
         // Seed the auth state so the app boots past the login screen.

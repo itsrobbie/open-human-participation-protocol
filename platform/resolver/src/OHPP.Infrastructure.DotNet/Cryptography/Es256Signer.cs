@@ -12,7 +12,8 @@ public sealed class Es256Signer : ISigner
         ecdsa.ImportFromPem(privateKeyPem);
 
         var payloadBytes = Encoding.UTF8.GetBytes(payload);
-        var signatureBytes = ecdsa.SignData(payloadBytes, HashAlgorithmName.SHA256);
+        var signatureBytes = ecdsa.SignData(payloadBytes, HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
         return Base64UrlEncode(signatureBytes);
     }

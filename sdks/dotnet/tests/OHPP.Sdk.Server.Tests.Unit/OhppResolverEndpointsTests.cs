@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -188,6 +189,43 @@ public sealed class OhppResolverEndpointsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ParticipateEndpoint_DirectGuideBody_ReturnsCreatedAndForwardsBodyUnchanged()
+    {
+        var auth = AuthenticatedContext();
+        _authAccessor.GetAppContext(Arg.Any<HttpContext>()).Returns(auth);
+        _services.ProcessParticipationRequestAsync(auth.AppRegistrationId, auth.UserId, auth.AppId, Arg.Any<string>())
+            .Returns(ResolverResult<string>.Ok("request-created"));
+
+        var directBody = GuideStep4ParticipationBody();
+        var response = await _client.PostAsync("/api/participate",
+            new StringContent(directBody, Encoding.UTF8, "application/json"));
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        response.Headers.Location!.ToString().Should().Contain("request-created/status");
+        body.Should().Contain("request-created").And.Contain("pending");
+        await _services.Received(1).ProcessParticipationRequestAsync(
+            auth.AppRegistrationId, auth.UserId, auth.AppId, directBody);
+    }
+
+    [Fact]
+    public async Task ParticipateEndpoint_MixedDirectAndPayloadWrapper_Returns400AndDoesNotReachService()
+    {
+        var auth = AuthenticatedContext();
+        _authAccessor.GetAppContext(Arg.Any<HttpContext>()).Returns(auth);
+        _services.ProcessParticipationRequestAsync(Arg.Any<Guid>(), Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>())
+            .Returns(ResolverResult<string>.Ok("request-created"));
+
+        var directBody = GuideStep4ParticipationBody();
+        var mixedBody = directBody.TrimEnd()[..^1] + ",\"payload\":" + JsonSerializer.Serialize(directBody) + "}";
+        var response = await _client.PostAsync("/api/participate",
+            new StringContent(mixedBody, Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await _services.DidNotReceiveWithAnyArgs().ProcessParticipationRequestAsync(default, default, default!, default!);
+    }
+
+    [Fact]
     public async Task StatusEndpoint_WithoutAuth_Returns401()
     {
         _authAccessor.GetAppContext(Arg.Any<HttpContext>()).Returns((OhppAppAuthContext?)null);
@@ -276,6 +314,41 @@ public sealed class OhppResolverEndpointsTests : IAsyncDisposable
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         await _services.DidNotReceiveWithAnyArgs().GetRequestStatusAsync(default, default);
+    }
+
+    private static string GuideStep4ParticipationBody()
+    {
+        var markdown = File.ReadAllText(FindIntegrateRequesterGuide());
+        var step4Index = markdown.IndexOf("## Step 4", StringComparison.Ordinal);
+        step4Index.Should().BeGreaterOrEqualTo(0, "the guide documents Step 4");
+        var fenceIndex = markdown.IndexOf("```http", step4Index, StringComparison.Ordinal);
+        fenceIndex.Should().BeGreaterOrEqualTo(0, "Step 4 contains an HTTP sample");
+        var blockEnd = markdown.IndexOf("```", fenceIndex + "```http".Length, StringComparison.Ordinal);
+        blockEnd.Should().BeGreaterThan(fenceIndex, "the Step 4 HTTP sample is fenced");
+        var block = markdown[fenceIndex..blockEnd];
+        var jsonStart = block.IndexOf('{');
+        var jsonEnd = block.LastIndexOf('}');
+        jsonStart.Should().BeGreaterOrEqualTo(0, "the Step 4 sample contains a JSON body");
+        jsonEnd.Should().BeGreaterThan(jsonStart);
+        return block[jsonStart..(jsonEnd + 1)].Trim();
+    }
+
+    private static string FindIntegrateRequesterGuide()
+    {
+        var relative = Path.Combine("docs", "06-getting-started", "02-integrate-requester.md");
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            var directory = new DirectoryInfo(start);
+            while (directory is not null)
+            {
+                var candidate = Path.Combine(directory.FullName, relative);
+                if (File.Exists(candidate))
+                    return candidate;
+                directory = directory.Parent;
+            }
+        }
+
+        throw new FileNotFoundException($"Could not locate {relative} above the test assembly or working directory.");
     }
 
     private static OhppAppAuthContext AuthenticatedContext() => new()

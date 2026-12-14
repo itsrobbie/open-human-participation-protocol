@@ -47,6 +47,9 @@ public sealed class ParticipationRequestBuilderTests
             .Build();
 
         request.Id.Should().NotBeNullOrWhiteSpace();
+        Guid.TryParseExact(request.Id, "D", out _).Should().BeTrue("builder must emit canonical hyphenated UUID");
+        request.Id.Should().Be(request.Id.ToLowerInvariant());
+        request.Id.Split('-').Should().HaveCount(5);
         request.Version.Should().Be(ProtocolConstants.Version);
         request.Requester.AppId.Should().Be("pizza.example.com");
         request.Validation.UserId.Should().Be("user-123");

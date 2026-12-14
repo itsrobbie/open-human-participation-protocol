@@ -82,7 +82,8 @@ export function createApiRoutes(deps: RoutesDeps): Router {
   });
 
   router.get('/orders/ohpp-pizza/status', async (req, res: Response) => {
-    const result = await deps.flowController.getFlowStatus(getUserId(req));
+    const flowId = typeof req.query.flowId === 'string' ? req.query.flowId : undefined;
+    const result = await deps.flowController.getFlowStatus(getUserId(req), flowId);
     if (!result.success) {
       res.status(404).json({ error: result.error });
       return;

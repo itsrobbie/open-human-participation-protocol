@@ -42,7 +42,7 @@ Sent by a Requester to a Resolver when human participation is needed.
   "placeholder": "string | null",
   "masked": "boolean | null (default false)",
   "keyboard": "string | null (one of: default, email, phone, url, number)",
-  "validation": {
+  "inputValidation": {
     "required": "boolean (default true)",
     "min": "number | null",
     "max": "number | null",
@@ -59,10 +59,10 @@ Sent by a Requester to a Resolver when human participation is needed.
 
 ### Required fields
 
-- `id` - UUID v4, globally unique
-- `version` - protocol version the Requester is speaking
+- `id` - UUID v4, globally unique. New clients must use a UUID and its canonical lowercase hyphenated spelling everywhere it appears (`id`, returned `requestId`, status/cancel URLs, device inbox, and the signed response). Resolvers accept hyphenated and unhyphenated input, preserve legacy opaque ids where previously valid, and fail a duplicate `id` atomically without changing the existing request. Never silently change a valid requested `id`.
+- `version` - protocol version the Requester is speaking (`"1.0"`)
 - `requester.appId` - the Requester's domain-based identifier
-- `validation.userId` - must match the userId obtained during registration
+- `validation.userId` - must match the userId obtained during registration. This top-level object carries only `userId`; it is not input validation.
 - `action.summary` - plain text, non-empty, max 200 characters
 - `type` - one of the defined input types
 - `createdAt` - ISO 8601 timestamp
@@ -81,7 +81,8 @@ Sent by a Requester to a Resolver when human participation is needed.
 - `placeholder` - hint text for input types
 - `masked` - hides input characters (like a password field)
 - `keyboard` - mobile keyboard layout hint
-- `validation` - constraints on the input value
+- `inputValidation` - constraints on the input value (distinct from top-level `validation.userId`). Per-option constraints keep the name `options[].validation`.
+- `payload` wrapper (legacy, at the transport edge only) - some older callers send the request JSON as a string in a sole `{"payload": "<request JSON>"}` body. Send the direct object above in new code. A body mixing direct fields with `payload` is ambiguous and rejected; `payload` is never a field of `ParticipationRequest` itself.
 
 ---
 
@@ -164,11 +165,60 @@ All fields are required except:
 - For `multiselect`: `selectedOptions` must be a non-empty array of valid keys
 - For input types (`text`, `number`, `date`, `datetime`, `signature`): `value` must be present
 - If the selected option had `freeText: true`: `value` contains what the user typed
+- New direct device answers carry only the applicable fields above and omit the others. Scalar free text travels in `value`, and signature input in `value` as base64 image data.
 - `timestamp` must be after the request's `createdAt` and before `expiry` (if set)
 
 ### Signature
 
-The signature covers the entire attestation payload minus the `signature` field itself. `keyId` references a key in the Resolver's JWKS endpoint. Only ES256 and EdDSA are permitted.
+`ParticipationAttestation.signature` is the device signature inside the inner attestation: ES256 over the exact signed bytes described under [Attestation envelope](#attestation-envelope) below, with `keyId` naming the enrolled device key. Only ES256 and EdDSA are permitted for these signature fields; embedded device proof in this version uses ES256 only.
+
+### Attestation envelope
+
+Status responses carry the stored evidence as an envelope, not a bare attestation:
+
+```json
+{
+  "innerAttestation": "ParticipationAttestation (device signature inside)",
+  "outerSignature": { "algorithm": "ES256", "keyId": "<Resolver JWKS kid>", "value": "base64url (Resolver signature)" },
+  "issuedAt": "string (ISO 8601)",
+  "deviceAttestation": "optional DeviceAttestation (see below)"
+}
+```
+
+- `outerSignature` is the Resolver's signature over the canonical `innerAttestation`. Verify it against the Resolver's JWKS (see [Ceremonies](02-ceremonies.md#verification)). This is the baseline check every reader performs.
+- `selectedOption`, `selectedOptions`, and `value` beside the envelope in a status response are unsigned projections. Never treat them as the outcome; take the answer from the verified inner attestation (and embedded proof, when required).
+
+#### DeviceAttestation (optional embedded device verification)
+
+A direct device answer may also carry a sibling `deviceAttestation` (never inside `innerAttestation`, so readers that ignore it keep verifying the envelope exactly as before):
+
+```json
+{
+  "signedInner": "base64url of UTF-8 JSON below",
+  "outerSignature": { "algorithm": "ES256", "keyId": "<same Resolver JWKS kid>", "value": "base64url signature over the decoded signedInner bytes" }
+}
+```
+
+Decoded `signedInner` is:
+
+```json
+{
+  "payload": "base64url of the exact device-signed bytes",
+  "signature": { "algorithm": "ES256", "keyId": "<opaque device id>", "value": "base64url device signature over the decoded payload bytes" },
+  "publicKeyJwk": { "kid": "<same opaque device id>", "kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256", "x": "base64url (32 bytes)", "y": "base64url (32 bytes)" }
+}
+```
+
+The decoded `payload` bytes are the exact UTF-8 JSON the client signed. The object includes `id`, `requestId`, `version` (`"1.0"`), `decision`, `resolution` (`method: "direct"`, `endpoint: { type: "device", id }`), and `issuedAt`, and omits the signature field. `decision.timestamp` and `issuedAt` are the same UTC instant. Every encoded value is unpadded base64url; every signature is ES256 (SHA-256, 64-byte P1363). Sign and verify the raw decoded bytes, never a re-serialisation.
+
+1. Verify `deviceAttestation.outerSignature` over the decoded `signedInner` bytes with the same Resolver key used for the envelope. This endorses the enclosed device public key from enrollment.
+2. Verify `signature` over the decoded `payload` bytes with `publicKeyJwk`.
+3. Require `innerAttestation.signature.keyId`, `signedInner.signature.keyId`, and `publicKeyJwk.kid` to match `resolution.endpoint.id` in both signed copies.
+4. Compare `id`, `requestId`, `version`, `decision` (including `timestamp`), `method`, `endpoint`, and `issuedAt` between the decoded payload and `innerAttestation`. Compare timestamps as instants.
+
+Reject any mismatch, malformed encoding, or failed check. The Resolver also checks the answer against the pending request's allowed options and validity interval. The requester checks that `requestId` matches its expected request.
+
+A worked example with synthetic keys is [device-attestation.json](examples/device-attestation.json). Presence of `deviceAttestation` proves only that the enrolled device key signed those exact bytes and the Resolver endorsed that key snapshot. It does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the device key can be correlated across recipients. An operation that requires device proof must reject a missing or invalid `deviceAttestation`; an outer-only answer remains acceptable only under an explicit lower-assurance policy and must not be relabelled as device proof.
 
 ### Resolution methods
 
@@ -325,7 +375,7 @@ Served at the URL from `endpoints.keys`.
   "keys": [
     {
       "kty": "string (EC or OKP)",
-      "kid": "string (matches attestation signature.keyId)",
+      "kid": "string (matches outerSignature.keyId)",
       "alg": "string (ES256 or EdDSA)",
       "use": "sig",
       "crv": "string (P-256 or Ed25519)",

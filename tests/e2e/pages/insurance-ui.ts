@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { INSURANCE_URL } from '../test-urls'
+import { waitForInsuranceConnected } from './insurance'
 
 /**
  * InsuranceUiPage — the general Insurance Claims UI driver for spec 23
@@ -207,24 +208,8 @@ export class InsuranceUiPage {
     return this.tid('refresh-connection').click()
   }
 
-  /**
-   * Poll refresh-then-check until #ohpp-status reads Connected. The
-   * resolver -> insurance callback is async and lags a single refresh, so a
-   * one-shot refresh + immediate assert races to "Not connected". Bounded; the
-   * 1s gap is between polls only (the connect is async server-side).
-   */
   async assertConnected(timeoutMs = 30_000): Promise<void> {
-    const status = this.ohppStatus()
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
-      if (await status.filter({ hasText: 'Connected' }).isVisible().catch(() => false)) return
-      if (Date.now() > deadline) {
-        await expect(status).toContainText('Connected', { timeout: 5_000 })
-        return
-      }
-      await this.refreshConnection().catch(() => {})
-      await this.page.waitForTimeout(1_000)
-    }
+    await waitForInsuranceConnected(this.page, timeoutMs)
   }
 
   disconnectOhpp(): Promise<void> {
