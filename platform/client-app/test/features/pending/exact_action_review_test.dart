@@ -53,6 +53,7 @@ void main() {
 
   Widget wrap(Widget child, {Brightness brightness = Brightness.light}) {
     return MaterialApp(
+      debugShowCheckedModeBanner: false,
       theme:
           brightness == Brightness.light ? AppTheme.light() : AppTheme.dark(),
       home: Scaffold(body: child),
@@ -158,36 +159,26 @@ void main() {
     expect(confirmFinder, findsOneWidget);
   });
 
-  testWidgets('golden light', (tester) async {
-    tester.view.physicalSize = const Size(480, 900);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      wrap(
-        ExactActionReview(data: fixture(), onConfirm: () {}, onDecline: () {}),
-      ),
-    );
-    await expectLater(
-      find.byType(ExactActionReview),
-      matchesGoldenFile('goldens/exact_action_review_light.png'),
-    );
-  });
-
-  testWidgets('golden dark', (tester) async {
-    tester.view.physicalSize = const Size(480, 900);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      wrap(
-        ExactActionReview(data: fixture(), onConfirm: () {}, onDecline: () {}),
-        brightness: Brightness.dark,
-      ),
-    );
-    await expectLater(
-      find.byType(ExactActionReview),
-      matchesGoldenFile('goldens/exact_action_review_dark.png'),
-    );
-  });
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    testWidgets('golden ${brightness.name}', (tester) async {
+      // Keep the 480 x 900 logical viewport at the suite's 3x pixel density.
+      const scale = 3.0;
+      tester.view.devicePixelRatio = scale;
+      tester.view.physicalSize = const Size(480, 900) * scale;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        wrap(
+          ExactActionReview(data: fixture(), onConfirm: () {}, onDecline: () {}),
+          brightness: brightness,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/exact_action_review_${brightness.name}.png'),
+      );
+    });
+  }
   residualTests();
   finalHostTests();
 }
