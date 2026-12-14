@@ -50,6 +50,7 @@ public sealed record InsuranceClaim
     public ClaimStatus Status { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset UpdatedAt { get; set; }
+    public ParticipationBinding? ParticipationBinding { get; set; }
     public string? ParticipationRequestId { get; set; }
     public ClaimScenario? ParticipationScenario { get; set; }
     public string? SelectedOption { get; set; }

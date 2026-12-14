@@ -7,6 +7,57 @@ using OHPP.Cli.Services;
 // Kept alive for the process lifetime; disposal flushes on shutdown.
 using var telemetry = Observability.Init("ohpp.cli");
 
+// Explicit interactive provider-choice mode. Default behavior below is unchanged.
+if (args.Contains("--choose"))
+{
+    IReadOnlyList<Uri> providers = Array.Empty<Uri>();
+    try
+    {
+        providers = ProviderList.Parse(Environment.GetEnvironmentVariable("OHPP_CLI_PROVIDERS"));
+    }
+    catch (ArgumentException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        Environment.Exit(1);
+    }
+    if (providers.Count == 0)
+    {
+        Console.Error.WriteLine("OHPP_CLI_PROVIDERS must list at least one trusted HTTPS origin.");
+        Environment.Exit(1);
+    }
+
+    var session = new ChooseSession(
+        new HttpChooseTransport(),
+        config => new HttpResolverClient(
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }), config),
+        new Es256KeyPairGenerator(),
+        new DirectSelectAttestationBuilder(),
+        new ChallengeProcessor());
+
+    await session.RunAsync(providers, Console.In, Console.Out, ReadPasswordAsync);
+    Environment.Exit(0);
+}
+
+static async Task<string?> ReadPasswordAsync()
+{
+    if (Console.IsInputRedirected)
+        return await Console.In.ReadLineAsync();
+
+    var chars = new List<char>();
+    while (true)
+    {
+        var key = Console.ReadKey(intercept: true);
+        if (key.Key == ConsoleKey.Enter) { Console.WriteLine(); break; }
+        if (key.Key == ConsoleKey.Backspace)
+        {
+            if (chars.Count > 0) chars.RemoveAt(chars.Count - 1);
+            continue;
+        }
+        if (!char.IsControl(key.KeyChar)) chars.Add(key.KeyChar);
+    }
+    return new string(chars.ToArray());
+}
+
 var configStore = new FileConfigStore();
 var keyPairGenerator = new Es256KeyPairGenerator();
 var configService = new ConfigurationService(configStore, keyPairGenerator);

@@ -153,6 +153,128 @@ public sealed class ClaimsApiTests : IClassFixture<ClaimsApiFactory>
         Assert.Null(_factory.Registrations.Stored);
     }
 
+    [Fact]
+    public async Task TrustedProfile_Callback_DisallowedOrigin_RefusedAndNotStored()
+    {
+        using var factory = new ClaimsApiFactory(new Dictionary<string, string?>
+        {
+            ["Insurance:ResolverOrigins:0"] = "https://resolver:8443",
+            ["Insurance:ResolverOrigins:1"] = "https://alternate:8443"
+        });
+        factory.Registrations.AllowChallenge("trusted-callback-challenge");
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/ohpp/callback", new RegistrationResponse
+        {
+            ChallengeId = "trusted-callback-challenge",
+            ResolverBaseUrl = "https://evil.test:9999",
+            UserId = "resolver-user",
+            AccessToken = "evil-token",
+            RegistrationId = "evil-registration",
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(factory.Registrations.Stored);
+    }
+
+    [Fact]
+    public async Task TrustedProfile_Callback_AdmittedOrigin_PersistsRegistration()
+    {
+        using var factory = new ClaimsApiFactory(new Dictionary<string, string?>
+        {
+            ["Insurance:ResolverOrigins:0"] = "https://resolver:8443",
+            ["Insurance:ResolverOrigins:1"] = "https://alternate:8443"
+        });
+        factory.Registrations.AllowChallenge("trusted-callback-ok-challenge");
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/ohpp/callback", new RegistrationResponse
+        {
+            ChallengeId = "trusted-callback-ok-challenge",
+            ResolverBaseUrl = "https://alternate:8443",
+            UserId = "resolver-user-b",
+            AccessToken = "token-b",
+            RegistrationId = "registration-b",
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("token-b", factory.Registrations.Stored?.AccessToken);
+        Assert.Equal("https://alternate:8443", factory.Registrations.Stored?.ResolverBaseUrl);
+    }
+
+    [Fact]
+    public async Task TrustedProfile_Disconnect_WhileAwaiting_IsRefusedAndRegistrationKept()
+    {
+        using var factory = new ClaimsApiFactory(new Dictionary<string, string?>
+        {
+            ["Insurance:ResolverOrigins:0"] = "https://resolver:8443",
+            ["Insurance:ResolverOrigins:1"] = "https://alternate:8443"
+        });
+        factory.Registrations.Seed("demo-user");
+        factory.Claims.Seed(Claim("awaiting-claim", "demo-user") with { Status = ClaimStatus.AwaitingParticipation });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(InsuranceTestAuthHandler.UserHeader, "demo-user");
+
+        var response = await client.DeleteAsync("/api/ohpp/disconnect");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.NotNull(factory.Registrations.Stored);
+    }
+
+    [Fact]
+    public async Task DisconnectCannotDropLinkBetweenRequestAndClaimSave()
+    {
+        using var factory = new ClaimsApiFactory(new() { ["Insurance:ResolverOrigins:0"] = "https://resolver:8443" });
+        factory.Registrations.Seed("demo-user");
+        factory.Claims.Seed(Claim("start", "demo-user") with { Status = ClaimStatus.Submitted });
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Participation.OnSend = () => { entered.SetResult(); return release.Task; };
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(InsuranceTestAuthHandler.UserHeader, "demo-user");
+        var start = client.PostAsync("/api/claims/start/participation?scenario=SelectDisposition", null);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var disconnect = await client.DeleteAsync("/api/ohpp/disconnect").WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.Conflict, disconnect.StatusCode);
+            Assert.NotNull(factory.Registrations.Stored);
+        }
+        finally
+        {
+            release.SetResult();
+            await start;
+        }
+        Assert.True((await start).IsSuccessStatusCode);
+    }
+
+    [Theory]
+    [InlineData(nameof(EndpointDiscovery))]
+    [InlineData(nameof(IOhppRequesterClient))]
+    public void TrustedRequesterTransportsStayOnSelectedOrigin(string name)
+    {
+        using var factory = new ClaimsApiFactory(new() { ["Insurance:ResolverOrigins:0"] = "https://resolver:8443" });
+        var handler = factory.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(name);
+        while (handler is DelegatingHandler wrapper)
+            handler = wrapper.InnerHandler!;
+        Assert.False(Assert.IsType<HttpClientHandler>(handler).AllowAutoRedirect);
+    }
+
+    [Fact]
+    public async Task LegacyProfile_Disconnect_WhileAwaiting_StillSucceeds()
+    {
+        _factory.Registrations.Seed("demo-user");
+        _factory.Claims.Seed(Claim("awaiting-legacy-claim", "demo-user") with { Status = ClaimStatus.AwaitingParticipation });
+        using var client = ClientFor("demo-user");
+
+        var response = await client.DeleteAsync("/api/ohpp/disconnect");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(_factory.Registrations.Stored);
+    }
+
     private HttpClient ClientFor(string userId)
     {
         var client = _factory.CreateClient();
@@ -187,11 +309,24 @@ public sealed class ClaimsApiTests : IClassFixture<ClaimsApiFactory>
 public sealed class ClaimsApiFactory : WebApplicationFactory<Program>
 {
     public TestClaimRepository Claims { get; } = new();
+    public TestParticipationClient Participation { get; } = new();
     public TestInsuranceRegistrationStore Registrations { get; } = new();
+    private readonly Dictionary<string, string?>? _settings;
+
+    public ClaimsApiFactory()
+    {
+    }
+
+    internal ClaimsApiFactory(Dictionary<string, string?> settings) => _settings = settings;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("WorldDatabase:RunBootstrap", "false");
+        if (_settings is not null)
+        {
+            foreach (var (key, value) in _settings)
+                builder.UseSetting(key, value);
+        }
         builder.ConfigureTestServices(services =>
         {
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
@@ -203,7 +338,7 @@ public sealed class ClaimsApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IInsuranceRegistrationStore>();
             services.AddSingleton<IClaimRepository>(Claims);
             services.AddSingleton<IPolicyRepository>(new TestPolicyRepository());
-            services.AddSingleton<IParticipationClient>(new TestParticipationClient());
+            services.AddSingleton<IParticipationClient>(Participation);
             services.AddSingleton<IClock>(new FixedClock());
             services.AddSingleton<IRegistrationStore>(Registrations);
             services.AddSingleton<IInsuranceRegistrationStore>(Registrations);
@@ -321,10 +456,14 @@ public sealed class TestPolicyRepository : IPolicyRepository
 
 public sealed class TestParticipationClient : IParticipationClient
 {
-    public Task<ParticipationRequestResult> RequestAsync(InsuranceClaim claim, ParticipationScenario scenario, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ParticipationRequestResult(true, "request-1"));
+    public Func<Task>? OnSend { get; set; }
+    public async Task<ParticipationRequestResult> RequestAsync(InsuranceClaim claim, ParticipationScenario scenario, CancellationToken cancellationToken = default)
+    {
+        if (OnSend is not null) await OnSend();
+        return new ParticipationRequestResult(true, "request-1");
+    }
 
-    public Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default) =>
+    public Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default, ParticipationBinding? binding = null) =>
         Task.FromResult(new ParticipationStatus(false));
 }
 

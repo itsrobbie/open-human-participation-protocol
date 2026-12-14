@@ -72,6 +72,23 @@ public sealed class ClaimServiceTests
     }
 
     [Fact]
+    public async Task PendingLinkedClaimKeepsItsRequestOnRetry()
+    {
+        var claim = TestData.ValidClaim() with
+        {
+            Status = ClaimStatus.AwaitingParticipation,
+            ParticipationRequestId = "first",
+            ParticipationBinding = new("https://alternate:8443", "original")
+        };
+
+        var retry = await _service.CreateParticipationAsync(claim, ClaimScenario.SelectDisposition, CancellationToken.None);
+
+        retry.IsSuccess.Should().BeFalse();
+        claim.ParticipationRequestId.Should().Be("first");
+        await _participation.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default);
+    }
+
+    [Fact]
     public async Task CreateParticipation_ValidClaim_CreatesParticipationRequest()
     {
         var claim = TestData.ValidClaim() with { Status = ClaimStatus.Submitted };

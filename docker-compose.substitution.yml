@@ -1,0 +1,75 @@
+# Local interoperability exercise only. Use in a fresh tenant with make substitution-up.
+services:
+  # Only this one-shot copier sees the shared development certificate directory.
+  substitution-certs:
+    image: alpine:3.20
+    network_mode: none
+    volumes:
+      - ca_certs:/source:ro
+      - resolver_tls:/resolver
+      - alternate_tls:/alternate
+      - insurance_tls:/insurance-claims
+      - client_tls:/client
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cp /source/root_ca.crt /client/
+        for name in resolver alternate insurance-claims; do
+          cp /source/root_ca.crt /source/ca_bundle.crt /source/$$name.chain.crt /source/$$name.key /$$name/
+        done
+
+  resolver:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_RESOLVER_HTTP}:8080"
+      - "127.0.0.1:${OHPP_PORT_RESOLVER_HTTPS}:8443"
+    volumes: !override
+      - resolver_tls:/certs:ro
+    environment:
+      Resolver__BaseUrl: https://resolver:8443
+      SSL_CERT_FILE: /certs/ca_bundle.crt
+      Resolver__AppIdOverrides__insurance-claims.demo.test: https://insurance-claims:8443
+
+  alternate:
+    image: node:22-alpine
+    user: node
+    read_only: true
+    working_dir: /app
+    command: ["node", "alternate.mjs"]
+    volumes:
+      - ./demo/interop/alternate/alternate.mjs:/app/alternate.mjs:ro
+      - alternate_tls:/certs:ro
+    environment:
+      ORIGIN: https://alternate:8443
+      REQUESTER_ID: insurance-claims.demo.test
+      REQUESTER_ORIGIN: https://insurance-claims:8443
+      DEMO_USERNAME: guest
+      DEMO_PASSWORD: guest
+      NODE_EXTRA_CA_CERTS: /certs/ca_bundle.crt
+      TLS_CERT: /certs/alternate.chain.crt
+      TLS_KEY: /certs/alternate.key
+    networks: [ohpp-app]
+
+  insurance-claims:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_INSURANCE}:5020"
+    volumes: !override
+      - insurance_tls:/certs:ro
+    environment:
+      ASPNETCORE_URLS: "http://+:5020;https://+:8443"
+      Kestrel__Certificates__Default__Path: /certs/insurance-claims.chain.crt
+      Kestrel__Certificates__Default__KeyPath: /certs/insurance-claims.key
+      Insurance__ResolverOrigins__0: https://resolver:8443
+      Insurance__ResolverOrigins__1: https://alternate:8443
+
+  cli:
+    volumes: !override
+      - client_tls:/certs:ro
+    networks: !override [ohpp-app]
+    environment:
+      OHPP_CLI_PROVIDERS: https://alternate:8443,https://resolver:8443
+
+volumes:
+  resolver_tls:
+  alternate_tls:
+  insurance_tls:
+  client_tls:

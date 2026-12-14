@@ -82,12 +82,16 @@ public sealed class ClaimService : IClaimService
         if (claim.Status is not (ClaimStatus.Submitted or ClaimStatus.AwaitingParticipation))
             return ClaimOperationResult.Failure("Only submitted claims can request participation.");
 
+        if (claim.Status == ClaimStatus.AwaitingParticipation && claim.ParticipationBinding is not null)
+            return ClaimOperationResult.Failure("Refresh the pending request before starting another.");
+
         var participationResult = await _participation.RequestAsync(claim, ParticipationScenarioCatalog.Get(scenario), cancellationToken);
         if (!participationResult.IsSuccess || string.IsNullOrWhiteSpace(participationResult.RequestId))
             return ClaimOperationResult.Failure(participationResult.Error ?? "Could not create participation request.");
 
         claim.Status = ClaimStatus.AwaitingParticipation;
         claim.ParticipationRequestId = participationResult.RequestId;
+        claim.ParticipationBinding = participationResult.Binding;
         claim.ParticipationScenario = scenario;
         claim.UpdatedAt = _clock.UtcNow;
         await _claims.SaveAsync(claim, cancellationToken);
@@ -131,7 +135,7 @@ public sealed class ClaimService : IClaimService
             claim.ParticipationScenario is null)
             return ClaimOperationResult.Failure("Claim has no participation request to refresh.");
 
-        var status = await _participation.GetStatusAsync(claim.ParticipationRequestId, claim.UserId, cancellationToken);
+        var status = await _participation.GetStatusAsync(claim.ParticipationRequestId, claim.UserId, cancellationToken, claim.ParticipationBinding);
         if (status.IsExpired)
         {
             claim.Status = ClaimStatus.Expired;

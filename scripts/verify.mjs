@@ -22,6 +22,7 @@ const bankRoot = 'demo/mock-apps/dotnet/bank/'
 
 // First matching owner. Keep shared fixture consumers ahead of local rules.
 const owners = [
+  ['demo/interop/alternate/', ['test-contracts']],
   ['tests/contracts/', ['test-contracts']],
   ['tests/e2e/', ['test']],
   ['platform/lab/OHPP.Lab.Tests.Unit/', ['test-unit-lab']],

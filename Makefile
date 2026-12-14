@@ -168,8 +168,8 @@ ensure-docker: ## Ensure the Docker daemon is running (starts Docker Desktop on 
 
 dev-backing-up: ensure-docker ## Start ONLY the backing tier (third-party services)
 	@python3 scripts/gen-keycloak-redirects.py >/dev/null
-	$(COMPOSE_BACKING) up -d
-	@echo "  Backing tier up (postgres, keycloak, redis, otel-collector, loki, tempo, prometheus, grafana)."
+	$(COMPOSE_BACKING) up -d $(BACKING_START_ARGS)
+	@echo "  Backing tier started."
 
 ca-issue: ## Issue/refresh the local dev CA + per-service leaf certs (idempotent)
 	$(COMPOSE_BACKING) up cert-init
@@ -328,6 +328,29 @@ dev-logs-marketplace: ## Tail Marketplace app logs
 cli: ## Run the interactive development attester simulator
 	$(COMPOSE) run --rm cli
 
+SUBSTITUTION = $(COMPOSE) -f docker-compose.substitution.yml --profile tools
+.PHONY: substitution-up substitution-cli substitution-flutter substitution-stop
+substitution-up: BACKING_START_ARGS := --wait postgres keycloak
+substitution-up: tenant-db-init ## Start the local provider and client substitution demo in a fresh tenant
+	$(COMPOSE_BACKING) run --rm --no-deps -e CERT_SERVICES=alternate cert-init
+	$(SUBSTITUTION) run --rm --no-deps substitution-certs
+	$(SUBSTITUTION) build cli
+	$(SUBSTITUTION) up --build -d --wait resolver alternate insurance-claims
+	@echo "Insurance: http://localhost:$(OHPP_PORT_INSURANCE)   CLI: make substitution-cli"
+
+substitution-cli: ## Choose a provider, connect a requester and answer a select request
+	$(SUBSTITUTION) run --rm --no-deps cli --choose
+
+substitution-flutter: ## Paste a local link and answer one select in Flutter on the host (OHPP_OPTION=key)
+	@set -eu; umask 077; \
+	test -n "$$OHPP_OPTION" || { echo 'Set OHPP_OPTION to the expected option key.'; exit 1; }; \
+	link=$$(mktemp); trap 'rm -f "$$link"' EXIT; \
+	printf 'Paste registration URI: '; IFS= read -r uri; printf '%s' "$$uri" > "$$link"; \
+	OHPP_LINK_FILE="$$link" $(MAKE) flutter-test-file FILE="tool/substitution_test.dart --dart-define=E2E_RESOLVER_URL=http://localhost:$(OHPP_PORT_RESOLVER_HTTP) --dart-define=E2E_KEYCLOAK_URL=http://localhost:8080 --dart-define=OHPP_ANTI_AGENT_MODE=test"
+
+substitution-stop: ## Stop only the substitution demo services in this tenant
+	$(SUBSTITUTION) stop insurance-claims alternate resolver
+
 cli-reset: ## Forget the CLI simulator token and signing keys
 	docker compose --profile backing --profile apps --profile tools run --rm --entrypoint sh cli -c 'rm -f /root/.ohpp/cli-config.json'
 
@@ -374,7 +397,7 @@ validate: ## Run the layered validation suite in order (Docker for integration a
 
 CONTRACT_REPORTER ?= dot
 test-contracts: ## Validate Makefile and Compose developer surfaces
-	node --test --test-reporter=$(CONTRACT_REPORTER) tests/contracts/*.test.mjs
+	node --test --test-reporter=$(CONTRACT_REPORTER) tests/contracts/*.test.mjs demo/interop/alternate/*.test.mjs
 
 test-unit: ## Run all unit tests (SDKs + resolver + CLI + bank + insurance + node apps)
 	$(MAKE) test-contracts

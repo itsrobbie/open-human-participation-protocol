@@ -105,7 +105,13 @@ public interface IInsuranceRegistrationStore : IRegistrationStore
 public sealed class PostgresInsuranceRegistrationStore : IInsuranceRegistrationStore
 {
     private readonly NpgsqlDataSource _dataSource;
-    public PostgresInsuranceRegistrationStore(NpgsqlDataSource dataSource) => _dataSource = dataSource;
+    private readonly TrustedResolverOrigins? _origins;
+
+    public PostgresInsuranceRegistrationStore(NpgsqlDataSource dataSource, TrustedResolverOrigins? origins = null)
+    {
+        _dataSource = dataSource;
+        _origins = origins;
+    }
 
     public async Task RecordChallengeAsync(string challengeId, string appUserId, DateTimeOffset createdAt, CancellationToken cancellationToken = default)
     {
@@ -122,6 +128,38 @@ public sealed class PostgresInsuranceRegistrationStore : IInsuranceRegistrationS
 
     public async Task StoreRegistrationAsync(RegistrationResponse response, CancellationToken cancellationToken = default)
     {
+        if (_origins?.IsActive == true)
+        {
+            // Only the newest outstanding challenge can establish a link. Consume all older
+            // challenges in the same statement so they cannot revive it after Disconnect.
+            await using var link = _dataSource.CreateCommand("""
+                with pending as (
+                    delete from insurance_claims.pending_challenges
+                    where app_user_id = (
+                        select p.app_user_id from insurance_claims.pending_challenges p
+                        where p.challenge_id = $1 and p.created_at > now() - interval '10 minutes'
+                        and not exists (select from insurance_claims.pending_challenges newer
+                            where newer.app_user_id = p.app_user_id and newer.created_at > p.created_at)
+                        and not exists (select from insurance_claims.registrations active
+                            where active.app_user_id = p.app_user_id)
+                    )
+                    returning app_user_id, challenge_id
+                )
+                insert into insurance_claims.registrations
+                    (challenge_id, app_user_id, registration_id, resolver_base_url, user_id, access_token, created_at)
+                select challenge_id, app_user_id, $2, $3, $4, $5, $6 from pending where challenge_id = $1
+                on conflict (registration_id) do nothing
+                """);
+            link.Parameters.AddWithValue(response.ChallengeId);
+            link.Parameters.AddWithValue(response.RegistrationId);
+            link.Parameters.AddWithValue(response.ResolverBaseUrl);
+            link.Parameters.AddWithValue(response.UserId);
+            link.Parameters.AddWithValue(response.AccessToken);
+            link.Parameters.AddWithValue(response.CreatedAt);
+            if (await link.ExecuteNonQueryAsync(cancellationToken) != 1)
+                throw new InvalidOperationException("No current challenge for this registration.");
+            return;
+        }
         var appUserId = await GetPendingAppUserIdAsync(response.ChallengeId, cancellationToken)
             ?? throw new InvalidOperationException("Registration callback does not match a pending challenge.");
         await using var command = _dataSource.CreateCommand("insert into insurance_claims.registrations (registration_id, challenge_id, resolver_base_url, user_id, app_user_id, access_token, created_at) values ($1,$2,$3,$4,$5,$6,$7) on conflict (registration_id) do update set app_user_id=excluded.app_user_id,access_token=excluded.access_token,created_at=excluded.created_at");
