@@ -4,6 +4,8 @@ This guide covers adding OHPP to an existing application. Your app becomes a Req
 
 ---
 
+This walkthrough follows the HTTP exchange. The [SDK comparison](#sdk-support) shows how to use the supplied libraries. All times, IDs and tokens here are examples. Generate fresh values for a live exchange.
+
 ## What you need to implement
 
 1. Serve app-metadata at `/.well-known/ohpp/app-metadata`
@@ -50,17 +52,17 @@ When a user wants to connect their OHPP account, generate a RegistrationChalleng
 }
 ```
 
-Base64url-encode it and present as a link:
+Encode the compact UTF-8 JSON as unpadded base64url. This link illustrates the example above. Generate a new challenge ID and fresh timestamps before trying it.
 
 ```html
-<a href="ohpp://register?challenge=eyJjaGFsbGVuZ2VJZCI6IjU1MGU4NDAwLi4uIn0">
+<a href="ohpp://register?challenge=eyJjaGFsbGVuZ2VJZCI6IjU1MGU4NDAwLWUyOWItNDFkNC1hNzE2LTQ0NjY1NTQ0MDAwMCIsInJlcXVlc3RlckFwcElkIjoicGl6emEuZXhhbXBsZS5jb20iLCJleHBpcmVzQXQiOiIyMDI2LTA3LTE1VDEwOjM1OjAwWiIsImNyZWF0ZWRBdCI6IjIwMjYtMDctMTVUMTA6MzA6MDBaIn0">
   Connect OHPP
 </a>
 ```
 
 Also show a QR code encoding the same `ohpp://` URI for cross-device scanning.
 
-Store the `challengeId` so you can match the incoming callback.
+Before presenting the link, store the pending `challengeId` and expiry against the signed-in local account.
 
 ---
 
@@ -79,7 +81,11 @@ Implement a POST endpoint at your `registrationCallback` path. The Resolver will
 }
 ```
 
-Store per user:
+Your application owns the [registration checks](../04-specification/02-ceremonies.md#registration), including when using an SDK callback handler. Match the callback to that account’s pending, unexpired challenge and consume it exactly once when saving the binding. Reject unknown, expired or already consumed challenges. Protect the token as a credential.
+
+Keep these values for the account.
+
+- `registrationId` identifies this binding
 - `resolverBaseUrl` - for endpoint discovery
 - `userId` - for `validation.userId` in future requests
 - `accessToken` - for Bearer authentication
@@ -162,9 +168,10 @@ That envelope is the evidence. Any `selectedOption`, `selectedOptions`, or `valu
 
 1. Fetch the Resolver's JWKS: `GET {endpoints.keys}`.
 2. Find the key where `kid` matches `attestation.outerSignature.keyId`, and check the algorithm matches that key.
-3. Verify `outerSignature` over the canonical bytes of `innerAttestation`. Both SDKs handle this step. The reference Resolver uses compact JSON in model field order and escapes supplementary characters as pairs of uppercase UTF-16 escapes. For example, the [signed example](../04-specification/examples/device-attestation.json) encodes the pizza emoji as `\uD83C\uDF55` in the Resolver signature input. Always verify the device signature over the original bytes.
+3. Verify `outerSignature` over the canonical bytes of `innerAttestation`. Both SDKs handle this step. The reference Resolver uses compact JSON in model field order and escapes supplementary characters as pairs of uppercase UTF-16 escapes. For example, the [signed example](../04-specification/examples/device-attestation.json) encodes the pizza emoji as `\uD83C\uDF55` in the Resolver signature input. When device evidence is present, verify the device signature over the original bytes.
 4. Confirm `innerAttestation.requestId` is the canonical `id` you submitted, and read the typed answer (`decision.selectedOption`, `decision.selectedOptions`, or `decision.value`) from the verified inner attestation.
-5. Apply your own checks (amount, account, expiry, policy) before acting. A valid signature does not make a decision acceptable to your application.
+5. Check the signed [resolution method and required fields](../04-specification/01-message-schemas.md#resolution-methods). For a human-only request, require `direct` and the evidence your policy specifies. Reject automated, delegated, unknown or incomplete results for that request.
+6. Check the original choices, account, expiry and policy before acting. A valid signature alone does not make a decision acceptable to your application.
 
 If verification fails, treat the attestation as invalid. Do not proceed with the action.
 
@@ -185,7 +192,7 @@ The decoded `signedInner` is JSON of the form `{ "payload": "<base64url>", "sign
 
 1. Decode `signedInner` strictly as unpadded base64url. Verify `deviceAttestation.outerSignature` (ES256) over those raw decoded bytes with the *same* Resolver JWKS key as the envelope. This Resolver signature endorses the enclosed device public key.
 2. Decode `payload` strictly as unpadded base64url. Those bytes are the exact UTF-8 JSON the device signed. The object includes `id`, `requestId`, `version`, `decision`, `resolution`, and `issuedAt`, and omits the signature field. Verify its ES256 signature (64-byte P1363) with `publicKeyJwk`.
-3. Match the keys: `innerAttestation.signature.keyId`, `signedInner.signature.keyId`, and `signedInner.publicKeyJwk.kid` must all be the same device identifier, equal to `resolution.endpoint.id` in both signed copies.
+3. Check that `innerAttestation.signature` has the same algorithm and signature bytes as the endorsed `signedInner.signature`. Match the keys: `innerAttestation.signature.keyId`, `signedInner.signature.keyId`, and `signedInner.publicKeyJwk.kid` must all be the same device identifier, equal to `resolution.endpoint.id` in both signed copies.
 4. Match every signed field (`id`, `requestId`, `version`, `decision` including its `timestamp`, `resolution.method`, `resolution.endpoint`, `issuedAt`) between the decoded device payload and `innerAttestation`, comparing timestamps as instants. Any mismatch, malformed encoding, or failed signature means the embedded proof is invalid.
 
 A complete worked example with synthetic keys is in [device-attestation.json](../04-specification/examples/device-attestation.json). To require embedded device proof, use `VerifyDirectDeviceAttestationAsync` in the .NET SDK or `verifyDeviceAttestation` in the Node.js SDK and pass the expected request ID. If your operation requires device proof, reject an answer whose `deviceAttestation` is missing or invalid. An outer-only answer may still be acceptable under your own policy for lower-assurance cases, but label it honestly as Resolver-signed only.
@@ -212,39 +219,24 @@ IF repeat order, same address, under $30 → let the agent through
 
 The protocol doesn't mandate when to ask. Your app decides based on business logic, risk assessment, and UX goals.
 
-### Graceful fallback
+### Missing participation
 
-Not all users will have OHPP set up. Handle both paths:
+Decide which actions require participation before sending a request. If a link is missing or a required response cannot be verified, keep the action blocked. A separate flow is appropriate only if the service already permits it for that action.
 
-```
-IF user has OHPP registration → send participation request, wait for attestation
-ELSE → use existing flow (whatever you do today)
-```
-
-OHPP is additive. It doesn't break existing flows.
-
-### Timeout handling
-
-Set `expiry` on time-sensitive requests. If the human doesn't respond in time:
-
-```
-IF request expired → fall back to denial (safest default)
-OR → retry with a new request
-OR → proceed without attestation (if the action is low-risk)
-```
-
-Your business logic decides.
-
----
+If a question expires or a user cancels, do not interpret that as a signed choice. Check the original state before issuing a new request. Keep the business operation idempotent so a delivery retry cannot apply the outcome twice.
 
 ## SDK support
 
-This repository includes [.NET](../../sdks/dotnet/) and
-[Node.js](../../sdks/node/) requester libraries. For other languages,
-use the [protocol specification](../04-specification/01-message-schemas.md).
-Other languages can implement the [protocol specification](../04-specification/01-message-schemas.md) directly. Check a library's version for which verification steps it performs before relying on them.
+| Integration | [.NET](../../sdks/dotnet/README.md) | [Node.js](../../sdks/node/README.md) |
+| --- | --- | --- |
+| Configure | `AddOhppRequester` and host callback routes | `OhppRequesterClient` and a credential store, optional Express middleware |
+| Send | `SendRequestAsync`, compatibility wrapper | `sendRequest`, direct object |
+| Poll and cancel | `GetStatusAsync`, `CancelRequestAsync` | `getStatus`, `cancelRequest` |
+| Require enrolled device evidence | `VerifyDirectDeviceAttestationAsync` | `verifyDeviceAttestation` |
 
----
+Both clients use the configured Resolver origin with discovered endpoint paths. Both expect cancellation to be a sibling of the status path. Use ES256 for interoperability with the reference Resolver and both readers. The Node reader also handles EdDSA outer signatures. The .NET baseline reader expects ES256.
+
+Other languages can implement the [public exchange](../04-specification/README.md) directly.
 
 ## Next
 

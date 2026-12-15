@@ -1,102 +1,34 @@
-# The protocol: overview
+# How OHPP works
 
-## OHPP in one paragraph
+A service asks you to choose a delivery day. Your participation app shows the choices alongside requests from other services. You choose Friday. The service checks a signed response and books the slot if it is still available.
 
-The Open Human Participation Protocol defines a standard way for any application to request human participation, route that request to the human's device, collect their decision, and return a cryptographically signed proof that participation occurred. It's interoperable (any app works with any provider), transport-agnostic (the protocol defines messages, not wires), and independently verifiable (proof is self-contained).
+The Open Human Participation Protocol (OHPP) defines how the service asks and what it receives back. The delivery company still owns the booking. The same exchange can collect a short answer, a date or a choice among several options.
 
----
+## Follow a request
 
-## The three roles
+```text
+Delivery service          Participation service           Your app
+   Requester                     Resolver                  Attester
+       |                            |                          |
+       |--- available days -------->|--- show the question --->|
+       |                            |                          |  You choose
+       |                            |<-- signed response ------|  Friday
+       |--- check status ---------->|                          |
+       |<-- signed result ----------|                          |
+       |                            |                          |
+       |  Verify the result and check that Friday is still available.
+```
 
-OHPP defines three abstract roles:
+This is the direct device path. The Requester and Resolver use the public OHPP interface. The Resolver and Attester use a provider-specific interface. A provider can support several clients, and a client can support several providers. A given pair needs a compatible way to communicate.
 
-### Requester
+## Two exchanges
 
-The application that needs human participation. A pizza shop, a bank, a SaaS tool, a smart home system - any software that reaches a point where a human should be involved.
+**Registration** links an account at the service to an account at the chosen provider. The Requester creates a short-lived challenge. You send it to your provider through your client. The Resolver discovers the Requester's callback from the Requester's own domain and returns registration details there. Repeat this for each unrelated service.
 
-The Requester doesn't know about devices, push notifications, or biometrics. It just says: "I need this human to participate in this decision" and gets back a signed attestation.
+**Participation** starts when the Requester sends a typed question through that link. It follows the request by ID and checks the returned evidence. If the service requires a direct response, a rule or delegate cannot satisfy that policy. A missing answer gives the service no decision to act on.
 
-### Resolver
+## What a reader can check
 
-The service that routes participation requests to the human. Think of it as the "email server" of participation - it knows how to reach the user's devices, delivers the request, collects the response, and returns it to the Requester.
+A signed response records the request ID, decision and reported resolution method. Additional device evidence can establish that an enrolled key signed the response. A person could also be using a shared device, or software could control a signing key. Each service needs a policy for the evidence it will accept.
 
-Users choose their Resolver (their "participation provider") the same way they choose Gmail or Outlook for email. Different providers, same protocol.
-
-Discovery uses the `.well-known` URI pattern established by RFC 8615, the same mechanism used for ACME certificate validation, OpenID Connect discovery, and (increasingly) AI agent skill discovery. A Resolver advertises its endpoints at `/.well-known/ohpp/metadata`; a Requester advertises its identity at `/.well-known/ohpp/app-metadata`.
-
-### Attester
-
-The endpoint that collects the human's actual decision. Typically a phone app - it shows the request, verifies the human is present (biometrics, PIN), and produces a signed attestation that proves participation happened.
-
----
-
-## The two ceremonies
-
-### Registration
-
-A one-time linking between a Requester and a user's Resolver. The app presents an `ohpp://` link (or QR code encoding the same link). Tapping it opens the user's OHPP Client App, which shows "Allow this app?" The user confirms, and the link is established. After registration, the Requester can send participation requests for that user.
-
-### Participation
-
-The core flow: Requester sends a request → Resolver routes to device → Human decides → Signed attestation flows back. The Requester verifies the signature and proceeds based on the human's decision.
-
----
-
-## What makes it different
-
-| | Traditional Auth | OHPP |
-|--|-----------------|-----|
-| **Proves** | Identity | Participation |
-| **When** | At login / session start | At decision points |
-| **Channel** | Same channel as the action | Separate channel (the phone) |
-| **After the fact** | Audit log says "user did X" | Cryptographic proof a human was involved |
-| **Agent-proof** | No - agents can authenticate | Yes - agents can't unlock your phone |
-
----
-
-## The email analogy
-
-OHPP's architecture mirrors email:
-
-| Email | OHPP |
-|-------|-----|
-| Sender | Requester (the app needing participation) |
-| Sender's mail server | (not needed - Requester talks directly to Resolver) |
-| Recipient's mail server | Resolver (routes to the user) |
-| Recipient's email client | Attester (the phone app showing the request) |
-
-Just like email:
-- You choose your provider (Gmail, Outlook, self-hosted)
-- Any sender can reach you regardless of your provider
-- You can switch providers without telling every sender
-- The protocol is open and interoperable
-
-A company could build both the Resolver and the Attester app (like Gmail builds both server and client). Or they could be separate. The protocol doesn't care.
-
----
-
-## The Google Authenticator analogy
-
-The registration experience is similar to setting up a 2FA app:
-
-1. You go to an app's security settings
-2. It shows an `ohpp://` link (and a QR code as a visual option)
-3. You tap the link (or scan the QR from another device) — your OHPP app opens
-4. They're linked. Future requests route to your app.
-
-The difference: instead of generating 6-digit codes, OHPP delivers rich participation requests with descriptions, options, and context - and returns signed attestations.
-
----
-
-## Next
-
-- [Roles in Detail →](02-roles.md)
-- [How It Works →](03-how-it-works.md)
-- [Analogies →](04-analogies.md)
-
----
-
-## References
-
-- IETF, RFC 8615: "Well-Known Uniform Resource Identifiers (URIs)," May 2019. [ietf.org](https://datatracker.ietf.org/doc/html/rfc8615)
-- Cloudflare, "Agent Skills Discovery RFC," 2025. [github.com](https://github.com/cloudflare/agent-skills-discovery-rfc)
+[Compare the roles](02-roles.md) · [Walk through the messages](03-how-it-works.md) · [Read the specification](../04-specification/README.md)

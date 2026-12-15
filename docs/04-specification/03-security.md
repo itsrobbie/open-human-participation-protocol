@@ -6,6 +6,8 @@ All communication between Requester and Resolver must use TLS 1.2 or higher. The
 
 ---
 
+The local examples also expose development HTTP endpoints. Those addresses are for isolated testing and do not change the public transport requirements.
+
 ## Authentication model
 
 ### Bearer tokens
@@ -51,12 +53,11 @@ An attacker would need to control the DNS and TLS certificate for the target dom
 
 ### Signing
 
-Two distinct signatures appear in the stored envelope (see [Attestation envelope](01-message-schemas.md#attestation-envelope)):
+A direct response with embedded device proof involves three signature checks (see [Attestation envelope](01-message-schemas.md#attestation-envelope)):
 
 - **Resolver (outer) signature.** The Resolver signs the canonical inner attestation. Every reader verifies this against the Resolver's JWKS. This is the baseline check.
 - **Device signature.** For new direct answers, the client signs the exact UTF-8 bytes of a response object that contains no signature field (`id`, `requestId`, `version`, `decision`, `resolution`, `issuedAt`). Those bytes are submitted as the existing `attestationPayload` string with a separate `deviceSignature`. Private keys never leave the device; where the private key is stored (for example a secure enclave) is a provider implementation decision.
-
-Embedded device verification makes that device signature independently checkable: the Resolver endorses the device public-key snapshot taken from authenticated enrollment in the optional sibling `deviceAttestation`, so no public device directory or extra service is needed. No signature over reconstructed bytes is ever claimed for legacy payloads.
+- **Resolver endorsement.** The Resolver also signs the decoded `signedInner` bytes in the optional `deviceAttestation`. This endorses the enrolled public key alongside the device payload and signature. No signature over reconstructed bytes is ever claimed for legacy payloads.
 
 ### Approved algorithms
 

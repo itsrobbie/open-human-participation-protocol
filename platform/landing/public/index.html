@@ -18,14 +18,14 @@
              alt="OHPP logo: two pills, the open protocol" />
         <div class="brand-text">
           <h1>OHPP World</h1>
-          <p class="tagline">A window into the <strong>Open Human Participation Protocol</strong> — the layer that proves a human really participated.</p>
+          <p class="tagline">Local demos for the <strong>Open Human Participation Protocol</strong></p>
         </div>
       </div>
 
       <p class="lede">
-        The internet was built assuming a human is at the keyboard. As AI agents act on our behalf,
-        OHPP lets any application request — and cryptographically verify — that a human was
-        meaningfully involved in a decision. Everything below is running locally on your machine.
+        Try asking a question in one application and answering it in another.
+        These links use the default local ports. Run <code>make urls</code>
+        for the addresses assigned to your stack.
       </p>
     </div>
   </header>
@@ -35,7 +35,7 @@
     <!-- Start here -->
     <section class="starthere" aria-labelledby="start-title">
       <h2 id="start-title"><span class="dot"></span> Start here</h2>
-      <p class="section-sub">New to OHPP? Follow this two-minute path to see a full human-participation ceremony end to end.</p>
+      <p class="section-sub">New to OHPP? Follow a synthetic payment request through the local demo.</p>
       <ol class="steps">
         <li>
           <span class="step-n">1</span>
@@ -52,7 +52,7 @@
         <li>
           <span class="step-n">3</span>
           <div>
-            <strong>Act like a human</strong> — make another transfer. This time it waits for approval. Approve it from the Portal's Pending page (or run the CLI attester: <code>make cli</code>).
+            <strong>Answer the request</strong> — make another transfer. This time it waits for approval. Approve it from the Portal's Pending page (or run the CLI attester: <code>make cli</code>).
           </div>
         </li>
         <li>
@@ -68,7 +68,7 @@
     <section aria-labelledby="apps-title">
       <div class="group-head">
         <h2 id="apps-title">Demo apps <span class="pill pill-indigo">the world</span></h2>
-        <p class="section-sub">Independent third-party apps that integrate OHPP. Sign in to any with <code>demo</code> / <code>demo</code>.</p>
+        <p class="section-sub">Example services built with OHPP. Sign in to any with <code>demo</code> / <code>demo</code>.</p>
       </div>
       <div class="grid">
         <a class="card" href="http://localhost:5010" target="_blank" rel="noopener">
@@ -88,7 +88,7 @@
         </a>
         <a class="card" href="http://localhost:5040" target="_blank" rel="noopener">
           <h3>Marketplace <span class="ext">↗</span></h3>
-          <p>Buy products; high-value purchases require a cryptographically signed human approval.</p>
+          <p>See how the marketplace checks a signed response for a high-value purchase.</p>
           <span class="link">localhost:5040</span>
         </a>
       </div>

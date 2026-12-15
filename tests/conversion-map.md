@@ -1,5 +1,7 @@
 # Test conversion map (Phase 0.3 of the validation framework)
 
+> Historical snapshot. For current test selection, see the [validation framework](VALIDATION-FRAMEWORK.md) and run `make verify-plan`.
+
 Snapshot 2026-10-22. Classifies every existing cross-system / UI test so the
 sweep knows what to CONVERT (to page objects / the shared scenario), what to
 DELETE as duplicated by a `WholeCaseScenario`, and what to KEEP as-is (lower-layer

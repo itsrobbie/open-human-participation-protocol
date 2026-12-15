@@ -1,104 +1,43 @@
 # Financial services
 
-## The problem in banking
+A bank can use the same question format as a shop. The bank decides which transfer needs a response, what evidence to require and whether it can post a debit. All values here are fictional.
 
-Banks already send push notifications for transaction approval. What they don't have is a standardised, interoperable way to do it that works the same regardless of which bank, which app, or which agent is driving the session.
+## Illustrative request
 
-Today, each bank builds its own confirmation flow. If an AI agent manages your finances across three banks, you deal with three different notification systems, three different approval UIs, three different audit formats. None of them interoperate. None produce proofs that a third party can verify.
-
----
-
-## Transfer approval
-
-A user's AI agent initiates a bank transfer. The bank needs proof the human actually approved it.
-
-**Request**:
 ```json
 {
+  "id": "52d72b90-385a-465f-ad53-1b521f45a660",
+  "version": "1.0",
+  "requester": {
+    "appId": "bank.example.org"
+  },
+  "validation": {
+    "userId": "example-user"
+  },
+  "action": {
+    "summary": "Send NZ$42.00 to Harbour Books from the account ending 0134?"
+  },
   "type": "select",
-  "action": {
-    "summary": "Approve transfer: $2,400 to James Morrison",
-    "description": "**From**: Everyday Account (****4521)\n**To**: James Morrison (BSB 062-001, Acc ****8834)\n**Amount**: $2,400.00\n**Reference**: July rent",
-    "category": "payments"
-  },
   "options": [
-    { "key": "approve", "label": "Approve transfer" },
-    { "key": "deny", "label": "Deny" }
-  ]
-}
-```
-
-The human sees the full transfer details on their phone, authenticates with biometrics, and taps Approve. The bank gets a signed attestation proving a human approved this specific transfer.
-
----
-
-## New payee registration
-
-Adding a new payee is high-risk. Banks want to confirm the human intended it.
-
-**Request (step 1 of transaction)**:
-```json
-{
-  "type": "text",
-  "action": {
-    "summary": "Name this new payee",
-    "description": "Account: BSB 062-001, Number ****8834",
-    "category": "payees"
-  },
-  "placeholder": "Enter payee name",
-  "validation": { "required": true, "max": 50 },
-  "transaction": { "id": "txn-payee-abc", "label": "Add payee" }
-}
-```
-
-**Request (step 2 of transaction)**:
-```json
-{
-  "type": "select",
-  "action": {
-    "summary": "Set a daily transfer limit for James Morrison",
-    "category": "payees"
-  },
-  "options": [
-    { "key": "1000", "label": "$1,000" },
-    { "key": "5000", "label": "$5,000" },
-    { "key": "10000", "label": "$10,000" },
-    { "key": "unlimited", "label": "No limit" }
+    {
+      "key": "send",
+      "label": "Send NZ$42.00"
+    },
+    {
+      "key": "stop",
+      "label": "Do not send"
+    }
   ],
-  "transaction": { "id": "txn-payee-abc" }
+  "createdAt": "2026-12-01T09:30:00Z"
 }
 ```
 
-The transaction groups both requests together in the Client App. The human sees them as part of one flow: "Add payee."
+## What the bank still owns
 
----
+The bank keeps the exact terms, the account permissions and the original request ID. If a bank requires evidence that the person reviewed those terms, a signed `send` answer bound to the request ID alone is insufficient. Changed terms need a fresh review. The bank must withhold posting when required evidence is missing, uncertain or invalid.
 
-## Compliance evidence
+A separate question might ask for a payee nickname using `text` with `inputValidation`. A third might offer a choice of limits. A transaction ID can group questions for display. Each still has its own request ID and none grants the others' permissions.
 
-Financial regulations (PSD2/SCA in Europe, MiFID II for investment decisions) require evidence that humans authorised certain actions. OHPP attestations serve as that evidence:
+The [synthetic lab](../06-getting-started/05-development.md#running-tests) explores posting and retry behaviour. The ordinary phone demonstration used Pizza and Insurance. This example makes no claim of banking qualification.
 
-- Cryptographically signed (cannot be forged after the fact)
-- Timestamped (prove when the decision was made)
-- Independently verifiable (regulators can check without trusting the bank's own systems)
-- Machine-readable (automated compliance checks can process them)
-
-A bank's compliance team - or an external auditor - can verify any attestation against the Resolver's public keys without needing access to the bank's internal systems.
-
----
-
-## Fraud detection signal
-
-If an agent attempts a transfer and the user denies it via OHPP, that denial is a signal. The bank now knows:
-
-- An agent tried to do something the human didn't want
-- The human is actively monitoring (or their auto-rules caught it)
-- This might be a compromised agent, a misconfigured rule, or an attack
-
-Existing fraud systems can incorporate OHPP attestation data (approve/deny patterns, timing, delegation usage) into their models.
-
----
-
-## Next
-
-- [E-commerce →](02-ecommerce.md)
-- [Healthcare →](03-healthcare.md)
+[Request fields](../04-specification/01-message-schemas.md#participationrequest) · [All use cases](../README.md)

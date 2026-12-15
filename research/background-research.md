@@ -1,5 +1,7 @@
 # Background research: Open Human Participation Protocol
 
+> Historical research and early positioning. The claims, dates and forecasts below have not been revalidated for publication. For current behaviour and evidence limits use the [specification](../docs/04-specification/README.md) and [FAQ](../docs/06-getting-started/04-faq.md).
+
 This document collects sourced research backing the core claims of the Open Human Participation Protocol (OHPP). It covers AI agent adoption, the identity-participation gap, regulatory drivers, cryptographic precedents, analogous architectures, and market signals.
 
 ---

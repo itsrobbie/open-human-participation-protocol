@@ -18,7 +18,7 @@ export type RequestType =
 
 export type RequestStatus = 'pending' | 'resolved' | 'expired' | 'cancelled';
 
-export type ResolutionMethod = 'direct' | 'auto_approved' | 'delegated';
+export type ResolutionMethod = 'direct' | 'auto-approved' | 'delegated';
 
 export type SignatureAlgorithm = 'ES256' | 'EdDSA';
 
@@ -147,7 +147,8 @@ export interface DecisionInfo {
 }
 
 export interface ResolutionInfo {
-  method: ResolutionMethod;
+  /** The signed spelling as received, including historical automated values. */
+  method: ResolutionMethod | 'autoApproved' | 'auto_approved';
   endpoint: { type: string; id: string };
   autoApproveRule?: string;
   delegatedTo?: string;

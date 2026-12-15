@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { planEvent, selectJobs } from '../../scripts/ci-plan.mjs'
+
+const names = ({ jobs }) => Object.keys(jobs).filter(name => jobs[name])
+const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict']
+
+test('the SDK, landing and CI policy union selects only its workload', () => {
+  assert.deepEqual(names(selectJobs([
+    'sdks/dotnet/src/OHPP.Protocol/Enums.cs',
+    'sdks/node/src/domain/types.ts',
+    'platform/landing/public/index.html',
+    'platform/client-app/README.md',
+    '.github/workflows/playwright-e2e.yml',
+    'scripts/ci-plan.mjs',
+  ], [])), ['coverage', 'e2e', 'dotnet'])
+  assert.deepEqual(names(selectJobs(['platform/client-app/README.md', 'README.md'])), [])
+})
+
+test('component tests and platform inputs keep their distinct owners', () => {
+  assert.deepEqual(names(selectJobs(['platform/portal/src/auth.test.tsx'])), ['portal'])
+  assert.deepEqual(names(selectJobs(['demo/mock-apps/dotnet/bank/ui/test/form.test.ts'])), ['bank_ui'])
+  assert.deepEqual(names(selectJobs(['platform/client-app/lib/main.dart'])), ['flutter'])
+  assert.deepEqual(names(selectJobs(['platform/client-app/ios/Runner/CryptoChannel.swift'])), ['native'])
+})
+
+test('shared fixtures select each actual consumer', () => {
+  assert.deepEqual(names(selectJobs(['docs/04-specification/examples/device-attestation.json'])), ['coverage', 'dotnet'])
+  assert.deepEqual(names(selectJobs([
+    'demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/FrozenAppendix.json',
+  ])), ['dotnet', 'native'])
+})
+
+test('the public HTTP guide is a .NET fixture and SDK unit edits select only the host lane', () => {
+  for (const file of [
+    'docs/06-getting-started/02-integrate-requester.md',
+    'sdks/dotnet/tests/OHPP.Protocol.Tests.Unit/ResolutionMethodSerialisationTests.cs',
+  ]) {
+    const selection = selectJobs([file])
+    assert.deepEqual(names(selection), ['dotnet'])
+    assert.deepEqual(selection.dotnetLanes, ['host'])
+  }
+  assert.deepEqual(selectJobs([
+    'demo/mock-apps/dotnet/bank/tests/Bank.Tests.Unit/StrictLab/PaymentScenario.cs',
+  ]).dotnetLanes, ['host', 'storage', 'transport'])
+})
+
+test('stack setup, realm and backing inputs select Playwright', () => {
+  for (const file of [
+    'scripts/stack-derive.sh',
+    'scripts/gen-keycloak-redirects.py',
+    'platform/resolver/keycloak/realm-ohpp.json',
+    'platform/world-database/init.sql',
+    'platform/ca/issue-certs.sh',
+    'platform/observability/config.yaml',
+    'docker-compose.backing.yml',
+  ]) assert.deepEqual(names(selectJobs([file])), ['e2e'])
+})
+
+test('a Makefile change or unknown source keeps all workloads', () => {
+  for (const file of ['Makefile', 'new-area/run.ts']) assert.deepEqual(names(selectJobs([file])), all)
+})
+
+const base = 'a'.repeat(40)
+const head = 'b'.repeat(40)
+const check = 'c'.repeat(40)
+const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: check, PR_BASE: base, PR_HEAD: head }
+const push = {
+  GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main',
+  GITHUB_SHA: head, PUSH_BEFORE: base, PUSH_AFTER: head,
+}
+const pathDiff = (from, to) => ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', from, to, '--']
+
+function gitFixture(expected) {
+  return (...args) => {
+    const [command, result] = expected.shift() ?? []
+    assert.deepEqual(args, command)
+    return result
+  }
+}
+
+test('a reviewed PR uses the verified synthetic merge and both sides of a move', () => {
+  const steps = [
+    [['rev-parse', 'HEAD'], check],
+    [['show', '-s', '--format=%P', check], `${base} ${head}\n`],
+    [pathDiff(base, check), 'platform/portal/src/auth.test.tsx\0platform/client-app/lib/main.dart\0'],
+  ]
+  assert.deepEqual(names(planEvent(pr, gitFixture(steps))), ['portal', 'flutter'])
+  assert.deepEqual(steps, [])
+})
+
+test('workflow comparison routes changed workloads by job ID and preserves relocation', () => {
+  const web = '.github/workflows/playwright-e2e.yml'
+  const native = '.github/workflows/flutter-ci.yml'
+  const e2e = { 'runs-on': 'ubuntu-latest', 'timeout-minutes': 45 }
+  const mac = { 'runs-on': 'macos-latest', steps: [{ run: 'make test-ios-strict-native-host' }] }
+  const tree = (rev) => ['ls-tree', '-rz', '--name-only', rev, '--', '.github/workflows/']
+  for (const [timeout, expected] of [[60, ['e2e']], [45, []]]) {
+    const steps = [
+      [['rev-parse', 'HEAD'], check],
+      [['show', '-s', '--format=%P', check], `${base} ${head}\n`],
+      [pathDiff(base, check), `${web}\0${native}\0`],
+      [tree(base), `${native}\0${web}\0`],
+      [['show', `${base}:${native}`], JSON.stringify({ jobs: { native: mac } })],
+      [['show', `${base}:${web}`], JSON.stringify({ jobs: { e2e } })],
+      [tree(check), `${web}\0`],
+      [['show', `${check}:${web}`], JSON.stringify({ jobs: {
+        e2e: { ...e2e, 'timeout-minutes': timeout, needs: 'contracts', if: 'true' },
+        native: { ...mac, needs: 'contracts', if: 'true' },
+      } })],
+    ]
+    assert.deepEqual(names(planEvent(pr, gitFixture(steps), documents => documents.map(JSON.parse))), expected)
+    assert.deepEqual(steps, [])
+  }
+})
+
+test('main compares the previous push SHA with the exact checkout and includes deletions', () => {
+  const steps = [
+    [['rev-parse', 'HEAD'], head],
+    [['merge-base', '--is-ancestor', base, head], ''],
+    [pathDiff(base, head), 'sdks/node/tests/unit/removed.test.ts\0'],
+  ]
+  assert.deepEqual(names(planEvent(push, gitFixture(steps))), ['coverage'])
+  assert.deepEqual(steps, [])
+})
+
+test('invalid parents, a mismatched checkout and missing push history select all jobs', () => {
+  assert.deepEqual(names(planEvent(pr, gitFixture([
+    [['rev-parse', 'HEAD'], check], [['show', '-s', '--format=%P', check], `${head} ${base}`],
+  ]))), all)
+  assert.deepEqual(names(planEvent(pr, gitFixture([[['rev-parse', 'HEAD'], head]]))), all)
+  assert.deepEqual(names(planEvent(push, (...args) => {
+    if (args[0] === 'rev-parse') return head
+    throw Error('missing commit')
+  })), all)
+})
+
+test('empty or malformed verified comparison output keeps every workload', () => {
+  for (const diff of ['', 'README.md']) {
+    const steps = [
+      [['rev-parse', 'HEAD'], check],
+      [['show', '-s', '--format=%P', check], `${base} ${head}`],
+      [pathDiff(base, check), diff],
+    ]
+    const result = planEvent(pr, gitFixture(steps))
+    assert.deepEqual(names(result), all)
+    assert.deepEqual(result.dotnetLanes, ['host', 'storage', 'transport'])
+  }
+})

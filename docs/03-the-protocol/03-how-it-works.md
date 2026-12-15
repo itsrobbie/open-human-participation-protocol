@@ -1,186 +1,45 @@
-# How it works
+# Follow a question from start to finish
 
-## Registration (one-time setup)
+Imagine a shop offering two collection times. An assistant has already filled the basket. The shop wants the customer to choose a slot directly.
 
-Before a Requester can request participation from a user, they must be linked. This happens once per user-app pair.
+## Link the shop
 
-```
-1. Requester generates a challenge
-   (just: appId + challengeId + expiry)
+The customer signs in to the shop and asks to connect OHPP. The shop creates a short-lived challenge tied to that account. The customer transfers the link to a compatible app. A QR code can carry the same link. The reference walkthrough uses **Paste link**.
 
-2. Challenge is presented as an ohpp:// link
-   ohpp://register?challenge={base64url-encoded challenge JSON}
-   (Also available as QR code for scanning from another device)
+The app passes the challenge to the customer's Resolver. The Resolver reads the shop's metadata at the shop's domain. It uses the callback path it finds there to return the registration. The shop matches the challenge to the account and retains the link details, including the Resolver origin, registration ID, provider user ID and access token. Keep the token private.
 
-3. Client App receives the challenge
-   (User taps the link, agent triggers it, or user scans the QR code)
+A helper can present a link. Seeing the link or delivering it does not count as answering a question.
 
-4. Client App sends challenge to its Resolver
+## Ask for a time
 
-5. Resolver fetches Requester's metadata
-   GET https://{appId}/.well-known/ohpp/app-metadata
-   (Verifies domain ownership over TLS - anti-spoofing)
+The shop discovers the Resolver's endpoints. It creates a `select` request with its own unique ID, a summary and two options. Here is just the part the customer sees.
 
-6. Resolver calls back to Requester
-   POST https://{appId}{callbackPath}
-   (Returns: resolverBaseUrl, userId, accessToken)
-
-7. Requester stores credentials
-   (resolverBaseUrl, userId, accessToken - ready for requests)
+```json
+{
+  "action": { "summary": "When would you like to collect your order?" },
+  "type": "select",
+  "options": [
+    { "key": "morning", "label": "Tomorrow, 9 am to noon" },
+    { "key": "afternoon", "label": "Tomorrow, noon to 4 pm" }
+  ]
+}
 ```
 
-After this, the Requester can send participation requests for that user.
+A complete [request](../04-specification/01-message-schemas.md#participationrequest) also carries its identifiers, version, user reference and creation time. The shop keeps the original choices so a later edit to its catalogue cannot change the meaning of a response.
 
----
+## Check the response
 
-## Agent-driven registration
+The customer picks the afternoon slot. The app signs an answer and the provider returns an attestation, a signed record of the result. The shop reads the status and checks the record.
 
-Realistically, most people won't visit each of their apps one by one and manually sign up for OHPP. The more likely path: you tell your agent "sign me up for OHPP across all my apps" and it handles the legwork.
+| Question | Evidence |
+| --- | --- |
+| Did this Resolver sign the result? | Verify the outer signature with a trusted key from that Resolver. |
+| Does it answer this question? | Match the signed request ID to the open request and check the answer against the original choices and validity window. |
+| How was it resolved? | Check `resolution.method`. A rule or a delegate cannot fulfil a direct-only requirement. |
+| Did an enrolled device key sign it? | Require and verify the [embedded proof](../04-specification/01-message-schemas.md#deviceattestation-optional-embedded-device-verification) if the decision depends on it. |
 
-This is a first-class use case. Here's how it works:
+The shop uses the signed option key `afternoon`. It still has to check slot availability and avoid creating a second booking on a retry. If the question expires unanswered, the shop can offer a new choice.
 
-```
-1. User tells agent: "Register me for OHPP on all my accounts"
+The signature binds the response to a request ID. It does not show the exact pixels displayed or whether the person understood the offer. Keep the original question and the evidence needed for later checks.
 
-2. Agent navigates to each app's OHPP settings page
-   (Same way it navigates any web page - using your credentials)
-
-3. App generates a RegistrationChallenge and presents it as an ohpp:// link
-   ohpp://register?challenge=eyJjaGFsbGVuZ2VJZCI6IjU1MGU4NDAwLi4uIn0
-   (Also shows a QR code, but the agent ignores that)
-
-4. Agent reads the ohpp:// link from the page DOM
-
-5. Agent triggers the link
-   The OS routes ohpp:// to the user's installed OHPP Client App
-
-6. Client App receives the challenge
-   Shows: "Pizza Palace wants to register for OHPP. Allow?"
-
-7. User confirms on their device
-   (This is the one human moment - the agent can't do this part)
-
-8. Normal ceremony completes
-   Client App → Resolver → callback to app → done
-```
-
-The agent does the boring part (navigating to 15 different apps, finding the OHPP registration page, triggering the link). The human does the meaningful part (confirming "yes, link this app" on their phone). One tap per app. No hunting through settings menus.
-
-**What Requesters must do**: When presenting a registration challenge, always include an `ohpp://` link on the page. The link contains the full base64url-encoded challenge payload. QR codes are a visual convenience for cross-device registration — the `ohpp://` link is the machine-readable path that agents (and accessibility tools) depend on.
-
-**What this looks like for "your mum"**: She tells her agent "set up OHPP for me." Her phone buzzes a few times over the next minute. Each buzz says "[App name] wants to connect. Allow?" She taps Allow on each one. Done. She didn't need to know what a Resolver is, what a challenge payload looks like, or where the settings page lives.
-
----
-
-## Participation (the core flow)
-
-When an application reaches a decision point that requires human involvement:
-
-```
-1. Requester sends ParticipationRequest
-   POST {resolver's participate endpoint}
-   Header: Authorization: Bearer {accessToken}
-   Body: { type, action, options, validation.userId, ... }
-
-2. Resolver validates
-   - Token valid?
-   - Token matches validation.userId?
-   - Schema valid?
-   - Not expired?
-
-3. Resolver routes to user's device(s)
-   (Push notification, WebSocket - provider's choice)
-
-4. Client App presents to human
-   - Shows: app name, summary, description, options
-   - Requires biometric/PIN before responding
-
-5. Human participates
-   - Selects an option (or provides input)
-
-6. Client App signs attestation
-   - Signs with private key in secure enclave
-   - Includes: decision, timestamp, endpoint info, resolution method
-
-7. Attestation flows back
-   Attester → Resolver → Requester
-
-8. Requester verifies and proceeds
-   - Checks signature against Resolver's public keys (JWKS)
-   - Reads the decision
-   - Acts accordingly
-```
-
----
-
-## Verification (any time later)
-
-Anyone holding an attestation can verify it independently:
-
-```
-1. Obtain the attestation
-   (From the Requester's records, an audit trail, a compliance report)
-
-2. Get the Resolver's public keys
-   GET {resolverBaseUrl}/.well-known/ohpp/metadata → endpoints.keys
-
-3. Find the matching key
-   Match attestation.signature.keyId to keys[].kid
-
-4. Verify the signature
-   Run the cryptographic check (ES256 or EdDSA)
-
-5. Result
-   Valid → a device holding that private key signed this attestation
-   Invalid → tampered or forged
-```
-
-No service needs to be online. No API calls needed beyond fetching the public keys (which can be cached). The proof is self-contained.
-
----
-
-## Federation (cross-provider delegation)
-
-When a user delegates to someone on a different provider:
-
-```
-1. Requester → Resolver A (user's provider)
-   "I need participation from this user"
-
-2. Resolver A checks delegation rules
-   "This user delegates pizza orders to their spouse on Provider B"
-
-3. Resolver A → Resolver B (spouse's provider)
-   Forwards the request using the same protocol interface
-
-4. Resolver B routes to spouse's device
-   Standard participation flow
-
-5. Spouse participates
-
-6. Attestation flows back: Resolver B → Resolver A → Requester
-   Wrapped with delegation metadata showing the full chain
-```
-
-The Requester sees: delegation method, who it was delegated to, and the delegate's signed decision. Full transparency. Both attestations (inner from the delegate's Resolver, outer from the user's Resolver) are independently verifiable.
-
----
-
-## What the Requester stores (per user)
-
-After registration, the Requester stores three values per user:
-
-| Value | What it is | Used for |
-|-------|-----------|----------|
-| `resolverBaseUrl` | The user's Resolver URL | Discovering endpoints |
-| `userId` | Opaque user identifier on the Resolver | Cross-checking in requests |
-| `accessToken` | Bearer token issued during registration | Authenticating requests |
-
-That's it. Three values. The Requester doesn't store device info, provider details, or anything about the user's client app.
-
----
-
-## Next
-
-- [Analogies →](04-analogies.md)
-- [Specification →](../04-specification/)
+[See an HTTP example](../06-getting-started/02-integrate-requester.md) · [Read the ceremonies](../04-specification/02-ceremonies.md)
