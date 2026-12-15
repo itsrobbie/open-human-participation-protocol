@@ -4,6 +4,8 @@ This section defines the JSON message formats exchanged between protocol partici
 
 ---
 
+These are annotated JSON templates. Use the [specification index](README.md) for a signed example and the compatibility notes for this revision.
+
 ## ParticipationRequest
 
 Sent by a Requester to a Resolver when human participation is needed.
@@ -59,7 +61,7 @@ Sent by a Requester to a Resolver when human participation is needed.
 
 ### Required fields
 
-- `id` - UUID v4, globally unique. New clients must use a UUID and its canonical lowercase hyphenated spelling everywhere it appears (`id`, returned `requestId`, status/cancel URLs, device inbox, and the signed response). Resolvers accept hyphenated and unhyphenated input, preserve legacy opaque ids where previously valid, and fail a duplicate `id` atomically without changing the existing request. Never silently change a valid requested `id`.
+- `id` - UUID v4, globally unique. New clients must use a UUID and its canonical lowercase hyphenated spelling everywhere it appears (`id`, returned `requestId`, status/cancel URLs, device inbox, and the signed response). The reference Resolver normalizes UUID spelling and rejects duplicate UUIDs atomically. A legacy opaque input can receive a generated UUID. Older callers must retain the returned `requestId`. New callers must compare it with their canonical submitted UUID.
 - `version` - protocol version the Requester is speaking (`"1.0"`)
 - `requester.appId` - the Requester's domain-based identifier
 - `validation.userId` - must match the userId obtained during registration. This top-level object carries only `userId`; it is not input validation.
@@ -100,7 +102,7 @@ Sent by a Requester to a Resolver when human participation is needed.
 
 ### Free text on select options
 
-Any option in a `select` or `multiselect` request can set `freeText: true`. When the user picks that option, the Client App shows a text input field. The attestation returns the option's key in `selectedOption`, with the typed input in `value`.
+Any option in a `select` or `multiselect` request can set `freeText: true`. When the user picks that option, the Client App shows a text input field. For a single choice the schema describes a key in `selectedOption` with typed input in `value`. See the implementation limits below before using combined fields.
 
 ### Validation interpretation by type
 
@@ -118,9 +120,13 @@ All validation is client-side UX guidance. Requesters must validate returned val
 
 ---
 
+### Reference implementation limits
+
+The current direct device parser accepts one answer field with a timestamp. A choice plus free text is not portable on this path. Ask a separate text question when both inputs matter. The validation model uses numeric bounds, so confirm support before relying on date bounds expressed as strings. The Flutter signature input currently supplies a placeholder. Do not use it as evidence of a captured handwritten signature.
+
 ## ParticipationAttestation
 
-The signed response returned after a human participates.
+The inner record of a resolution. Read the method before interpreting who or what answered.
 
 ```json
 {
@@ -129,14 +135,14 @@ The signed response returned after a human participates.
   "version": "string (protocol version)",
   "decision": {
     "selectedOption": "string | null (key of selected option - select type)",
-    "selectedOptions": ["string"] | null (selected keys - multiselect type)",
+    "selectedOptions": ["string (selected option key)"],
     "value": "string | null (user input - input types and freeText)",
-    "timestamp": "string (ISO 8601, when the human decided)"
+    "timestamp": "string (ISO 8601, when the decision was recorded)"
   },
   "resolution": {
     "method": "string (one of: direct, auto-approved, delegated)",
     "endpoint": {
-      "type": "string (e.g. iphone, android, watch, desktop)",
+      "type": "string (device for the direct device proof format)",
       "id": "string (opaque device identifier)"
     },
     "autoApproveRule": "string | null (rule description if auto-approved)",
@@ -146,7 +152,7 @@ The signed response returned after a human participates.
   "signature": {
     "algorithm": "string (ES256 or EdDSA)",
     "value": "string (base64url-encoded)",
-    "keyId": "string (references kid in Resolver's JWKS)"
+    "keyId": "string (enrolled device key ID for a direct device signature)"
   },
   "issuedAt": "string (ISO 8601 timestamp)"
 }
@@ -154,10 +160,11 @@ The signed response returned after a human participates.
 
 ### Required fields
 
-All fields are required except:
-- `resolution.autoApproveRule` - only present when method is `auto-approved`
+Use the decision fields for the request type as described below. The following resolution fields depend on the method.
+
+- `resolution.autoApproveRule` - required for `auto-approved` only. Describe the rule that supplied the answer.
 - `resolution.delegatedTo` - required when method is `delegated`
-- `resolution.delegatedAttestation` - should be present when delegated, for chain verification
+- `resolution.delegatedAttestation` - required for `delegated` so the Requester can check the chain
 
 ### Decision field rules
 
@@ -170,7 +177,9 @@ All fields are required except:
 
 ### Signature
 
-`ParticipationAttestation.signature` is the device signature inside the inner attestation: ES256 over the exact signed bytes described under [Attestation envelope](#attestation-envelope) below, with `keyId` naming the enrolled device key. Only ES256 and EdDSA are permitted for these signature fields; embedded device proof in this version uses ES256 only.
+For direct answers with embedded device proof, `ParticipationAttestation.signature` is the device signature inside the inner attestation. It uses ES256 over the exact signed bytes described under [Attestation envelope](#attestation-envelope) below, with `keyId` naming the enrolled device key. Only ES256 and EdDSA are permitted for these signature fields; embedded device proof in this version uses ES256 only.
+
+In the reference browser walkthrough, the inner signature value is an authentication marker. The Resolver signs the inner attestation. The marker supplies no device signature.
 
 ### Attestation envelope
 
@@ -178,14 +187,14 @@ Status responses carry the stored evidence as an envelope, not a bare attestatio
 
 ```json
 {
-  "innerAttestation": "ParticipationAttestation (device signature inside)",
+  "innerAttestation": "ParticipationAttestation",
   "outerSignature": { "algorithm": "ES256", "keyId": "<Resolver JWKS kid>", "value": "base64url (Resolver signature)" },
   "issuedAt": "string (ISO 8601)",
   "deviceAttestation": "optional DeviceAttestation (see below)"
 }
 ```
 
-- `outerSignature` is the Resolver's signature over the canonical `innerAttestation`. Verify it against the Resolver's JWKS (see [Ceremonies](02-ceremonies.md#verification)). This is the baseline check every reader performs.
+- `outerSignature` is the Resolver's signature over the canonical `innerAttestation`. Verify it against the Resolver's JWKS (see [Ceremonies](02-ceremonies.md#verification)). This is the baseline check every reader performs. The reference implementation serializes the inner model as compact UTF-8 JSON in model property order, omits nulls and escapes supplementary characters as uppercase UTF-16 surrogate pairs. Preserve field order and enum spelling. See the [worked example](examples/device-attestation.json).
 - `selectedOption`, `selectedOptions`, and `value` beside the envelope in a status response are unsigned projections. Never treat them as the outcome; take the answer from the verified inner attestation (and embedded proof, when required).
 
 #### DeviceAttestation (optional embedded device verification)
@@ -214,19 +223,30 @@ The decoded `payload` bytes are the exact UTF-8 JSON the client signed. The obje
 1. Verify `deviceAttestation.outerSignature` over the decoded `signedInner` bytes with the same Resolver key used for the envelope. This endorses the enclosed device public key from enrollment.
 2. Verify `signature` over the decoded `payload` bytes with `publicKeyJwk`.
 3. Require `innerAttestation.signature.keyId`, `signedInner.signature.keyId`, and `publicKeyJwk.kid` to match `resolution.endpoint.id` in both signed copies.
-4. Compare `id`, `requestId`, `version`, `decision` (including `timestamp`), `method`, `endpoint`, and `issuedAt` between the decoded payload and `innerAttestation`. Compare timestamps as instants.
+4. Check that the algorithm and signature bytes inside `innerAttestation.signature` match the device signature inside the decoded `signedInner`.
+5. Compare `id`, `requestId`, `version`, `decision` (including `timestamp`), `method`, `endpoint`, and `issuedAt` between the decoded payload and `innerAttestation`. Compare timestamps as instants.
 
 Reject any mismatch, malformed encoding, or failed check. The Resolver also checks the answer against the pending request's allowed options and validity interval. The requester checks that `requestId` matches its expected request.
 
-A worked example with synthetic keys is [device-attestation.json](examples/device-attestation.json). Presence of `deviceAttestation` proves only that the enrolled device key signed those exact bytes and the Resolver endorsed that key snapshot. It does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the device key can be correlated across recipients. An operation that requires device proof must reject a missing or invalid `deviceAttestation`; an outer-only answer remains acceptable only under an explicit lower-assurance policy and must not be relabelled as device proof.
+A worked example with synthetic keys is [device-attestation.json](examples/device-attestation.json). Check the expected request ID and verify the envelope, the Resolver endorsement and the original device signature. Successful verification establishes that the enrolled device key signed those exact bytes and the Resolver endorsed that key snapshot. It does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the device key can be correlated across recipients. An operation that requires device proof must reject a missing or invalid `deviceAttestation`; an outer-only answer remains acceptable only under an explicit lower-assurance policy and must not be relabelled as device proof.
 
 ### Resolution methods
 
 | Method | Meaning | Required fields |
 |--------|---------|-----------------|
-| `direct` | Human responded on their device | `endpoint` |
+| `direct` | Resolver reports a direct response. Check device evidence separately. | `endpoint` |
 | `auto-approved` | Matched a user-defined auto-approve rule | `endpoint`, `autoApproveRule` |
 | `delegated` | Forwarded to another user | `endpoint`, `delegatedTo`, `delegatedAttestation` |
+
+#### Upgrade automated results
+
+Use `auto-approved` for new results. Earlier .NET versions emitted `autoApproved`. The former Node.js type used `auto_approved`. Treat either historical form as automated if supported. Preserve the signed spelling through storage, status reads and verification. Never retry verification with another spelling. Reject unsupported methods and incomplete evidence.
+
+1. Upgrade readers first, including every Resolver instance that reloads stored envelopes and every Requester that consumes them. Older .NET readers cannot parse `auto-approved`.
+2. If a service both reads and writes these records, pause automated replies during the upgrade. Resume them only when all readers support the new spelling.
+3. Once a new result has been stored, keep the compatible reader in any rollback build. A rollback to the old serializer cannot read that result. If necessary, pause automated replies while restoring compatible readers. Leave stored records unchanged.
+
+The shared device example covers `direct` only. The legacy reference adapter does not reliably carry rule and delegation details. A method label alone cannot satisfy a human-only requirement.
 
 ---
 
@@ -331,7 +351,7 @@ Sent by the Resolver to the Requester's `resolutionCallback` (when the Requester
 
 - The Resolver POSTs this to `https://{appId}{resolutionCallback}` for the owning Requester when a request it owns transitions to `resolved`, `expired`, or `cancelled`.
 - The body carries NO decision, attestation, or personal data. On receipt the Requester fetches the outcome over its authenticated channel (`GET participate_status` / the attestation) and verifies the attestation signature against the JWKS, exactly as in the polling flow. The notification only removes the polling delay; it never becomes a source of truth.
-- `signature` lets the Requester cheaply reject forged notifications before doing any work. It is verified against the Resolver's JWKS (the same keys used for attestations). A Resolver MAY instead use an HMAC established at registration; the field's `algorithm`/`keyId` identify which.
+- `signature` lets the Requester cheaply reject forged notifications before doing any work. It is verified against the Resolver's JWKS (the same keys used for attestations).
 - Delivery is best-effort. The Resolver SHOULD retry with backoff and the Requester MUST NOT depend on it for correctness - polling remains the backstop. Handlers MUST be idempotent: the same `requestId` may be delivered more than once, and may arrive after the Requester already learned the outcome by polling.
 
 ---
@@ -349,7 +369,7 @@ Published by every Resolver at `/.well-known/ohpp/metadata`. This is one of the 
   },
   "endpoints": {
     "participate": "string (URL for submitting requests)",
-    "participate_status": "string (URL for polling/cancelling)",
+    "participate_status": "string (status URL template containing {requestId})",
     "keys": "string (URL to JWKS public keys)",
     "federation": "string | null (URL for forwarded requests, null if unsupported)"
   }
@@ -362,7 +382,7 @@ Published by every Resolver at `/.well-known/ohpp/metadata`. This is one of the 
 - Requesters must perform discovery before any operation
 - Requesters should cache with appropriate TTL
 - `protocolVersion` defines the supported range - Requesters pick a version within it
-- If the desired version falls outside the range: downgrade to max, or fail with a version mismatch error
+- If the desired version falls outside the range, select a [mutually supported version](04-versioning.md#requester-picks-a-version) only when it preserves all required semantics. Otherwise stop with a version mismatch.
 
 ---
 

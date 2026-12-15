@@ -1,5 +1,7 @@
 # Addressability audit (Phase 0.2 of the validation framework)
 
+> Historical snapshot. For current test selection, see the [validation framework](VALIDATION-FRAMEWORK.md) and run `make verify-plan`.
+
 Snapshot 2026-10-22, branch `feat/validation-framework`. This is the finite
 retrofit checklist for P1 (every interactive element carries a stable
 `data-testid` / `Key`). Phase 1 drives each surface to zero gaps.

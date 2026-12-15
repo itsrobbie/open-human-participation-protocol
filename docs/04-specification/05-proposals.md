@@ -45,7 +45,7 @@ Requester                              Resolver
 ### Design principles
 
 - **Doorbell, not payload.** The notification carries only `requestId`, `status`, and optionally `transactionId`. It never carries the decision or attestation. The Requester always fetches and verifies the attestation over its authenticated channel, so the security model is identical to polling. A forged, replayed, or tampered notification can at most cause a redundant status fetch; it can never fabricate an outcome.
-- **Signed.** The notification is signed with the Resolver's JWKS key (or an HMAC secret agreed at registration), and includes the `registrationId`, so a Requester can reject bogus calls cheaply before doing any work.
+- **Signed.** The notification is signed with the Resolver's JWKS key, and includes the `registrationId`, so a Requester can reject bogus calls cheaply before doing any work.
 - **Complements polling; never replaces it.** Webhooks get lost. Delivery is best-effort: the Resolver retries with backoff, and the Requester keeps polling (or a periodic reconcile) as a backstop. A dropped notification self-heals on the next poll.
 - **Idempotent by contract.** The same `requestId` may be delivered more than once, and may arrive after the Requester already learned the outcome by polling. Handlers must treat repeat deliveries as no-ops.
 - **No lifecycle or sequencing change.** Each request stays independent. This proposal does not introduce multi-step, sequential, or conversational requests; any "flow" remains application-level orchestration layered on single request/attestation exchanges. The webhook only shortens the time between "human answered" and "Requester knows."
@@ -104,7 +104,7 @@ Optional fields can be ignored only when ignoring them preserves signed interpre
 
 ### Current .NET state
 
-The .NET Requester SDK ships a local, in-process slice of this design: callers declare an `EvidenceRequirement`, select a method with `ParticipationEvidence.SelectMethod`, and check original evidence with `ParticipationEvidence.Verify`, reading `VerifiedClaims` and `UnverifiedRequiredClaims` from the result. The slice has no HTTP client, transport adapter, default verifier, plugin loader, or persistence, and a legacy resolution supplies zero evidence claims to it. Method cryptography, strict transport, and Resolver integration are later work. The SDK README shows the local calling pattern.
+The .NET Requester SDK ships a local, in-process slice of this design: callers declare an `EvidenceRequirement`, select a method with `ParticipationEvidence.SelectMethod`, and check original evidence with `ParticipationEvidence.Verify`, reading `VerifiedClaims` and `UnverifiedRequiredClaims` from the result. The slice has no HTTP client, transport adapter, default verifier, plugin loader, or persistence, and a legacy resolution supplies zero evidence claims to it. The repository also contains separate [strict cryptography](../../sdks/dotnet/src/OHPP.Protocol.StrictCrypto/) and [isolated lab exercises](../06-getting-started/05-development.md#running-tests). These do not establish a mandatory interoperable evidence profile. The [SDK guide](../../sdks/dotnet/README.md) shows the local calling pattern.
 
 ---
 

@@ -1,5 +1,7 @@
 # Positioning decisions
 
+> Historical research and early positioning. The claims, dates and forecasts below have not been revalidated for publication. For current behaviour and evidence limits use the [specification](../docs/04-specification/README.md) and [FAQ](../docs/06-getting-started/04-faq.md).
+
 Raw reasoning behind OHPP's position on common objections. These will be distilled into public-facing documentation later.
 
 ---

@@ -7,10 +7,12 @@ The Insurance Claims app is the second .NET OHPP requester mock app. It demonstr
 From the repository root:
 
 ```bash
-docker compose up --build
+make check
+make dev
+make urls
 ```
 
-Open <http://localhost:5020>. The demo credentials are `demo` / `demo`.
+Open Insurance Claims at the address printed by `make urls`. Stack 0 uses <http://localhost:5020>. The demo credentials are `demo` / `demo`.
 
 ## Storage and identity
 

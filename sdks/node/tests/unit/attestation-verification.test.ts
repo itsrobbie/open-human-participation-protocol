@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { AttestationVerifier } from '../../src/services/attestation-verifier.js';
 import type { HttpClient } from '../../src/infrastructure/http-client.js';
 import { MetadataDiscovery } from '../../src/infrastructure/metadata-discovery.js';
@@ -195,6 +197,66 @@ describe('AttestationVerification', () => {
     const result = await mismatchVerifier.verify(envelope, 'http://localhost:5050');
     expect(result.valid).toBe(false);
     expect(result.error).toContain('mismatch');
+  });
+});
+
+describe('ResolutionMethod wire spelling', () => {
+  const client = mockHttpClient();
+  const verifier = new AttestationVerifier(client, new MetadataDiscovery(client, 60_000));
+  it('keeps new methods canonical and exposes historical methods on received attestations', () => {
+    // Vitest transpiles tests without checking their TypeScript types.
+    const entry = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
+    const program = ts.createProgram([entry], {
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      noLib: true,
+      types: [],
+    });
+    const checker = program.getTypeChecker();
+    const module = checker.getSymbolAtLocation(program.getSourceFile(entry)!);
+    const exports = checker.getExportsOfModule(module!);
+    const declaredType = (name: string) =>
+      checker.getDeclaredTypeOfSymbol(checker.getAliasedSymbol(exports.find(symbol => symbol.name === name)!));
+    const literalValues = (type: ts.Type) =>
+      (type.isUnion() ? type.types : [type])
+        .map(member => member.isStringLiteral() ? member.value : undefined)
+        .sort();
+
+    expect(literalValues(declaredType('ResolutionMethod'))).toEqual(['auto-approved', 'delegated', 'direct']);
+
+    const propertyType = (type: ts.Type, name: string) =>
+      checker.getTypeOfSymbol(checker.getPropertyOfType(type, name)!);
+    const resolution = propertyType(declaredType('ParticipationAttestation'), 'resolution');
+    expect(literalValues(propertyType(resolution, 'method'))).toEqual([
+      'auto-approved', 'autoApproved', 'auto_approved', 'delegated', 'direct',
+    ]);
+  });
+
+  function withMethod(method: ParticipationAttestation['resolution']['method']): ParticipationAttestation {
+    return {
+      ...makeInnerAttestation(),
+      resolution: { method, endpoint: { type: 'device', id: 'dev-1' }, autoApproveRule: 'test-rule' },
+    };
+  }
+
+  it('verifyAttestation_canonicalAutoApproved_returnsValid', async () => {
+    const inner = withMethod('auto-approved');
+    const envelope = makeEnvelope(inner, signPayload(JSON.stringify(inner)));
+    expect((await verifier.verify(envelope, 'http://localhost:5050')).valid).toBe(true);
+  });
+
+  it.each(['autoApproved', 'auto_approved'] as const)('verifies the historical spelling %s as received', async (method) => {
+    const inner = withMethod(method);
+    const envelope = makeEnvelope(inner, signPayload(JSON.stringify(inner)));
+    expect((await verifier.verify(envelope, 'http://localhost:5050')).valid).toBe(true);
+    expect(envelope.innerAttestation.resolution.method).toBe(method);
+  });
+
+  it('verifyAttestation_historicalSpellingWithCanonicalSignature_returnsInvalid', async () => {
+    const inner = withMethod('autoApproved');
+    const canonicalSig = signPayload(JSON.stringify(withMethod('auto-approved')));
+    const envelope = makeEnvelope(inner, canonicalSig);
+    expect((await verifier.verify(envelope, 'http://localhost:5050')).valid).toBe(false);
+    expect(envelope.innerAttestation.resolution.method).toBe('autoApproved');
   });
 });
 

@@ -34,12 +34,12 @@ export
 help: ## Show the getting-started guide and common commands
 	@printf '\n'
 	@printf '  \033[1;38;5;99m▊▊\033[0m  \033[1mOpen Human Participation Protocol\033[0m — dev environment\n'
-	@printf '      The layer that proves a human really participated.\n'
+	@printf '      Ask for input and check a signed response.\n'
 	@printf '\n'
 	@printf '  \033[1mGET STARTED (first time)\033[0m\n'
 	@printf '    \033[36m1.\033[0m make check        \033[2m# check you have Docker + the tools installed\033[0m\n'
 	@printf '    \033[36m2.\033[0m make dev          \033[2m# build + start everything (first run ~3-5 min)\033[0m\n'
-	@printf '    \033[36m3.\033[0m open the front door it prints:  \033[1;36mhttp://localhost:8888\033[0m\n'
+	@printf '    \033[36m3.\033[0m list the stack addresses:   \033[1;36mmake urls\033[0m\n'
 	@printf '\n'
 	@printf '  \033[1mEVERYDAY\033[0m\n'
 	@printf '    make dev              \033[2mStart the full dev stack (prints the front-door URL)\033[0m\n'
@@ -111,7 +111,7 @@ check: ## Check the tools you need are installed (run this first)
 	fi; \
 	printf '\n'; \
 	if [ "$$ok" = "1" ]; then \
-	  printf '  \033[32mAll set.\033[0m Next:  \033[1mmake dev\033[0m  then open  \033[1;36mhttp://localhost:8888\033[0m\n\n'; \
+	  printf '  \033[32mAll set.\033[0m Next:  \033[1mmake dev\033[0m  then list addresses with  \033[1;36mmake urls\033[0m\n\n'; \
 	else \
 	  printf '  \033[33mSome prerequisites are missing.\033[0m Install the items marked ✗ above, then re-run  \033[1mmake check\033[0m\n\n'; \
 	  exit 1; \
@@ -277,7 +277,7 @@ verify-analytics: ## Reviewable live check: emit an event to Umami and confirm i
 
 verify-landing: ## Reviewable check: the landing front door is served with the logo + all groups + key links (run 'make dev' first)
 	./platform/landing/verify-landing.sh
-	@echo "✓ Landing verified: the front door at http://localhost:8888 maps the whole demo."
+	@echo "✓ OHPP World contains the expected links."
 
 verify-flutter-telemetry: ## Reviewable live check: the Flutter app's real telemetry exports a span that lands in Tempo as ohpp.client (run 'make dev' first)
 	./platform/client-app/verify-flutter-telemetry.sh

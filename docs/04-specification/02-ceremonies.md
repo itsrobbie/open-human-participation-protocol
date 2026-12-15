@@ -45,7 +45,7 @@ Requester                     Client App                    Resolver
 
 **Step 6** - The Requester now knows the Resolver URL for the first time. It fetches `/.well-known/ohpp/metadata` to discover all endpoints.
 
-**Step 7** - The Requester stores three values for this user: `resolverBaseUrl`, `userId`, `accessToken`. Registration is complete.
+**Step 7** - The Requester stores the provider binding for this account, including `resolverBaseUrl`, `userId`, `accessToken` and `registrationId`. Registration is complete.
 
 ### Error handling
 
@@ -54,7 +54,7 @@ Requester                     Client App                    Resolver
 | Challenge expired | Resolver rejects. No callback sent. |
 | App-metadata unreachable | Resolver rejects registration (cannot verify Requester). |
 | App-metadata `appId` doesn't match serving domain | Resolver rejects (possible spoofing). |
-| Callback endpoint unreachable | Resolver retries (implementer defines retry policy). |
+| Callback endpoint unreachable | Registration fails. The reference implementation preserves the previous registration. Retry policy is implementation-specific. |
 | User already registered with this app | Return existing registration or error (implementer choice). |
 
 ### Security properties
@@ -114,7 +114,7 @@ Requester                         Resolver                      Attester (Client
 
 **Step 6** - For new direct device answers, the Client App builds a JSON object with `id` (new UUID v4), `requestId`, `version` (`"1.0"`), `decision` (`timestamp` and only the applicable `selectedOption`, `selectedOptions`, or `value` field), `resolution` (`method: "direct"`, `endpoint: { type: "device", id }` using the real registered device identifier), and `issuedAt` (the same UTC instant as `decision.timestamp`). The object omits the signature field. The Client App signs its exact UTF-8 bytes with the enrolled device key (ES256) and submits the object to the Resolver as the existing `attestationPayload` string together with the separate `deviceSignature` and `requestId`. Older payloads that contain only a decision field are the legacy form: the Resolver binds the actual pending request id into its representation without claiming device-signed context, and no signature over reconstructed bytes is claimed for them. The Resolver checks the registered key, the authenticated device and user, the submitted request/owner, direct method, times within the request lifetime, and that the typed answer uses allowed option keys or a `value`.
 
-The reference Resolver allows a device clock at most 30 seconds ahead of its own clock. The signed time must still fall between request creation and expiry. If a slow device clock places a fresh answer before creation, synchronise the clock and answer again while the request remains open.
+The reference Resolver uses its stored acceptance time as the lower bound for device answers. It allows a device clock at most 30 seconds ahead of its own clock. The signed time must still fall between request creation and expiry. If a slow device clock places a fresh answer before creation, synchronise the clock and answer again while the request remains open.
 
 **Step 7** - The Resolver countersigns and stores the existing envelope (`innerAttestation`, `outerSignature`, `issuedAt`). For a new direct device answer the inner attestation carries the same `id`, `requestId`, `version`, `decision`, `method`/`endpoint`, and `issuedAt`, plus the device signature block. When embedded proof is supplied, the Resolver also stores the optional sibling `deviceAttestation`, in which it signs the device public-key snapshot taken from authenticated enrollment. The Requester then reads the envelope via status polling (Step 8); any resolution notification is only a prompt to poll.
 
@@ -135,6 +135,8 @@ POST {resolverBaseUrl}/api/participate/{requestId}/cancel    (Bearer token requi
 - `cancelled` - Requester cancelled the request
 
 To cancel a pending request, `POST` the cancel URL derived from the discovered status template by replacing the final `status` segment with `cancel`, with the same Bearer token. Always use the discovered URLs rather than assuming this layout.
+
+The supplied clients resolve advertised paths against the selected Resolver origin. They derive the cancel URL from the status path. A server configured with an unrelated cancel path needs another agreement with those clients.
 
 Polling is the baseline, always-available mechanism. It is simple and requires nothing of the Requester beyond a periodic `GET`, but it trades latency (the poll interval) for that simplicity, and it means a Requester that is not actively polling learns about a resolution late or not at all.
 
@@ -161,7 +163,7 @@ Requester                              Resolver
 Design principles:
 
 - **Doorbell, not payload.** The notification carries only `requestId` + `status` (+ optional `transactionId`), never the decision or attestation. The Requester still fetches and verifies the attestation exactly as in the polling flow, so a forged or replayed notification can, at worst, trigger a redundant status fetch - never a forged outcome.
-- **Signed.** The notification is signed (Resolver JWKS, or an HMAC agreed at registration) so the Requester can reject bogus calls cheaply.
+- **Signed.** The notification is signed with a Resolver signing key so the Requester can reject bogus calls cheaply.
 - **Complements polling, does not replace it.** Delivery is best-effort: the Resolver retries with backoff, and the Requester keeps polling (or a periodic reconcile) as a backstop so a dropped notification self-heals. Handlers must be idempotent.
 - **Backward compatible.** The callback is optional. A Resolver that does not implement it, or a Requester that does not publish one, behaves exactly as 1.0 (poll-only). This qualifies as a MINOR version change (new optional field + new optional message); see [Versioning](04-versioning.md).
 
@@ -169,16 +171,17 @@ This does not change the request lifecycle or add a multi-step/sequential constr
 
 ### Error handling
 
-| Condition | HTTP Response |
-|-----------|--------------|
-| App not registered for user | 403 Forbidden |
-| Invalid request schema | 400 Bad Request |
-| Request already expired at submission | 400 Bad Request |
-| User has no registered devices | 503 Service Unavailable |
-| Bearer token invalid or missing | 401 Unauthorized |
-| Token/userId mismatch | 401 Unauthorized |
+The reference implementation distinguishes parsing from request validation. Examples of intake responses follow.
 
----
+| Condition | HTTP response |
+| --- | --- |
+| Malformed JSON or mixed object and wrapper | 400 Bad Request |
+| Missing or invalid bearer token | 401 Unauthorized |
+| User reference differs from the registration | 400 Bad Request |
+| Duplicate request UUID | 409 Conflict |
+| Invalid request fields or already expired | 422 Unprocessable Entity |
+
+The reference Resolver can store a pending request before a device is enrolled. Acceptance of a request does not establish delivery.
 
 ## Verification
 
@@ -213,7 +216,7 @@ Neither result proves the identity of the human (identity verification is the pr
 
 ### What the current .NET checks establish
 
-The current .NET Requester SDK checks one link in this chain. `VerifyAttestationAsync` fetches the Resolver JWKS, finds the key by `keyId`, and verifies the outer ES256 signature over the SDK's reserialised inner attestation. A pass establishes that the outer signature is valid for that reserialised model under a published Resolver key. It does not, by itself, establish the inner device signature over the original bytes, the human's identity or comprehension, or any evidence claim. Applications still check current authority before acting.
+The .NET Requester SDK's `VerifyAttestationAsync` checks the outer ES256 signature against a published Resolver key and verifies embedded device evidence when supplied. It can pass when that evidence is absent. For direct device evidence, use `VerifyDirectDeviceAttestationAsync` with the expected request ID. Check the original request and policy before acting.
 
 The baseline status answer fields (`selectedOption`, `selectedOptions`, `value`) are status projections the SDK returns alongside the attestation envelope. They are separate from the exact signed inner decision even after the outer signature verifies: the outer check covers the reserialised inner model, while the status fields come from the Resolver's status response, not from the signed bytes. A status field alone is a hint that the Resolver reports a resolution. Treat the signed inner decision as the outcome only after the attestation check above, under your own acceptance rules, and do not read a status projection as a substitute for it. Verification of a signature and acceptance of a decision stay separate decisions: a verified attestation still needs the application's own checks, and an application may decline an outcome even when the signature verifies.
 
@@ -221,13 +224,11 @@ A separate in-process evidence API in the .NET Requester SDK lets a caller decla
 
 ### Offline verification
 
-If a verifier has previously fetched and cached the JWKS, verification is fully offline. No network calls needed. This makes attestations useful in disconnected environments, legal proceedings, and long-term audit trails.
-
----
+Retain the original signed envelope, the trusted keys applicable at the time and the request context. A verifier with these inputs can check the signatures offline. The ordinary SDK calls can fetch keys over the network. A cached key alone says nothing about current trust status.
 
 ## Federation (cross-provider delegation)
 
-Allows a Resolver to forward a request to another Resolver when a user has delegation rules configured. The mechanism works automatically because both Resolvers speak the same protocol.
+This optional design describes forwarding between compatible Resolvers. Both parties need to support forwarding and the relevant delegation policy. The local substitution walkthrough demonstrates relinking, not federation.
 
 ### Sequence
 

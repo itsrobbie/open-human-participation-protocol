@@ -1,6 +1,6 @@
 # CLI attester simulator
 
-This command-line program is a development simulator for the OHPP Attester role. It is not the full Client App planned for iOS and Android. It exists to exercise device registration, Resolver delivery, human response collection, ES256 signing, and attestation submission without a mobile build.
+This command-line program is a development simulator for the OHPP Attester role. For mobile interaction see the [Flutter client](../../platform/client-app/README.md). It exists to exercise device registration, Resolver delivery, human response collection, ES256 signing, and attestation submission without a mobile build.
 
 ## Run it
 
@@ -13,7 +13,7 @@ make cli
 On the first run, enter:
 
 - Device token: the token shown after device registration in Portal
-- Resolver URL: `http://resolver:8080`
+- Resolver URL: `https://resolver:8443`
 
 Use the Docker-internal Resolver URL because the simulator runs in a container. The host URL `http://localhost:5050` points back to the simulator container and will not reach the Resolver.
 
@@ -33,4 +33,4 @@ This deletes only `/root/.ohpp/cli-config.json` from the CLI configuration volum
 
 ## Limits
 
-The simulator is terminal-only and is intended for development. It does not provide mobile secure storage, push notifications, biometric confirmation, rich request rendering, or production device lifecycle behavior. Those belong to the planned Client App.
+The simulator is terminal-only and is intended for development. It does not provide mobile secure storage, push notifications, biometric confirmation, rich request rendering, or production device lifecycle behavior.

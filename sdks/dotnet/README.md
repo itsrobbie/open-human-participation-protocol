@@ -1,12 +1,19 @@
 # OHPP .NET SDKs
 
-Three packages for integrating with the Open Human Participation Protocol:
+Use these .NET 8 projects from the checkout. Start with the [Requester guide](../../docs/06-getting-started/02-integrate-requester.md) for the complete exchange.
 
-| Package | Purpose | NuGet |
-|---------|---------|-------|
-| **OHPP.Protocol** | Shared protocol models, serialisation, validation | — |
-| **OHPP.Sdk** | Requester SDK — for apps that want to request human participation | — |
-| **OHPP.Sdk.Server** | Resolver SDK — for building OHPP Participation Services | — |
+| Project | Purpose |
+| --- | --- |
+| [OHPP.Protocol](src/OHPP.Protocol/) | Shared messages, serialization and validation |
+| [OHPP.Sdk](src/OHPP.Sdk/) | Requester operations and verification |
+| [OHPP.Sdk.Server](src/OHPP.Sdk.Server/) | Resolver endpoints |
+| [OHPP.Protocol.StrictCrypto](src/OHPP.Protocol.StrictCrypto/) | Separate cryptography for the opt-in strict implementation |
+
+For a direct response that requires device proof, use `VerifyDirectDeviceAttestationAsync` with the expected request ID. Keep the original request and policy alongside the result.
+
+[Upgrade readers before writers](../../docs/04-specification/01-message-schemas.md#upgrade-automated-results). Keep the compatible reader on rollback once new results exist. Older .NET readers cannot parse `auto-approved`.
+
+New automated results use `ResolutionMethod.AutoApproved` (`auto-approved`). Historical `autoApproved` results now read as `ResolutionMethod.LegacyAutoApproved` to preserve their signed spelling. Treat both as automated. For a direct-only action, require `ResolutionMethod.Direct` and the necessary evidence.
 
 ## OHPP.Sdk (Requester)
 
@@ -26,27 +33,38 @@ builder.Services.AddOhppRequester(options =>
 });
 ```
 
+Provide an `IRegistrationStore` and map the callback route to `CallbackHandler`. See the [Insurance service wiring](../../demo/mock-apps/dotnet/insurance-claims/src/InsuranceClaims.Presentation/Program.cs) and the [registration checks your application owns](../../docs/06-getting-started/02-integrate-requester.md#step-3-accept-registration-callbacks).
+
 ### Usage
 
+This example shows one status read for an operation that requires a direct device signature. Use `OHPP.Protocol` and `OHPP.Sdk` in an async method. Supply the registered user ID, Resolver URL and access token from your store. Save the original request before sending it.
+
 ```csharp
-// Build a participation request
 var request = new ParticipationRequestBuilder()
     .ForUser(userId)
     .FromApp("your-app.example.com")
-    .WithSummary("Approve £500 transfer")
-    .WithDescription("Transfer **£500** to **John Smith**")
+    .WithSummary("When would you like to collect your order?")
     .OfType(RequestType.Select)
-    .AddOption("approve", "Approve")
-    .AddOption("deny", "Deny")
+    .AddOption("now", "As soon as possible")
+    .AddOption("later", "Choose a later time")
     .ExpiresIn(TimeSpan.FromMinutes(5))
     .Build();
 
-// Send to the Resolver
 var result = await requesterClient.SendRequestAsync(request, resolverUrl, accessToken);
+if (!result.Success || result.RequestId != request.Id) return;
 
-// Poll for the user's decision
-var status = await requesterClient.GetStatusAsync(result.RequestId, resolverUrl, accessToken);
+var status = await requesterClient.GetStatusAsync(request.Id, resolverUrl, accessToken);
+if (!status.Success || status.Status != RequestStatus.Resolved ||
+    status.Attestation is not { } envelope) return;
+
+var proof = await requesterClient.VerifyDirectDeviceAttestationAsync(
+    envelope, request.Id, resolverUrl);
+if (!proof.Valid) return;
+
+var decision = envelope.InnerAttestation.Decision;
 ```
+
+If pending, schedule another status read for the same ID up to expiry. Send the request only once. Before acting, check the signed choice against the original options, the expiry and your own policy.
 
 ### Local evidence API (in-process only)
 

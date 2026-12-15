@@ -1,105 +1,31 @@
-# Protocol roles
+# Who does what?
+
+Consider an insurer asking a policyholder to choose the next step on a claim. Three roles share the work. One organisation may operate several roles, or independent organisations can implement them.
 
 ## Requester
 
-**What it is**: Any application that needs human participation for certain actions.
+The insurer owns the claim, customer account and decision policy. It publishes its app metadata and generates a challenge for the person linking the account. Once linked, it can send a question with labelled choices.
 
-**Examples**: A pizza ordering app, an online bank, a holiday booking site, an HR system, a smart home controller.
-
-**What it does**:
-- Generates registration challenges and presents them as `ohpp://` links
-- Serves app metadata at `/.well-known/ohpp/app-metadata` (name, icon, callback path)
-- Sends participation requests to the user's Resolver (with Bearer token auth)
-- Receives signed attestations and verifies them
-- Decides what to do based on the attestation (proceed, deny, retry)
-
-**What it doesn't do**:
-- Doesn't know which device the user has
-- Doesn't know which participation provider the user chose
-- Doesn't know how the participation was collected (biometrics, PIN, etc.)
-- Doesn't communicate directly with the user's device
-
-**Identity**: Domain-based `appId` (e.g., `pizza.example.com`). Globally unique, verifiable.
-
----
+When the response arrives, the insurer checks the request ID, signatures, method, timing and answer against the original question. It decides whether to ask for more information and records the result once. Its own application handles retries, permissions and business rules.
 
 ## Resolver
 
-**What it is**: A participation service that routes requests to users and returns attestations. The "email server" of OHPP.
+The person's participation provider establishes the link with the insurer, authenticates requests, routes them and publishes signed results. It advertises its endpoints and verification keys. The provider can choose how to deliver a question to its clients. The reference implementation uses provider APIs for device registration, the inbox and signed submissions.
 
-**Examples**: A company like "ParticipateHQ" or "HumanCheck" running a participation service. Or a self-hosted instance within an enterprise.
-
-**What it does**:
-- Serves discovery metadata at `/.well-known/ohpp/metadata` (endpoints, version)
-- Handles registration (fetches Requester's app-metadata, issues tokens, calls back)
-- Receives participation requests from Requesters
-- Routes requests to the user's registered devices
-- Returns signed attestations to Requesters
-- Publishes public keys (JWKS) for attestation verification
-- Optionally supports federation (forwarding to other Resolvers)
-
-**What it doesn't do**:
-- Doesn't define which actions require participation (that's the Requester's decision)
-- Doesn't interpret or modify participation requests
-- Doesn't know the business logic behind the request
-
-**The Resolver ↔ Attester interface is internal to the provider.** The protocol standardises the Requester ↔ Resolver interface only.
-
----
+A Resolver can report that a person answered directly, a rule ran or a delegate answered. A Requester may accept only some methods. Recording the method is essential to distinguishing those outcomes.
 
 ## Attester
 
-**What it is**: The endpoint (typically a phone app) that presents requests to the human and produces signed attestations.
+In the direct phone flow, the client presents the question and choices, collects the answer and signs a response with the enrolled key. For the insurer, it might display “Request more information”. For a shop, the same controls might display “Collect tomorrow”. The app needs the input type and options. It needs no claim or order model.
 
-**Examples**: A Flutter app on the user's phone, a companion app on a smartwatch, a desktop notification system.
+## Where implementations meet
 
-**What it does**:
-- Registers with a Resolver (user's chosen provider)
-- Receives participation requests from the Resolver
-- Presents requests to the human (summary, description, options)
-- Verifies the human is present (biometrics, PIN - provider's choice)
-- Signs attestations with a private key stored in the device's secure enclave
-- Returns signed attestations to the Resolver
-- Shows participation history
+| Connection | Shared agreement |
+| --- | --- |
+| Requester and Resolver | [Public registration and participation ceremonies](../04-specification/02-ceremonies.md) |
+| Resolver and Attester | Provider-specific enrollment, delivery and submission mechanisms |
+| Requester and its own systems | Local policy, account authorization, record keeping and business action |
 
-**What it doesn't do**:
-- Doesn't communicate directly with Requesters
-- Doesn't decide what actions require participation
-- Doesn't validate business logic
+To support a new customer, use the public messages. To support a new provider in a client, confirm transport compatibility. To change providers, expect to link accounts again.
 
----
-
-## How they interact
-
-```
-Requester ──────── PROTOCOL BOUNDARY ────────── Resolver ······ (internal) ······ Attester
-                                                                                      │
-           ← Bearer token + ParticipationRequest →                                    │
-                                                         ← push/deliver request →     │
-                                                                                      │
-                                                                              Human participates
-                                                                                      │
-                                                         ← signed attestation →       │
-           ← ParticipationAttestation →                                               │
-```
-
-The protocol boundary is between Requester and Resolver. Everything between Resolver and Attester is internal to the participation service provider.
-
----
-
-## Provider flexibility
-
-A participation service provider typically builds both the Resolver and the Attester app together (like Gmail builds both the mail server and the Gmail app). But:
-
-- A user could use one provider's Resolver with a different Attester (if providers support it)
-- Multiple Attesters can register with one Resolver (phone + watch + tablet)
-- A Resolver can forward to another Resolver (cross-provider delegation)
-
-The user picks their provider. The Requester doesn't care which one. That's interoperability.
-
----
-
-## Next
-
-- [How It Works →](03-how-it-works.md)
-- [Analogies →](04-analogies.md)
+[Follow the exchange](03-how-it-works.md) · [Compare the roles with email](04-analogies.md)

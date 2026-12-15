@@ -1,7 +1,9 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using OHPP.Protocol;
 using OHPP.Protocol.Models;
@@ -611,6 +613,145 @@ public sealed class OhppRequesterClientTests
 
         result.Valid.Should().BeFalse();
         result.Error.Should().Contain("JWKS");
+    }
+
+    [Theory]
+    [InlineData("auto-approved", ResolutionMethod.AutoApproved)]
+    [InlineData("autoApproved", ResolutionMethod.LegacyAutoApproved)]
+    public async Task GetStatus_AutomatedMethod_RoundTripsAndVerifies(string wireMethod, ResolutionMethod expectedMethod)
+    {
+        var inner = HistoricalInner(expectedMethod);
+        var signed = SignHistorical(inner, wireMethod);
+        var envelopeJson = OhppJsonSerialiser.Serialise(signed.Envelope);
+        envelopeJson.Should().Contain($"\"method\":\"{wireMethod}\"");
+        var statusJson = "{\"status\":\"resolved\",\"attestation\":" + envelopeJson + "}";
+        var client = HistoricalClient(
+            signed.JwksJson,
+            [("/api/participate/req-hist-1/status", statusJson)]);
+
+        var status = await client.GetStatusAsync("req-hist-1", ResolverBaseUrl, "app-token");
+
+        status.Success.Should().BeTrue();
+        status.Attestation.Should().NotBeNull();
+        status.Attestation!.InnerAttestation.Resolution.Method.Should().Be(expectedMethod);
+        var roundTrippedJson = OhppJsonSerialiser.Serialise(status.Attestation);
+        roundTrippedJson.Should().Be(envelopeJson);
+        var roundTripped = OhppJsonSerialiser.Deserialise<AttestationEnvelope>(roundTrippedJson);
+
+        var result = await client.VerifyAttestationAsync(roundTripped!, ResolverBaseUrl);
+        result.Valid.Should().BeTrue();
+        result.Error.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task VerifyAttestation_HistoricalSpellingWithCanonicalSignature_ReturnsFalseWithoutRewritingStoredRecord()
+    {
+        // The stored record keeps the historical spelling; a signature made
+        // over the canonical spelling must not validate it. No alias retry,
+        // no rewrite of the stored record to make it pass.
+        var inner = HistoricalInner(ResolutionMethod.LegacyAutoApproved);
+        var signed = SignHistorical(inner, "auto-approved");
+        var storedJson = OhppJsonSerialiser.Serialise(signed.Envelope);
+        storedJson.Should().Contain("\"method\":\"autoApproved\"");
+        var client = HistoricalClient(signed.JwksJson);
+
+        var result = await client.VerifyAttestationAsync(signed.Envelope, ResolverBaseUrl);
+
+        result.Valid.Should().BeFalse();
+        OhppJsonSerialiser.Serialise(signed.Envelope).Should().Be(storedJson);
+        signed.Envelope.InnerAttestation.Resolution.Method
+            .Should().Be(ResolutionMethod.LegacyAutoApproved);
+    }
+
+    private sealed record HistoricalSignedResult(AttestationEnvelope Envelope, string JwksJson);
+
+    private static ParticipationAttestation HistoricalInner(ResolutionMethod method) => new()
+    {
+        Id = "att-hist-1",
+        RequestId = "req-hist-1",
+        Version = "1.0",
+        Decision = new DecisionInfo
+        {
+            SelectedOption = "confirm",
+            Timestamp = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+        },
+        Resolution = new ResolutionInfo
+        {
+            Method = method,
+            Endpoint = new EndpointInfo { Type = "device", Id = "dev-hist-1" },
+            AutoApproveRule = "test-rule"
+        },
+        Signature = new SignatureInfo
+        {
+            Algorithm = SignatureAlgorithm.ES256,
+            Value = "device-sig-placeholder",
+            KeyId = "device-key-hist"
+        },
+        IssuedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+    };
+
+    // Signs the inner attestation exactly as a resolver producing the given
+    // wire spelling of resolution.method would: canonical bytes with the
+    // method value set literally, independent of the serializer under test.
+    private static HistoricalSignedResult SignHistorical(ParticipationAttestation inner, string wireMethod)
+    {
+        var canonical = CanonicalWithWireMethod(inner, wireMethod);
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var parameters = ecdsa.ExportParameters(false);
+        var signatureBytes = ecdsa.SignData(Encoding.UTF8.GetBytes(canonical), HashAlgorithmName.SHA256);
+        var envelope = new AttestationEnvelope
+        {
+            InnerAttestation = inner,
+            OuterSignature = new SignatureInfo
+            {
+                Algorithm = SignatureAlgorithm.ES256,
+                Value = Base64UrlEncode(signatureBytes),
+                KeyId = "test-key-hist"
+            },
+            IssuedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+        };
+        var jwks = new JwkSet
+        {
+            Keys = new[]
+            {
+                new Jwk
+                {
+                    Kty = "EC",
+                    Kid = "test-key-hist",
+                    Alg = "ES256",
+                    Use = "sig",
+                    Crv = "P-256",
+                    X = Base64UrlEncode(parameters.Q.X!),
+                    Y = Base64UrlEncode(parameters.Q.Y!)
+                }
+            }
+        };
+        return new HistoricalSignedResult(envelope, OhppJsonSerialiser.Serialise(jwks));
+    }
+
+    private static string CanonicalWithWireMethod(ParticipationAttestation inner, string wireMethod)
+    {
+        var canonical = OhppJsonSerialiser.SerialiseCanonical(inner);
+        var node = JsonNode.Parse(canonical)!.AsObject();
+        node["resolution"]!.AsObject()["method"] = wireMethod;
+        return node.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    private static OhppRequesterClient HistoricalClient(
+        string jwksJson,
+        IReadOnlyList<(string Path, string Body)>? extraResponses = null)
+    {
+        var responses = new Dictionary<string, (string body, HttpStatusCode status)>
+        {
+            ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
+            ["/.well-known/ohpp/keys"] = (jwksJson, HttpStatusCode.OK)
+        };
+        if (extraResponses is not null)
+        {
+            foreach (var (path, body) in extraResponses)
+                responses[path] = (body, HttpStatusCode.OK);
+        }
+        return CreateClient(responses);
     }
 
     private static string Base64UrlEncode(byte[] bytes) =>

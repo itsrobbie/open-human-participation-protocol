@@ -2,6 +2,8 @@
 
 ## Version format
 
+Examples using versions beyond 1.0 illustrate negotiation. The reference system uses 1.0. The builders use defaults or configuration, and checking that a version field exists does not enforce the full range rules below. Check compatibility before exchanging messages.
+
 Protocol versions follow MAJOR.MINOR format (e.g., `1.0`, `1.2`, `2.0`).
 
 ---
@@ -10,7 +12,7 @@ Protocol versions follow MAJOR.MINOR format (e.g., `1.0`, `1.2`, `2.0`).
 
 **MAJOR** (breaking): New ceremony steps, removed fields, changed semantics, altered security model. Existing clients cannot operate without code changes.
 
-**MINOR** (compatible): New optional fields, new input types, new resolution methods. Existing clients continue to work - they just ignore what they don't recognise.
+**MINOR** (compatible): New optional fields, new input types, new resolution methods. Existing peers can keep using the previously agreed feature set.
 
 ---
 
@@ -37,7 +39,7 @@ The Requester includes a `version` field in every ParticipationRequest. It must 
 
 If the Requester wants to use 1.2 features and the Resolver supports 1.0-1.3: use version 1.2.
 
-If the Requester wants to use 2.0 features and the Resolver supports 1.0-1.3: the Requester must either fall back to 1.3, or fail with a clear error.
+If the Requester wants to use 2.0 features and the Resolver supports 1.0-1.3: choose a mutually supported version only if it preserves all required semantics. Otherwise stop with a version mismatch.
 
 ### Resolver validates
 
@@ -49,14 +51,11 @@ The Resolver checks the `version` field. If it falls outside the supported range
 
 ### Minor version differences
 
-For baseline behaviour, both sides ignore unknown fields when ignoring them preserves the signed interpretation and the permission being checked. If a Requester sends a 1.2 request to a 1.0 Resolver, the 1.0 Resolver processes the fields it knows and ignores the rest. If a 1.0 Requester receives an attestation with fields from 1.2, it ignores what it doesn't recognise.
+Select a version both peers support. A Resolver advertising only 1.0 cannot accept a 1.2 request under these rules.
 
-An optional field can be ignored only when that preserves signed interpretation and permission. If a field carries critical semantics, such as a requirement the sender depends on for safety, ignoring it changes what was signed or what is permitted, so ignore-unknown does not apply. A future critical field needs refusal on an unknown-field boundary that old peers cannot complete, not a 1.x field, an ignorable header, or a version bump alone. See [Proposals: evidence requirements and strict transport](05-proposals.md#evidence-requirements-and-strict-transport-future-work).
+Within an agreed version, a reader can ignore an unfamiliar optional field only when doing so preserves the signed meaning and what the Requester permits. For example, omitting a display hint may leave all choices intact. Omitting a requirement for a particular kind of evidence could change whether the service is allowed to act.
 
-This means, for baseline fields:
-- New optional fields on ParticipationRequest are safe to add in minor versions
-- New optional fields on ParticipationAttestation are safe to add in minor versions
-- Older clients won't break, they just won't use the new fields
+A future critical requirement needs a mechanism that prevents an unaware peer from completing the exchange. An optional field, an ignorable header or a version number alone cannot meet that requirement. See the [evidence and transport proposals](05-proposals.md#evidence-requirements-and-strict-transport-future-work).
 
 ### Major version differences
 
@@ -106,7 +105,7 @@ The fallback does not extend to critical semantics. If seeing the request as pla
 
 For OHPP 1.0:
 - All types defined in this spec (`select`, `multiselect`, `text`, `number`, `date`, `datetime`, `signature`) are part of 1.0
-- Future minor versions (1.1, 1.2) will add new optional fields and types
+- A future minor release could add optional fields and types
 - Major version 2.0 will only happen if the ceremony structure or security model needs breaking changes
 
 ---

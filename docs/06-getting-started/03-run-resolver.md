@@ -32,13 +32,9 @@ For most Requesters (apps integrating OHPP), you don't need to run a Resolver. Y
 3. **Attestation relay**: Receive signed attestations from Client Apps, return them to Requesters
 4. **Key publication**: Serve JWKS with current signing keys, support rotation
 
-### Optional capabilities
+### Optional capabilities and proposals
 
-- **Federation**: Accept forwarded requests from other Resolvers (set `endpoints.federation` in metadata)
-- **Webhooks**: Push attestations to Requesters instead of requiring them to poll
-- **Multiple devices**: Route to multiple registered Attesters per user
-
----
+The provider chooses how to route to one or more compatible devices. The federation design describes forwarding between providers. [Resolution notifications](../04-specification/05-proposals.md) are proposed wake-up signals to poll. Neither is required to try the reference flow. Keep the status path as the source of the signed result.
 
 ## ServiceMetadata format
 
@@ -53,8 +49,8 @@ Your `/.well-known/ohpp/metadata` endpoint must return:
   },
   "endpoints": {
     "participate": "https://resolver.example.com/api/participate",
-    "participate_status": "https://resolver.example.com/api/participate/status",
-    "keys": "https://resolver.example.com/.well-known/jwks.json",
+    "participate_status": "https://resolver.example.com/api/participate/{requestId}/status",
+    "keys": "https://resolver.example.com/.well-known/ohpp/keys",
     "federation": null
   }
 }
@@ -81,7 +77,7 @@ For every incoming participation request:
 5. Verify app is registered for this user
 6. Apply rate limits
 
-Reject with appropriate HTTP status codes (401, 400, 403, 429).
+See [intake errors](../04-specification/02-ceremonies.md#participation) for the reference status codes.
 
 ### TLS
 
@@ -93,7 +89,7 @@ All endpoints must be served over HTTPS. During registration, the Resolver fetch
 
 ### Generate signing keys
 
-Generate an EC (P-256) or Ed25519 keypair. The private key signs attestations. The public key goes in your JWKS.
+The reference Resolver signs with ES256 using a P-256 key. Check reader support before selecting a different permitted algorithm. The private key signs attestations. The public key goes in your JWKS.
 
 ### JWKS format
 
@@ -136,7 +132,7 @@ The protocol does not define how a Resolver talks to its Client Apps. This is yo
 | WebSocket | Real-time, bidirectional | Requires persistent connection, battery cost |
 | Polling | Simple, works everywhere | Latency, battery cost, server load |
 
-Most production implementations use push notifications as the primary channel with WebSocket as a fallback for active sessions.
+The reference provider exposes a pending inbox and a server-sent events stream. These are provider interfaces.
 
 ---
 

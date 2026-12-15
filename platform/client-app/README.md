@@ -1,115 +1,26 @@
-# OHPP Client App (Flutter)
+# OHPP Flutter client
 
-Production mobile client for the Open Human Participation Protocol. Implements the Attester role, allowing users to receive, review, and respond to participation requests on iOS and Android.
+This is a reference client for the OHPP participation service. Link each Requester in **Apps**, answer a question in **Pending** and check the result in **History**. Try the [Pizza and Insurance walkthrough](../../docs/06-getting-started/01-quick-start.md#try-one-flutter-client-with-pizza-and-insurance) with a single enrollment.
 
-## Prerequisites
+## Choose a run mode
 
-- Flutter 3.47.0+
-- Xcode 15+ (iOS)
-- Android SDK API 36 (Android)
-- Java 17 (Android)
+Run Make targets from the repository root. Check the Flutter and Dart constraints in [pubspec.yaml](pubspec.yaml). The iPhone targets require macOS and Xcode. A physical installation also needs development signing and a paired phone.
 
-```bash
-export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-```
+| Purpose | Target | What it exercises |
+| --- | --- | --- |
+| Host feedback | `make flutter-test-unit` | Dart and widget tests including visual comparisons |
+| Simulator walkthrough | `make flutter-play-sim` | Development UI and a test signer |
+| Manual iPhone run | `make flutter-play-device` | Release build with ordinary platform authentication. Follow the quick start for USB and private HTTPS settings. |
+| Automated UI checks | `make flutter-test-e2e` or `make flutter-e2e-device` | Automation with test signing, including on a wired device |
 
-## Quick Start
+The automated path cannot establish human presence. A release build alone does not establish hardware-backed signing. For a manual run, record the observed prompt separately from the verified device response.
 
-```bash
-# Get dependencies
-flutter pub get
+## Where to look
 
-# Run tests (385 tests)
-flutter test
+- [App composition](lib/main.dart) selects the Resolver and signing mode.
+- [Device registration](lib/core/device/) handles enrollment with this provider.
+- [App links](lib/features/apps/) handle registration. Use **Paste link** in the walkthrough.
+- [Pending requests](lib/features/pending/) render typed questions and collect answers.
+- [History](lib/features/history/) shows previous responses.
 
-# Lint
-flutter analyze
-
-# Build
-flutter build apk --debug
-flutter build ios --debug --no-codesign
-```
-
-## Project Structure
-
-```
-lib/
-  core/
-    theme/          - AppTheme, AppColors, AppSpacing
-    database/       - AppDatabase (sqflite + SQLCipher), schema, CacheManager
-    api/            - ResolverApiClient, interceptors, SseClient
-    auth/           - TokenManager, BiometricService
-    crypto/         - CryptoService (platform channel)
-    notifications/  - FcmService
-    navigation/     - DeepLinkHandler
-    sync/           - SyncCoordinator
-  shared/
-    models/         - Domain entities, enums
-    providers/      - Riverpod providers (auth, pending, history, rules, apps)
-    widgets/        - Reusable components (badges, states, skeletons)
-  features/
-    shell/          - MainShell (tab bar + drawer)
-    login/          - LoginScreen
-    onboarding/     - OnboardingFlow (4 pages)
-    pending/        - PendingScreen, RequestDetailSheet, AttestationBuilder, OfflineQueueManager
-    history/        - HistoryScreen, HistoryDetailScreen
-    apps/           - AppsScreen, QrScannerScreen, ChallengeParser
-    profile/        - ProfileScreen
-    settings/       - SettingsScreen, AppearanceScreen, SecurityScreen, NotificationPrefsScreen
-    rules/          - RulesScreen, RuleEditorScreen, RuleEngine
-```
-
-## Test Pyramid
-
-| Tier | Count | Command |
-|------|-------|---------|
-| Unit (domain services) | ~150 | `flutter test test/` |
-| Widget (screens) | ~70 | included above |
-| Golden (visual regression) | ~65 | included above |
-| Integration (full flows) | 30 | included above |
-| E2E (device + Docker) | 7 | `flutter test test_e2e/` |
-| **Total** | **385** | `flutter test` |
-
-```bash
-# Update golden baselines after intentional visual changes
-flutter test --update-goldens
-
-# Run E2E tests (requires Docker stack + connected device)
-docker compose -f docker-compose.e2e-flutter.yml up -d --wait
-flutter test test_e2e/ --dart-define=E2E_RESOLVER_URL=http://localhost:5100
-docker compose -f docker-compose.e2e-flutter.yml down -v
-```
-
-## Makefile Targets
-
-From the repo root:
-
-```bash
-make flutter-test           # Full test pyramid (minus E2E)
-make flutter-test-unit      # Unit + widget only
-make flutter-test-golden    # Golden tests
-make flutter-golden-update  # Regenerate golden baselines
-make flutter-test-e2e       # E2E against Docker (FINAL GATE)
-make flutter-lint           # Analyzer
-make flutter-build-ios      # iOS debug build
-make flutter-build-android  # Android APK debug
-```
-
-## Architecture
-
-- **State**: Riverpod (StateNotifier + Provider)
-- **Routing**: GoRouter with deep link support (`ohpp://` scheme)
-- **HTTP**: Dio with auth/retry/pinning interceptors
-- **Database**: sqflite + SQLCipher (encrypted local cache)
-- **Crypto**: Platform channels to Secure Enclave (iOS) / StrongBox (Android)
-- **Push**: Firebase Cloud Messaging
-- **QR**: mobile_scanner
-
-## Key Design Decisions
-
-1. **sqflite over Drift** - Dart 3.13/Flutter 3.47 has analyzer incompatibility with build_runner. Manual SQL with SQLCipher.
-2. **No code generation** - Same analyzer issue. Manual model classes and providers.
-3. **Rules sync to server** - Rules belong to the user, not the device.
-4. **CocoaPods over SPM** - Several plugins don't support Swift Package Manager yet.
-5. **Portal pattern for auth** - Uses NotFound (not Forbid) for cross-user access attempts.
+Client delivery and enrollment are provider-specific. Keep requester business rules in the requesting service. See [the protocol roles](../../docs/03-the-protocol/02-roles.md).

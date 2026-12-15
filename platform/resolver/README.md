@@ -4,7 +4,7 @@ The reference implementation of an OHPP Participation Service (Resolver). Routes
 
 ## Architecture
 
-Onion architecture with clean separation:
+The reference service separates request handling from provider infrastructure.
 
 ```
 Presentation.Api → Services → Domain ← Infrastructure
@@ -17,44 +17,28 @@ Uses the **OHPP.Sdk.Server** for protocol endpoints (metadata, JWKS, participate
 
 ## Running locally
 
-### Prerequisites
-- .NET 8 SDK
-- PostgreSQL (or use Docker)
-- Docker (for integration tests)
+From the repository root, follow the [quick start](../../docs/06-getting-started/01-quick-start.md). For a smaller application stack with the development backing services, run:
 
-### Quick start
-
-```bash
-# Start PostgreSQL
-docker run -d --name ohpp-postgres -e POSTGRES_USER=ohpp -e POSTGRES_PASSWORD=ohpp -e POSTGRES_DB=ohpp -p 5432:5432 postgres:16-alpine
-
-# Run the Resolver
-cd platform/resolver
-dotnet run --project src/OHPP.Presentation.Api
+```sh
+make check
+make dev-apps-up APP_SERVICES="resolver portal"
+make urls
 ```
 
-The API runs at http://localhost:5000 with Swagger UI at http://localhost:5000/swagger.
+Open the printed Resolver API address for Swagger. On stack 0 this is `http://localhost:5050/swagger`. Use the [Resolver guide](../../docs/06-getting-started/03-run-resolver.md) when implementing a provider.
 
 ### Configuration
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `ConnectionStrings__PostgreSQL` | PostgreSQL connection string | Required |
-| `Resolver__BaseUrl` | Public URL of this Resolver | `http://localhost:5000` |
+| `Resolver__BaseUrl` | Public URL of this Resolver | Deployment-specific |
 | `Resolver__Name` | Display name | `OHPP Resolver` |
 | `Resolver__EncryptionKey` | AES key for private key encryption (min 32 chars) | Required |
 
 ## Tests
 
-```bash
-# Unit tests (no Docker required)
-dotnet test --filter "Category!=RequiresDocker"
-
-# Full integration tests (requires Docker for TestContainers)
-dotnet test
-```
-
-111 integration tests + 206 unit tests cover the full protocol flow.
+From the root run `make test-unit-resolver` for service logic and `make test-integration` for the PostgreSQL boundary. The latter requires Docker.
 
 ## API endpoints
 

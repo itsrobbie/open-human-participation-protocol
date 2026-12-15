@@ -1,10 +1,10 @@
 # OHPP observability stack (dev)
 
 This directory holds the local, fully open-source observability stack for the OHPP dev
-environment (U7.1). Every service emits OpenTelemetry signals to a single collector, which
+environment. Every service emits OpenTelemetry signals to a single collector, which
 fans them out to purpose-built backends, all viewable through one Grafana instance.
 
-Everything here runs with `make dev`. Nothing needs a vendor account or a proprietary key.
+Start the default stack with `make dev`. Umami requires `make dev-analytics`. Nothing needs a vendor account or a proprietary key.
 
 ## The single pane
 
@@ -60,19 +60,11 @@ These are separate products with their own UIs (they are not part of the Grafana
 - **Umami** (product analytics: events, funnels, retention, journeys) - http://localhost:8001
   (login `admin`/`umami`). Opt-in via `make dev-analytics`. Seeded with a fixed website UUID
   (`umami/seed-umami.sh`) so the analytics key is deterministic. Umami replaced PostHog - see
-  the deployment-architecture doc for why (PostHog self-host now needs Kafka + ~16GB RAM).
+  [the Compose configuration](../../docker-compose.backing.yml).
 
-## Documented plaintext exceptions
+## Development transport
 
-Everything an OHPP service owns runs over TLS in dev. The exceptions are all
-browser-originated or third-party-image hops and are recorded in
-`aidlc-docs/construction/u7.1-dev-infrastructure-parity/infrastructure-design/deployment-architecture.md`:
-
-- Browser -> Keycloak login, and browser -> collector OTLP/HTTP (4318): plaintext on localhost
-  (the browser can't trust the dev root). The server-to-server equivalents are full TLS.
-- GlitchTip / Umami -> Postgres and Redis: TLS but `sslmode=require` / `ssl_cert_reqs=none`
-  (encryption without CA verification), since these third-party images don't trust our dev root.
-  OHPP's own services use `sslmode=verify-full`.
+The local stack mixes TLS and HTTP. For example, the browser uses local HTTP for Keycloak and the telemetry collector. Use synthetic data. Inspect the [backing configuration](../../docker-compose.backing.yml) and [application configuration](../../docker-compose.apps.yml) for each service.
 
 ## Ports
 
@@ -89,7 +81,4 @@ Loki (3100) and Tempo (3200) are internal-only; query them through Grafana.
 
 ## Adding a new service
 
-New services must be observable to be "complete" - see the
-`.kiro/steering/instrumentation-completeness.md` steering rule. In short: emit OTel via the
-standard `OTEL_*` env vars, name it `ohpp.<name>`, propagate trace context, keep PII out, route
-vendor concerns through the seams, and confirm it shows up in Loki + Tempo + Prometheus.
+Emit OpenTelemetry signals through the existing `OTEL_*` configuration. Name the service `ohpp.<name>`, propagate trace context, keep personal data out of telemetry and verify the signals in Grafana.
