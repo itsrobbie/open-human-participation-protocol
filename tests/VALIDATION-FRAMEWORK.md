@@ -75,12 +75,35 @@ apps share a single SDK build during verification.
 When adding a project, a dependency or a test suite, update the selector,
 Make target and applicable workflow together. Add a positive route and a
 nearby exclusion in [the selection tests](contracts/verify.test.mjs). Run
-`make test-contracts`. The [CI checks](contracts/ci-layout.test.mjs) exercise
-the browser decision against selective, mixed and uncertain changes.
-Only verified test-only pull requests with independent owners may omit
-browser setup. Main keeps the full browser job. Strict host lanes run
-concurrently and all must succeed. The Flutter job resolves packages once
-before analysis and golden comparison.
+`make test-contracts`. The [workflow checks](contracts/ci-layout.test.mjs) protect the job names, commands and dependencies.
+
+## Hosted checks
+
+For every pull request and push to `main`, the contracts job runs the routing
+tests and reports the [selected jobs](../scripts/ci-plan.mjs). Pull requests
+compare the tested merge with its base parent. A push compares the previous
+tip with the new tip. A move contributes both paths. An unverified comparison
+or an input with unknown impact selects the full set.
+
+A skipped job means the change has no input for that job. Only the selected
+jobs start runners. Check the route in the contracts log when a job appears
+unexpectedly. Keep required check names stable so a documentation change can
+finish without waiting for a mobile build.
+
+| Example change | Work beyond the contracts job |
+| --- | --- |
+| Client README or ordinary documentation | None |
+| Requester guide with the tested HTTP body | .NET host |
+| Signed device JSON example | .NET host and Node SDK coverage |
+| Flutter widget | Flutter analysis, tests and goldens |
+| Swift package | Native tests on macOS |
+| Portal component test | Portal tests |
+| Node SDK source | Node SDK coverage and Playwright |
+
+Combine the rows for mixed changes. Keep fixtures with all their consumers.
+When adding a dependency, update the [routing cases](contracts/ci-plan.test.mjs)
+and the selector together. Selected strict lanes must pass. A skipped lane
+cannot stand in for a selected one.
 
 This repo's whole value is a cross-system handoff (requester -> Resolver ->
 attester -> back to requester, with a cryptographic audit trail). Tests that

@@ -20,6 +20,11 @@ const lab = ['test-unit-lab',...bank,...resolver]
 const nodeApps = ['test-unit-pizza','test-unit-marketplace']
 const bankRoot = 'demo/mock-apps/dotnet/bank/'
 
+const sharedTestInputs = new Map([
+  ['docs/06-getting-started/02-integrate-requester.md', ['test-unit-sdk']],
+  ['docs/04-specification/examples/device-attestation.json', ['test-unit-sdk', 'test-unit-node-sdk']],
+])
+
 // First matching owner. Keep shared fixture consumers ahead of local rules.
 const owners = [
   ['demo/interop/alternate/', ['test-contracts']],
@@ -79,8 +84,8 @@ export function plan(paths) {
       selected.add('test-unit-portal')
       continue
     }
-    const match = owners.find(([prefix]) => file.startsWith(prefix))
-    if (match) for (const suite of match[1]) selected.add(suite)
+    const suites = sharedTestInputs.get(file) ?? owners.find(([prefix]) => file.startsWith(prefix))?.[1]
+    if (suites) for (const suite of suites) selected.add(suite)
     else if (/^(docs\/|research\/|README\.md$|LICENSE$|tests\/[^/]+\.md$)/.test(file))
       selected.add('test-contracts')
     else unknown.push(file)

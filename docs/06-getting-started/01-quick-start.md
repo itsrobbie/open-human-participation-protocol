@@ -16,7 +16,7 @@ make urls
 
 Already have a checkout? Start at `make check` in its root. Fix any missing prerequisites it reports before building. The first run downloads images, builds the applications and initializes databases. Allow time for the services to start.
 
-**Use the addresses from `make urls`.** Stack 0 uses `http://localhost:8888` for OHPP World and `http://localhost:3000` for Portal. Other stacks have different ports. The local OHPP World page links to default ports, so use the terminal list if your stack number is different.
+**Use the addresses from `make urls`.** The setup check prints a default address before the stack is running. Stack 0 uses `http://localhost:8888` for OHPP World and `http://localhost:3000` for Portal. Other stacks have different ports. The local OHPP World page links to default ports, so use the terminal list if your stack number is different.
 
 ## Send a question to yourself
 

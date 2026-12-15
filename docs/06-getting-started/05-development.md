@@ -1,6 +1,6 @@
 # Working on the reference implementation
 
-Start with the [local demo](01-quick-start.md). For host builds you can open the [development container](../../.devcontainer/devcontainer.json) in VS Code with Dev Containers. It supplies the Linux toolchain and uses the host Docker socket. On Windows use a Linux environment such as WSL2. Building the iOS app requires macOS and Xcode. The macOS CI job runs Swift package tests without installing an app.
+Start with the [local demo](01-quick-start.md). For host builds you can open the [development container](../../.devcontainer/devcontainer.json) in VS Code with Dev Containers. It supplies the Linux toolchain and uses the host Docker socket. On Windows use a Linux environment such as WSL2. Building the iOS app requires macOS and Xcode. When Swift package inputs change, CI runs the native tests on macOS without installing an app.
 
 Use `make help` for common tasks and `make help-all` for the full list. The [CLI simulator](../../demo/client-cli/README.md) is a terminal alternative for development. The [observability guide](../../platform/observability/README.md) explains how to follow a request across services.
 
