@@ -72,6 +72,14 @@ A Resolver signature authenticates the Resolver's record of the answer and repor
 
 The [synthetic example](examples/device-attestation.json) pairs the signed record with public verification keys for offline use. For a real exchange, establish key trust through the registered Resolver independently of the envelope.
 
+### Cross-provider verification
+
+Use this path only with explicit support for the [cross-provider delegated profile](01-message-schemas.md#cross-provider-delegated-profile). Retain the original parent ID and a forwarding record with the expected child ID and registered delegate. Admit the remote origin independently of the receipt. Discover keys only at the configured home and admitted remote origins. Reject an origin mismatch, shared signing keys, mixed profiles or recursive forwarding.
+
+Verify each ES256 signature with its own issuer's key. Bind the home inner record to the original request and the child envelope to the expected child ID. Check both versions, the endpoint and delegate binding, the child's direct browser method, and the matching single choice and timestamp. The application checks the offered key, original deadline, active request state and policy before any effect. A remote receipt alone supplies evidence only for its child request.
+
+Acceptance relies on the home Resolver to honour the owner's grant, forward the original question and reject stale grants. It relies on the remote Resolver for the direct browser account assertion. The signatures bind records and the reported answer. The remote receipt provides no proof of the exact terms presented to the delegate or of the delegate's personal identity.
+
 ---
 
 ## Key management

@@ -19,7 +19,7 @@ import { HttpClient, extractError } from '../infrastructure/http-client.js';
 import { MetadataDiscovery } from '../infrastructure/metadata-discovery.js';
 import { AttestationVerifier } from './attestation-verifier.js';
 import type { VerifyOptions } from './attestation-verifier.js';
-import { normalizeRequestId, requestIdsMatch } from './request-id.js';
+import { canonicalUuid, normalizeRequestId, requestIdsMatch } from './request-id.js';
 import { validateRequest } from './request-validator.js';
 
 interface ParticipateResponse {
@@ -50,19 +50,21 @@ export class OhppRequesterClient {
   private readonly discovery: MetadataDiscovery;
   private readonly verifier: AttestationVerifier;
   private readonly protocolVersion: string;
+  private readonly pinResolverOrigin: boolean;
 
   constructor(options: OhppClientOptions) {
     this.validateOptions(options);
     this.options = options;
     this.credentialStore = options.credentialStore;
     this.protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
+    this.pinResolverOrigin = options.pinResolverOrigin === true;
 
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const cacheTtlMs = options.metadataCacheTtlMs ?? DEFAULT_METADATA_CACHE_TTL_MS;
 
     this.httpClient = new HttpClient(timeoutMs);
     this.discovery = new MetadataDiscovery(this.httpClient, cacheTtlMs);
-    this.verifier = new AttestationVerifier(this.httpClient, this.discovery);
+    this.verifier = new AttestationVerifier(this.httpClient, this.discovery, this.pinResolverOrigin);
   }
 
   /**
@@ -75,6 +77,11 @@ export class OhppRequesterClient {
       return { success: false, error: validationError };
     }
 
+    const requestId = params.requestId === undefined ? randomUUID() : canonicalUuid(params.requestId);
+    if (!requestId) {
+      return { success: false, error: 'requestId must be a UUID' };
+    }
+
     // Get credentials
     const credentials = await this.credentialStore.get(params.userId, this.options.resolverUrl);
     if (!credentials) {
@@ -82,7 +89,7 @@ export class OhppRequesterClient {
     }
 
     // Discover metadata
-    const metadata = await this.discovery.getMetadata(this.options.resolverUrl);
+    const metadata = await this.discovery.getMetadata(this.options.resolverUrl, this.pinResolverOrigin);
     if (!metadata) {
       return { success: false, error: 'Resolver unreachable' };
     }
@@ -98,13 +105,13 @@ export class OhppRequesterClient {
     }
 
     // Build request
-    const request = this.buildRequest(params);
+    const request = this.buildRequest(params, requestId);
 
     // Send to Resolver
     const body = JSON.stringify(request);
     const response = await this.httpClient.post(metadata.endpoints.participate, body, {
       Authorization: `Bearer ${credentials.accessToken}`,
-    });
+    }, this.pinResolverOrigin);
 
     if (!response.ok) {
       const error = extractError(response.body, response.status);
@@ -137,19 +144,22 @@ export class OhppRequesterClient {
    * direct device proof additionally requires
    * {@link OhppRequesterClient.verifyDeviceAttestation}; `requireDirect`
    * alone satisfies the declared direct-policy check over the verified
-   * Resolver-signed method, not device evidence.
+   * Resolver-signed method, not device evidence. Pass `crossProvider` to
+   * accept only the forwarded select profile bound to the expected grant.
    */
   async getStatus(
     requestId: string,
     userId: string,
-    options: { requireDirect?: boolean } = {},
+    options: Omit<VerifyOptions, 'expectedRequestId'> = {},
   ): Promise<StatusResult> {
     const credentials = await this.credentialStore.get(userId, this.options.resolverUrl);
     if (!credentials) {
       return { success: false, error: 'No registration for user' };
     }
 
-    const metadata = await this.discovery.getMetadata(this.options.resolverUrl);
+    const { crossProvider, requireDirect } = options;
+    const pinned = this.pinResolverOrigin || crossProvider !== undefined;
+    const metadata = await this.discovery.getMetadata(this.options.resolverUrl, pinned);
     if (!metadata) {
       return { success: false, error: 'Resolver unreachable' };
     }
@@ -158,7 +168,7 @@ export class OhppRequesterClient {
     const url = metadata.endpoints.participate_status.replace('{requestId}', pollId);
     const response = await this.httpClient.get(url, {
       Authorization: `Bearer ${credentials.accessToken}`,
-    });
+    }, pinned);
 
     if (!response.ok) {
       const error = extractError(response.body, response.status);
@@ -190,9 +200,9 @@ export class OhppRequesterClient {
         typeof envelope.outerSignature !== 'object' ||
         !decision ||
         typeof decision !== 'object' ||
-        (decision.selectedOption !== undefined && typeof decision.selectedOption !== 'string') ||
-        (decision.value !== undefined && typeof decision.value !== 'string') ||
-        (decision.selectedOptions !== undefined &&
+        (decision.selectedOption != null && typeof decision.selectedOption !== 'string') ||
+        (decision.value != null && typeof decision.value !== 'string') ||
+        (decision.selectedOptions != null &&
           (!Array.isArray(decision.selectedOptions) ||
             decision.selectedOptions.some((option) => typeof option !== 'string')))
       ) {
@@ -209,7 +219,8 @@ export class OhppRequesterClient {
       let verificationResult: VerificationResult;
       try {
         verificationResult = await this.verifier.verify(envelope, this.options.resolverUrl, {
-          requireDirect: options.requireDirect,
+          requireDirect,
+          crossProvider,
           expectedRequestId: pollId,
         });
       } catch {
@@ -226,9 +237,9 @@ export class OhppRequesterClient {
         success: true,
         status,
         attestation: envelope,
-        selectedOption: decision.selectedOption,
-        selectedOptions: decision.selectedOptions,
-        value: decision.value,
+        selectedOption: decision.selectedOption ?? undefined,
+        selectedOptions: decision.selectedOptions ?? undefined,
+        value: decision.value ?? undefined,
       };
     }
 
@@ -247,7 +258,7 @@ export class OhppRequesterClient {
       return { success: false, error: 'No registration for user' };
     }
 
-    const metadata = await this.discovery.getMetadata(this.options.resolverUrl);
+    const metadata = await this.discovery.getMetadata(this.options.resolverUrl, this.pinResolverOrigin);
     if (!metadata) {
       return { success: false, error: 'Resolver unreachable' };
     }
@@ -266,7 +277,7 @@ export class OhppRequesterClient {
 
     const response = await this.httpClient.post(url.href, '', {
       Authorization: `Bearer ${credentials.accessToken}`,
-    });
+    }, this.pinResolverOrigin);
 
     if (!response.ok) {
       const error = extractError(response.body, response.status);
@@ -315,7 +326,7 @@ export class OhppRequesterClient {
     return this.options;
   }
 
-  private buildRequest(params: SendRequestParams): ParticipationRequest {
+  private buildRequest(params: SendRequestParams, requestId: string): ParticipationRequest {
     let expiry: string | undefined;
     if (params.expiresAt) {
       expiry = params.expiresAt.toISOString();
@@ -324,7 +335,7 @@ export class OhppRequesterClient {
     }
 
     return {
-      id: randomUUID(),
+      id: requestId,
       version: this.protocolVersion,
       requester: { appId: this.options.appId },
       validation: { userId: params.userId },

@@ -15,12 +15,21 @@ export class HttpClient {
     this.timeoutMs = timeoutMs;
   }
 
-  async get(url: string, headers?: Record<string, string>): Promise<HttpResponse> {
-    return this.request('GET', url, undefined, headers);
+  async get(
+    url: string,
+    headers?: Record<string, string>,
+    rejectRedirects = false,
+  ): Promise<HttpResponse> {
+    return this.request('GET', url, undefined, headers, rejectRedirects);
   }
 
-  async post(url: string, body: string, headers?: Record<string, string>): Promise<HttpResponse> {
-    return this.request('POST', url, body, headers);
+  async post(
+    url: string,
+    body: string,
+    headers?: Record<string, string>,
+    rejectRedirects = false,
+  ): Promise<HttpResponse> {
+    return this.request('POST', url, body, headers, rejectRedirects);
   }
 
   private async request(
@@ -28,6 +37,7 @@ export class HttpClient {
     url: string,
     body?: string,
     headers?: Record<string, string>,
+    rejectRedirects = false,
   ): Promise<HttpResponse> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -41,6 +51,7 @@ export class HttpClient {
         },
         body,
         signal: controller.signal,
+        ...(rejectRedirects && { redirect: 'error' }),
       });
 
       const responseBody = await response.text();

@@ -33,6 +33,7 @@ jobs:
       strict: ${{ steps.route.outputs.strict }}
       site: ${{ steps.route.outputs.site }}
       conformance: ${{ steps.route.outputs.conformance }}
+      independence: ${{ steps.route.outputs.independence }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,6 +112,30 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: make conformance
+
+  independence:
+    name: Cross-provider handoff smoke
+    runs-on: ubuntu-latest
+    needs: contracts
+    if: needs.contracts.outputs.independence != 'false'
+    timeout-minutes: 25
+    env:
+      STACK_ID: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run the isolated handoff
+        run: make independence
+      - name: Stop handoff services
+        if: always()
+        run: make independence-stop
 
   e2e:
     name: Playwright whole-case E2E (isolated stack)

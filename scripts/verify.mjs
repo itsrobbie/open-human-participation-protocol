@@ -12,7 +12,7 @@ const fast = ['test-contracts', 'test-unit-site', 'conformance', ...[
 const storage = ['test-integration-bank','test-bank-phone-tls']
 const composition = ['test-lab-composition','test-lab-journey']
 const deferred = ['test-integration', ...storage, 'test-integration-bank-lab-fence',
-  ...composition, 'test-lab-strict-tls', 'test-phone-host', 'test']
+  ...composition, 'test-lab-strict-tls', 'test-phone-host', 'test', 'independence']
 const bank = ['test-unit-bank','test-unit-bank-offline', ...storage, ...composition, 'test']
 const resolver = ['test-unit-resolver','test-integration','test-lab-strict-tls',
   ...composition,'test-phone-host','test']
@@ -21,6 +21,53 @@ const web = ['test-contracts','test']
 const lab = ['test-unit-lab',...bank,...resolver]
 const nodeApps = ['test-unit-pizza','test-unit-marketplace']
 const bankRoot = 'demo/mock-apps/dotnet/bank/'
+
+const independenceOnlyInputs = new Set([
+  'docker-compose.independence.yml',
+  'demo/interop/independence.mjs',
+])
+const independenceInputs = new Set([
+  ...independenceOnlyInputs,
+  'demo/interop/alternate/alternate.mjs',
+  'demo/interop/alternate/forwarding.mjs',
+  'docker-compose.apps.yml',
+  'docker-compose.backing.yml',
+  'docker-compose.substitution.yml',
+  'scripts/stack-alloc.sh',
+  'scripts/stack-derive.sh',
+  'scripts/gen-keycloak-redirects.py',
+  'sdks/node/package.json',
+  'sdks/node/package-lock.json',
+  'sdks/node/tsconfig.json',
+  'platform/resolver/Dockerfile',
+  'platform/resolver/Resolver.sln',
+  ...[
+    'Controllers/AuthController.cs', 'Controllers/HealthController.cs', 'Controllers/OhppControllerBase.cs',
+    'Controllers/PortalController.cs', 'Controllers/RegistrationController.cs',
+    'IdentityProviderRegistration.cs', 'OhppAuthContextAccessor.cs', 'OhppResolverServicesAdapter.cs',
+    'OHPP.Presentation.Api.csproj', 'Program.cs',
+  ].map(file => 'platform/resolver/src/OHPP.Presentation.Api/' + file),
+])
+const independencePrefixes = [
+  'sdks/node/src/',
+  'sdks/dotnet/src/OHPP.Protocol/',
+  'sdks/dotnet/src/OHPP.Sdk/',
+  'sdks/dotnet/src/OHPP.Sdk.Server/',
+  'platform/ca/',
+  'platform/world-database/',
+  'platform/resolver/keycloak/',
+  ...[
+    'Domain.Attestation/', 'Domain.Auth/', 'Domain.Participation/', 'Domain.Registration/', 'Domain.Shared/',
+    'Infrastructure.DotNet/', 'Infrastructure.Keycloak/', 'Infrastructure.PostgreSQL/', 'Infrastructure.Protocol.Local/',
+    'Presentation.Api/Auth/', 'Presentation.Api/BackgroundServices/', 'Presentation.Api/Filters/',
+    'Presentation.Api/Middleware/', 'Presentation.Api/appsettings',
+    'Services.Attestation/', 'Services.Auth/', 'Services.Participation/', 'Services.Registration/', 'Services.Shared/',
+  ].map(prefix => 'platform/resolver/src/OHPP.' + prefix),
+]
+
+export function independenceInput(file) {
+  return independenceInputs.has(file) || independencePrefixes.some(prefix => file.startsWith(prefix))
+}
 
 const sharedTestInputs = new Map([
   ['docs/04-specification/examples/conformance.json', ['conformance']],
@@ -107,6 +154,8 @@ export function plan(paths) {
   const unknown = []
   for (const file of paths) {
     if (siteInput(file)) selected.add('test-unit-site')
+    if (independenceInput(file)) selected.add('independence')
+    if (independenceOnlyInputs.has(file)) continue
     if (conformanceInputs.has(file) || conformanceSdkSources.some(prefix => file.startsWith(prefix)))
       selected.add('conformance')
     if (file.startsWith('site/')) continue

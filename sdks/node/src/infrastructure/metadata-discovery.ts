@@ -21,15 +21,17 @@ export class MetadataDiscovery {
     this.cacheTtlMs = cacheTtlMs;
   }
 
-  async getMetadata(resolverBaseUrl: string): Promise<ServiceMetadata | null> {
-    const key = resolverBaseUrl.replace(/\/+$/, '');
+  async getMetadata(resolverBaseUrl: string, rejectRedirects = false): Promise<ServiceMetadata | null> {
+    const baseUrl = resolverBaseUrl.replace(/\/+$/, '');
+    // A pinned lookup must not reuse metadata discovered by following redirects.
+    const key = rejectRedirects ? `pinned:${baseUrl}` : baseUrl;
 
     const cached = this.cache.get(key);
     if (cached && Date.now() < cached.expiresAt) {
       return cached.metadata;
     }
 
-    const metadata = await this.fetchMetadata(key);
+    const metadata = await this.fetchMetadata(baseUrl, rejectRedirects);
     if (metadata) {
       this.cache.set(key, {
         metadata,
@@ -43,11 +45,14 @@ export class MetadataDiscovery {
   invalidateCache(resolverBaseUrl: string): void {
     const key = resolverBaseUrl.replace(/\/+$/, '');
     this.cache.delete(key);
+    this.cache.delete(`pinned:${key}`);
   }
 
-  private async fetchMetadata(baseUrl: string): Promise<ServiceMetadata | null> {
+  private async fetchMetadata(baseUrl: string, rejectRedirects: boolean): Promise<ServiceMetadata | null> {
     const url = `${baseUrl}${WELL_KNOWN_METADATA_PATH}`;
-    const response = await this.httpClient.get(url);
+    const response = rejectRedirects
+      ? await this.httpClient.get(url, undefined, true)
+      : await this.httpClient.get(url);
 
     if (!response.ok) return null;
 

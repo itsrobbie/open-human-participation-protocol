@@ -86,7 +86,7 @@ test('one unfiltered workflow routes every former job from contracts and preserv
   assert.match(contracts, /name: Contracts lint \(P1 testids \+ dev surfaces\)[\s\S]+run: make test-contracts/)
   assert.match(contracts, /ref: \$\{\{ github\.sha \}\}/)
   assert.match(contracts, /^          fetch-depth: 0$/m)
-  for (const output of ['coverage', 'e2e', 'dotnet', 'dotnet_lanes', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'conformance']) {
+  for (const output of ['coverage', 'e2e', 'dotnet', 'dotnet_lanes', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'conformance', 'independence']) {
     assert.match(contracts, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.route\\.outputs\\.${output} \\}\\}$`, 'm'), `contracts output ${output}`)
   }
   assert.match(contracts, /^        id: route$/m)
@@ -100,6 +100,7 @@ test('one unfiltered workflow routes every former job from contracts and preserv
   for (const [id, output] of [
     ['coverage-floors', 'coverage'],
     ['conformance', 'conformance'],
+    ['independence', 'independence'],
     ['e2e', 'e2e'],
     ['dotnet', 'dotnet'],
     ['bank-ui', 'bank_ui'],
@@ -115,6 +116,7 @@ test('one unfiltered workflow routes every former job from contracts and preserv
   for (const [id, runner] of [
     ['contracts', 'ubuntu-latest'],
     ['conformance', 'ubuntu-latest'],
+    ['independence', 'ubuntu-latest'],
     ['coverage-floors', 'ubuntu-latest'],
     ['e2e', 'ubuntu-latest'],
     ['dotnet', 'ubuntu-latest'],
@@ -160,6 +162,16 @@ test('one unfiltered workflow routes every former job from contracts and preserv
   assert.match(container, /flutter pub get && flutter analyze --no-pub --no-fatal-infos && flutter test --no-pub/)
   assert.equal((container.match(/flutter pub get/g) ?? []).length, 1)
   assert.match(container, /if: failure\(\)\n        uses: actions\/upload-artifact@v4[\s\S]+path: platform\/client-app\/test\/\*\*\/failures\/\*\.png/)
+})
+
+test('independence uses its Make smoke and cleanup in an explicit fresh Ubuntu stack', () => {
+  const smoke = job(workflow('playwright-e2e'), 'independence')
+  assert.match(smoke, /^      STACK_ID: '1'$/m)
+  assert.match(smoke, /uses: actions\/setup-node@v4\n +with:\n +node-version: '22'/)
+  assert.match(smoke, /uses: actions\/setup-python@v5\n +with:\n +python-version: '3\.12'/)
+  assert.match(smoke, /^        run: make independence$/m)
+  assert.match(smoke, /^        if: always\(\)\n        run: make independence-stop$/m)
+  assert.doesNotMatch(smoke, /continue-on-error|make test|playwright install/)
 })
 
 test('dependency caches are scoped to their inputs and shared saves originate on main', () => {

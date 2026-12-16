@@ -18,7 +18,7 @@ One person used a single app and one enrolled key for seven steps of a pizza ord
 
 **Demonstrated locally**
 
-We changed the provider while keeping the client, then changed the client while keeping the provider. The [interoperability demo](../demo/interop/README.md) uses one insurance question, two providers and two compatible clients. Each change requires an explicit link. The Flutter step runs on a computer. We still need to show that people can move freely between independent providers.
+We changed the provider while keeping the client, then changed the client while keeping the provider. The [interoperability demo](../demo/interop/README.md) uses one insurance question, two providers and two compatible clients. Each change requires an explicit link. The Flutter step runs on a computer. A client still needs to support the provider’s own delivery interface.
 
 ## An agent that waits for a decision
 
@@ -64,6 +64,12 @@ The [compatibility matrix](04-specification/06-conformance.md#compatibility-matr
 
 ## Milestone 2 — Changing providers
 
-**Next goal**
+**Demonstrated locally**
 
-Show what happens when someone switches providers or delegates to someone on another provider. We want people to know which services need relinking, which choices carry over and where each provider’s responsibility ends.
+You can stay with your provider and ask someone on another provider to answer one question. In the [delegation demo](../demo/interop/README.md#delegate-across-providers), two providers sign their own parts of the exchange. The service checks both signatures and knows a delegate answered. A service that needs your direct answer can decline that evidence.
+
+You can also [change your own provider](../demo/interop/README.md#what-changes-when-you-switch). In the Insurance demo, the same client and service account work after relinking. Insurance keeps its own history. Pending questions must settle before you disconnect. Rules, grants and device enrolments stay with the provider where you set them up.
+
+**Still open**
+
+The examples cover one forwarded choice with synthetic accounts and two implementations from this project. The next interoperability test is an independently built implementation using only the public specification and examples.

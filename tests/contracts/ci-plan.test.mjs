@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { planEvent, selectJobs } from '../../scripts/ci-plan.mjs'
 
 const names = ({ jobs }) => Object.keys(jobs).filter(name => jobs[name])
-const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'site', 'conformance']
+const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'site', 'conformance', 'independence']
 
 test('the SDK, landing and CI policy union selects only its workload', () => {
   assert.deepEqual(names(selectJobs([
@@ -13,7 +13,7 @@ test('the SDK, landing and CI policy union selects only its workload', () => {
     'platform/client-app/README.md',
     '.github/workflows/playwright-e2e.yml',
     'scripts/ci-plan.mjs',
-  ], [])), ['coverage', 'e2e', 'dotnet', 'conformance'])
+  ], [])), ['coverage', 'e2e', 'dotnet', 'conformance', 'independence'])
   assert.deepEqual(names(selectJobs(['platform/client-app/README.md', 'README.md'])), ['site'])
 })
 
@@ -45,16 +45,16 @@ test('the public HTTP guide is a .NET fixture and SDK unit edits select only the
   ]).dotnetLanes, ['host', 'storage', 'transport'])
 })
 
-test('stack setup, realm and backing inputs select Playwright', () => {
+test('shared local stack inputs select both browser and handoff wiring', () => {
   for (const file of [
     'scripts/stack-derive.sh',
     'scripts/gen-keycloak-redirects.py',
     'platform/resolver/keycloak/realm-ohpp.json',
     'platform/world-database/init.sql',
     'platform/ca/issue-certs.sh',
-    'platform/observability/config.yaml',
     'docker-compose.backing.yml',
-  ]) assert.deepEqual(names(selectJobs([file])), ['e2e'])
+  ]) assert.deepEqual(names(selectJobs([file])), ['e2e', 'independence'], file)
+  assert.deepEqual(names(selectJobs(['platform/observability/config.yaml'])), ['e2e'])
 })
 
 test('a Makefile change or unknown source keeps all workloads', () => {
@@ -179,23 +179,51 @@ test('CI maps conformance and preserves existing jobs for shared verifier inputs
   for (const [file, expected] of [
     ['conformance/package-lock.json', ['conformance']],
     ['demo/interop/alternate/conformance.mjs', ['conformance']],
-    ['demo/interop/alternate/alternate.mjs', ['e2e', 'conformance']],
+    ['demo/interop/alternate/alternate.mjs', ['e2e', 'conformance', 'independence']],
     ['demo/interop/alternate/alternate.test.mjs', []],
     ['docs/04-specification/schemas/ohpp-1.0.schema.json', ['site', 'conformance']],
     ['docs/04-specification/examples/conformance.json', ['site', 'conformance']],
-    ['sdks/node/src/services/attestation-verifier.ts', ['coverage', 'e2e', 'conformance']],
+    ['sdks/node/src/services/attestation-verifier.ts', ['coverage', 'e2e', 'conformance', 'independence']],
     ['sdks/node/tests/unit/attestation-verification.test.ts', ['coverage', 'conformance']],
-    ['sdks/dotnet/src/OHPP.Sdk/OhppRequesterClient.cs', ['e2e', 'dotnet', 'conformance']],
+    ['sdks/dotnet/src/OHPP.Sdk/OhppRequesterClient.cs', ['e2e', 'dotnet', 'conformance', 'independence']],
     ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ResolutionMethodVerificationTests.cs', ['dotnet', 'conformance']],
     ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ConformanceBundleTests.cs', ['conformance']],
   ]) assert.deepEqual(names(selectJobs([file])), expected, file)
 })
 
-test('a new conformance workflow job is dispatched from the verified PR base', () => {
+test('cross-provider handoff routing follows its actual inputs', () => {
+  for (const file of [
+    'docker-compose.independence.yml',
+    'demo/interop/independence.mjs',
+    'demo/interop/alternate/forwarding.mjs',
+  ]) assert.deepEqual(names(selectJobs([file])), ['independence'], file)
+
+  for (const file of [
+    'sdks/node/package-lock.json',
+    'sdks/dotnet/src/OHPP.Sdk.Server/OhppResolverEndpoints.cs',
+    'platform/resolver/Dockerfile',
+    'platform/resolver/src/OHPP.Presentation.Api/Controllers/AuthController.cs',
+    'platform/resolver/src/OHPP.Presentation.Api/Controllers/HealthController.cs',
+    'platform/resolver/src/OHPP.Presentation.Api/Controllers/PortalController.cs',
+    'platform/resolver/src/OHPP.Presentation.Api/Controllers/RegistrationController.cs',
+    'platform/resolver/src/OHPP.Services.Participation/ProviderParticipationService.cs',
+  ]) assert.equal(selectJobs([file]).jobs.independence, true, file)
+
+  for (const file of [
+    'docs/roadmap.md',
+    'site/build.mjs',
+    'platform/client-app/lib/main.dart',
+    'platform/portal/src/pages/Pending.tsx',
+    'platform/resolver/src/OHPP.Presentation.Api/Strict/StrictLabDispatcher.cs',
+    'sdks/node/tests/unit/requester-client.test.ts',
+  ]) assert.equal(selectJobs([file]).jobs.independence, false, file)
+})
+
+test('a new standalone workflow job is dispatched from the verified PR base', () => {
   const workflow = '.github/workflows/playwright-e2e.yml'
   const jobs = { e2e: { steps: [{run: 'make test'}] } }
-  const conformance = { needs: 'contracts', steps: [{run: 'make conformance'}] }
-  for (const id of ['conformance', 'unknown-new-job']) {
+  for (const id of ['conformance', 'independence', 'unknown-new-job']) {
+    const addition = { needs: 'contracts', steps: [{run: `make ${id}`}] }
     const steps = [
       [['rev-parse', 'HEAD'], check],
       [['show', '-s', '--format=%P', check], `${base} ${head}\n`],
@@ -203,10 +231,10 @@ test('a new conformance workflow job is dispatched from the verified PR base', (
       [['ls-tree', '-rz', '--name-only', base, '--', '.github/workflows/'], workflow + '\0'],
       [['show', `${base}:${workflow}`], JSON.stringify({ jobs })],
       [['ls-tree', '-rz', '--name-only', check, '--', '.github/workflows/'], workflow + '\0'],
-      [['show', `${check}:${workflow}`], JSON.stringify({ jobs: { ...jobs, [id]: conformance } })],
+      [['show', `${check}:${workflow}`], JSON.stringify({ jobs: { ...jobs, [id]: addition } })],
     ]
     const result = planEvent(pr, gitFixture(steps), documents => documents.map(JSON.parse))
-    assert.deepEqual(names(result), id === 'conformance' ? ['conformance'] : all)
+    assert.deepEqual(names(result), id === 'unknown-new-job' ? all : [id])
     assert.deepEqual(steps, [])
   }
 })

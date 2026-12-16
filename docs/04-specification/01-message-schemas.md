@@ -167,8 +167,8 @@ Use the decision fields for the request type as described below. The following r
 - `resolution.endpoint.type` and `resolution.endpoint.id` - required and nonblank for every method.
 - `resolution.autoApproveRule` - required and nonblank for `auto-approved` only. Describe the rule that supplied the answer. It must be absent or null for `direct` and `delegated`.
 - `resolution.delegatedTo` - required and nonblank when method is `delegated`. It must be absent or null for `direct` and `auto-approved`.
-- `resolution.delegatedAttestation` - required for `delegated` so the Requester can check the chain. It must be absent or null for `direct` and `auto-approved`.
-- `resolution.delegatedSignature` - required for `delegated` (see [Resolution methods](#resolution-methods)). It must be absent or null for `direct` and `auto-approved`.
+- `resolution.delegatedAttestation` - required for same-Resolver `delegated` so the Requester can check the chain. It must be absent or null for `direct` and `auto-approved`.
+- `resolution.delegatedSignature` - required for same-Resolver `delegated` (see [Resolution methods](#resolution-methods)). It must be absent or null for `direct` and `auto-approved`.
 
 ### Decision field rules
 
@@ -261,7 +261,24 @@ A worked example with synthetic keys is [device-attestation.json](examples/devic
 | `auto-approved` | Matched a user-defined auto-approve rule | Nonblank `endpoint.type`/`endpoint.id` and nonblank `autoApproveRule`; no delegation fields |
 | `delegated` | Answered by an authorised delegate on the same Resolver (see below) | Nonblank `endpoint.type`/`endpoint.id`, nonblank `delegatedTo`, `delegatedAttestation`, `delegatedSignature`; no `autoApproveRule` |
 
-**Optional delegated profile (same Resolver, one hop).** For `delegated`, `resolution.delegatedAttestation` is a nested `ParticipationAttestation` for the same request: its method is `direct`, its endpoint is `{ "type": "browser", "id": "web:<delegatedTo>" }`, its `requestId` and `version` match the outer attestation, and its `decision` is identical to the outer decision, including `timestamp` as the same instant. The nested result carries no rule or delegation fields. `resolution.delegatedSignature` is an ES256 `SignatureInfo` whose `keyId` matches `outerSignature.keyId`; its value is the same Resolver's signature over the canonical serialisation of the nested attestation, using [canonical signed JSON](#canonical-signed-json). Verify it against the same trusted Resolver JWKS key as `outerSignature`. Do not fetch another provider's keys for this profile, and do not accept a nested delegation chain. The outer signature covers all fields, including `delegatedSignature` and the nested attestation. Treat malformed delegated evidence, including invalid base64url or a signature of the wrong length, as invalid. This profile shows only that the same trusted Resolver signed the delegate's nested answer for this request. It does not prove the delegate's individual identity, and it is not cross-provider federation. Other delegation profiles remain future work.
+**Optional delegated profile (same Resolver, one hop).** For `delegated`, `resolution.delegatedAttestation` is a nested `ParticipationAttestation` for the same request: its method is `direct`, its endpoint is `{ "type": "browser", "id": "web:<delegatedTo>" }`, its `requestId` and `version` match the outer attestation, and its `decision` is identical to the outer decision, including `timestamp` as the same instant. The nested result carries no rule or delegation fields. `resolution.delegatedSignature` is an ES256 `SignatureInfo` whose `keyId` matches `outerSignature.keyId`; its value is the same Resolver's signature over the canonical serialisation of the nested attestation, using [canonical signed JSON](#canonical-signed-json). Verify it against the same trusted Resolver JWKS key as `outerSignature`. Do not fetch another provider's keys for this profile, and do not accept a nested delegation chain. The outer signature covers all fields, including `delegatedSignature` and the nested attestation. Treat malformed delegated evidence, including invalid base64url or a signature of the wrong length, as invalid. This profile shows only that the same trusted Resolver signed the delegate's nested answer for this request. The delegate's individual identity is outside this profile's assurance.
+
+#### Cross-provider delegated profile
+
+`ohpp-cross-provider-1` is an opt-in OHPP 1.0 profile for one forwarded `select` with a direct browser reply and separate ES256 signing keys. The baseline schema and same-Resolver readers retain their existing rules.
+
+The home Resolver's normal resolved status carries an envelope whose signed inner record uses the original parent `requestId` and version `1.0`. It copies the remote inner decision exactly, including its timestamp. The parent resolution has these members in this order.
+
+| Member | Value |
+| --- | --- |
+| `method` | `delegated` |
+| `endpoint` | Copy of the remote inner `resolution.endpoint` |
+| `delegatedTo` | The delegate's registered user ID at the remote Resolver |
+| `forwarded` | An object with `profile`, `resolver`, `requestId`, `attestation` in that order |
+
+In `resolution.forwarded`, `profile` is `ohpp-cross-provider-1`, `resolver` is the admitted remote HTTPS origin (for example `https://resolver:8443`), and `requestId` is the distinct child ID. `attestation` is the full, unmodified child envelope. Preserve its property order, values and timestamp spellings when signing and reading the parent. Apply the [canonical signed JSON rules](#canonical-signed-json) with the resolution and forwarding member orders above. The home signature covers the forwarded envelope. Verify the remote signature over its own inner record.
+
+The child uses version `1.0`, the child request ID, method `direct` and endpoint `{ "type": "browser", "id": "web:<delegatedTo>" }`. Both signed decisions contain the same single `selectedOption` and timestamp. The profile excludes `delegatedAttestation`, `delegatedSignature`, rule evidence, device evidence and further forwarding. Verify both signatures and bind the result to the retained [forwarding record](02-ceremonies.md#verification).
 
 #### Upgrade automated results
 
@@ -415,7 +432,7 @@ Published by every Resolver at `/.well-known/ohpp/metadata`. This is one of the 
     "participate": "string (same-origin URL or root-relative path for submitting requests)",
     "participate_status": "string (same-origin URL or root-relative path template containing {requestId})",
     "keys": "string (same-origin URL or root-relative path to JWKS)",
-    "federation": "string | null (reserved for proposed forwarding)"
+    "federation": "string | null (reserved, unused by the opt-in cross-provider profile)"
   }
 }
 ```

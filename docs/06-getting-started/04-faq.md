@@ -22,7 +22,7 @@ The protocol distinguishes `direct`, `auto-approved` and `delegated`. Support de
 
 ## Can I change providers or use a different phone app?
 
-Check whether the client supports the provider's delivery and enrollment interface. The [local demonstration](../../demo/interop/README.md) changes one variable at a time and explicitly relinks each account. It does not migrate registrations automatically. Federation is a separate capability.
+Check whether the client supports the provider's delivery and enrollment interface. The [local demonstration](../../demo/interop/README.md) changes one variable at a time and explicitly relinks each account. It does not migrate registrations automatically. You can also [delegate one choice across providers](../../demo/interop/README.md#delegate-across-providers) without changing your own registration. That requires support for the optional evidence profile at your provider and the original service.
 
 ## Can I try it without a phone?
 

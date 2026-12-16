@@ -19,6 +19,7 @@ export type {
   ParticipationAttestation,
   DecisionInfo,
   ResolutionInfo,
+  ForwardedAttestation,
   SignatureInfo,
   RegistrationChallenge,
   RegistrationCredentials,
@@ -46,6 +47,7 @@ export {
 // Services
 export { AttestationVerifier } from './services/attestation-verifier.js';
 export type {
+  CrossProviderVerification,
   VerifyDeviceAttestationOptions,
   VerifyOptions,
 } from './services/attestation-verifier.js';

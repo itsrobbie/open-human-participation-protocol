@@ -34,7 +34,7 @@ For most Requesters (apps integrating OHPP), you don't need to run a Resolver. Y
 
 ### Optional capabilities and proposals
 
-The provider chooses how to route to one or more compatible devices. The federation design describes forwarding between providers. [Resolution notifications](../04-specification/05-proposals.md) are proposed wake-up signals to poll. Neither is required to try the reference flow. Keep the status path as the source of the signed result.
+The provider chooses how to route to one or more compatible devices. [Cross-provider delegation](../../demo/interop/README.md#delegate-across-providers) lets one provider act as a Requester to another. The reference Resolver receives an ordinary question in this demo. [Resolution notifications](../04-specification/05-proposals.md) are proposed wake-up signals to poll. Neither is required to try the reference flow. Keep the status path as the source of the signed result.
 
 ## ServiceMetadata format
 
