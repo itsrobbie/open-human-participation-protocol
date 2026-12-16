@@ -332,6 +332,25 @@ cli: ## Run the interactive development attester simulator
 	$(COMPOSE) run --rm cli
 
 SUBSTITUTION = $(COMPOSE) -f docker-compose.substitution.yml --profile tools
+INDEPENDENCE = $(SUBSTITUTION) -f docker-compose.independence.yml
+
+# Keep delegation separate from the CLI walkthrough, including its registrations.
+.PHONY: independence independence-stop
+independence independence-stop: override OHPP_PROJECT := $(OHPP_PROJECT)-independence
+independence: override OHPP_DB_NAME := $(OHPP_DB_NAME)_independence
+independence: BACKING_START_ARGS := --wait postgres keycloak
+independence: tenant-db-init sdks/node/node_modules/.package-lock.json ## Delegate a synthetic question across providers over local HTTPS
+	$(MAKE) build-node-sdk
+	$(COMPOSE_BACKING) run --rm --no-deps -e CERT_SERVICES="alternate requester" cert-init
+	$(INDEPENDENCE) run --rm --no-deps substitution-certs
+	$(INDEPENDENCE) run --rm --no-deps requester-certs
+	# Start a new one-use registration and grant session on every run.
+	$(INDEPENDENCE) up --build --force-recreate -d --wait resolver alternate
+	$(INDEPENDENCE) run --rm --no-deps --use-aliases -T requester
+
+independence-stop: ## Stop the delegation demo and remove its private copies of development certificates
+	$(INDEPENDENCE) down --volumes
+
 .PHONY: substitution-up substitution-cli substitution-flutter substitution-stop
 substitution-up: BACKING_START_ARGS := --wait postgres keycloak
 substitution-up: tenant-db-init ## Start the local provider and client substitution demo in a fresh tenant

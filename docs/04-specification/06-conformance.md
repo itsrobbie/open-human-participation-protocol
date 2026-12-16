@@ -33,9 +33,22 @@ Both readers should accept all five replies when the Requester allows the report
 | Implementation | Checked here | Limits |
 | --- | --- | --- |
 | Node.js and .NET Requesters | Read the same five ES256 replies and apply the evidence policies above | Other algorithms are outside this comparison. See [SDK support](../06-getting-started/02-integrate-requester.md#sdk-support). |
-| Alternate Resolver | Produce fresh replies with its own state, keys, local rule and delegation | Synthetic users and software keys. Other input types and cross-provider delegation are unsupported in this exercise. |
+| Alternate Resolver | Produce fresh replies with its own state, keys, local rule and delegation | Synthetic users and software keys. This baseline exercise covers only the five cases above. |
 | Reference Resolver | Separate [provider substitution](../../demo/interop/README.md) with one Insurance question and [participation choices](../06-getting-started/01-quick-start.md#try-participation-choices-with-marketplace) in Marketplace | This suite does not run the five cases against the reference Resolver. |
 | Other implementations | Run the same check with your own synthetic capture | No unaffiliated implementation has been tested here. |
+
+## Cross-provider evidence
+
+The optional [cross-provider delegated profile](01-message-schemas.md#cross-provider-delegated-profile) has separate offline evidence cases. The five baseline vectors above still compare Node.js and .NET. The cross-provider cases apply to the opt-in Node.js verifier and use a second origin and independent ES256 keys.
+
+| Input | Expected result |
+| --- | --- |
+| Both signatures verify, the retained parent and child bindings match, and the Requester allows forwarding | Accept as delegated |
+| Valid signatures with a different parent ID or a different child ID from the retained grant | Refuse |
+| A child envelope submitted by itself for the parent request | Refuse |
+| Forwarded evidence under a direct-only or device-required policy, or with a baseline reader | Refuse |
+
+Run `make coverage-floors` after installing the [Node.js SDK dependencies](../../sdks/node/README.md#build-from-this-checkout) for the offline SDK checks. Use `#/$defs/CrossProviderEnvelope` in the [schema](schemas/ohpp-1.0.schema.json) for structural checks. In a separate [local demonstration](../../demo/interop/README.md#delegate-across-providers), Alternate forwarded one `select` to the reference Resolver's browser path. The Node.js Requester verified both signatures and recorded one booking across repeated reads. The walkthrough also covers explicit relinking. Offline evidence checks do not exercise the forwarding transport or grant lifecycle. Adoption by unrelated providers and readers requires separate evidence.
 
 ## Check your own output
 

@@ -238,6 +238,100 @@ test('StatusResponse requires signed evidence for resolved status and permits un
   })
 })
 
+const childId = '00000000-0000-4000-8000-000000000003'
+const delegate = '00000000-0000-4000-8000-000000000004'
+const browser = { type: 'browser', id: 'web:' + delegate }
+const child = {
+  ...envelope,
+  innerAttestation: {
+    ...direct,
+    id: '00000000-0000-4000-8000-000000000005',
+    requestId: childId,
+    resolution: { method: 'direct', endpoint: browser },
+    signature: { algorithm: 'ES256', keyId: browser.id, value: 'identity-provider-authenticated' },
+  },
+  outerSignature: { ...signature, keyId: 'synthetic-remote-key' },
+}
+const forwarded = {
+  profile: 'ohpp-cross-provider-1',
+  resolver: 'https://resolver:8443',
+  requestId: childId,
+  attestation: child,
+}
+const crossProvider = {
+  ...envelope,
+  innerAttestation: {
+    ...direct,
+    resolution: { method: 'delegated', endpoint: browser, delegatedTo: delegate, forwarded },
+  },
+}
+
+test('The baseline reserves forwarded evidence for an opt-in profile', () => {
+  check('StatusResponse', {}, {
+    'cross-provider envelope in baseline status': { status: 'resolved', attestation: crossProvider },
+  })
+})
+
+for (const baseline of [direct, automatic, delegated]) {
+  test('Baseline rejects forwarded mixed with ' + baseline.resolution.method, () => {
+    check('ParticipationAttestation', {}, {
+      'forwarded conflicts with the baseline method': {
+        ...baseline,
+        resolution: { ...baseline.resolution, forwarded },
+      },
+    })
+  })
+}
+
+test('CrossProviderEnvelope describes a single forwarded browser choice', () => {
+  const parentResolution = crossProvider.innerAttestation.resolution
+  const withResolution = changes => ({
+    ...crossProvider,
+    innerAttestation: { ...crossProvider.innerAttestation, resolution: { ...parentResolution, ...changes } },
+  })
+  const withForwarded = changes => withResolution({ forwarded: { ...forwarded, ...changes } })
+  const withChild = changes => withForwarded({ attestation: { ...child, ...changes } })
+  const withChildInner = changes => withChild({ innerAttestation: { ...child.innerAttestation, ...changes } })
+  const childResolution = child.innerAttestation.resolution
+
+  check('CrossProviderEnvelope', { 'forwarded .NET browser shape': crossProvider }, {
+    'baseline direct': envelope,
+    'baseline delegation': { ...envelope, innerAttestation: delegated },
+    'direct with forwarding': withResolution({ method: 'direct' }),
+    'forwarded without delegate': withResolution({ delegatedTo: undefined }),
+    'unsupported profile': withForwarded({ profile: 'ohpp-cross-provider-2' }),
+    'missing forwarded request id': withForwarded({ requestId: undefined }),
+    'resolver uses HTTP': withForwarded({ resolver: 'http://resolver:8443' }),
+    'resolver is a URL with a path': withForwarded({ resolver: forwarded.resolver + '/status' }),
+    'resolver contains credentials': withForwarded({ resolver: 'https://user@resolver:8443' }),
+    'extra forward hop': withChildInner({ resolution: { ...childResolution, forwarded } }),
+    'delegated child': withChild({ innerAttestation: delegated }),
+    'automatic child': withChildInner({
+      resolution: { ...childResolution, method: 'auto-approved', autoApproveRule: 'Choose blue' },
+    }),
+    'child endpoint is a device': withChildInner({
+      resolution: { ...childResolution, endpoint: { ...browser, type: 'device' } },
+    }),
+    'child endpoint lacks web prefix': withChildInner({
+      resolution: { ...childResolution, endpoint: { ...browser, id: delegate } },
+    }),
+    'child lacks signed attestation id': withChildInner({ id: undefined }),
+    'child lacks signed request id': withChildInner({ requestId: undefined }),
+    'child lacks outer signature': withChild({ outerSignature: undefined }),
+    'child outer signature is not ES256': withChild({ outerSignature: { ...signature, algorithm: 'EdDSA' } }),
+    'child decision is multiselect': withChildInner({ decision: { selectedOptions: ['blue'], timestamp } }),
+    'child includes free text': withChildInner({ decision: { ...decision, value: 'light blue' } }),
+    'parent decision is text': {
+      ...crossProvider,
+      innerAttestation: { ...crossProvider.innerAttestation, decision: { value: 'blue', timestamp } },
+    },
+    'same-provider inner mixed with forwarding': withResolution({ delegatedAttestation: delegated.resolution.delegatedAttestation }),
+    'same-provider signature mixed with forwarding': withResolution({ delegatedSignature: signature }),
+    'rule mixed with forwarding': withResolution({ autoApproveRule: 'Choose blue' }),
+    'parent device evidence': { ...crossProvider, deviceAttestation: { signedInner: 'AA', outerSignature: signature } },
+  })
+})
+
 test('PublicKeySet describes public ES256 keys', () => {
   const ec = {
     kty: 'EC', kid: 'synthetic-resolver-key', alg: 'ES256', use: 'sig', crv: 'P-256',

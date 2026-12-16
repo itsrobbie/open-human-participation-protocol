@@ -19,6 +19,15 @@ export interface VerifyDeviceAttestationOptions {
   expectedRequestId?: string;
 }
 
+export interface CrossProviderVerification {
+  /** Independently admitted HTTPS origin of the forwarding destination. */
+  resolverUrl: string;
+  /** Child request ID retained from the forwarding grant. */
+  requestId: string;
+  /** Account ID bound to the forwarding grant. */
+  delegatedTo: string;
+}
+
 export interface VerifyOptions {
   /**
    * When true, only a direct resolution satisfies verification. Automated
@@ -28,6 +37,8 @@ export interface VerifyOptions {
   requireDirect?: boolean;
   /** Expected request ID the attested decision must be bound to. */
   expectedRequestId?: string;
+  /** When supplied, accept only the pinned cross-provider select profile. */
+  crossProvider?: CrossProviderVerification;
 }
 
 type CanonicalResolutionMethod = 'direct' | 'auto-approved' | 'delegated';
@@ -39,7 +50,11 @@ export class AttestationVerifier {
   private readonly httpClient: HttpClient;
   private readonly discovery: MetadataDiscovery;
 
-  constructor(httpClient: HttpClient, discovery: MetadataDiscovery) {
+  constructor(
+    httpClient: HttpClient,
+    discovery: MetadataDiscovery,
+    private readonly pinResolverOrigin = false,
+  ) {
     this.httpClient = httpClient;
     this.discovery = discovery;
   }
@@ -51,6 +66,7 @@ export class AttestationVerifier {
   ): Promise<VerificationResult> {
     return this.verifyWithOptions(envelope, resolverBaseUrl, {
       requireDirect: options.requireDirect,
+      crossProvider: options.crossProvider,
       expectedRequestId: options.expectedRequestId,
     });
   }
@@ -71,12 +87,12 @@ export class AttestationVerifier {
     resolverBaseUrl: string,
     options: VerifyDeviceAttestationOptions & VerifyOptions,
   ): Promise<VerificationResult> {
-    if (
-      !isRecord(envelope) ||
-      !isRecord(envelope.innerAttestation) ||
-      !isRecord(envelope.outerSignature)
-    ) {
+    if (!isEnvelope(envelope)) {
       return { valid: false, error: 'Attestation envelope is invalid' };
+    }
+
+    if (options.crossProvider !== undefined) {
+      return this.verifyForwarded(envelope, resolverBaseUrl, options);
     }
 
     const jwks = await this.fetchJwks(resolverBaseUrl);
@@ -134,6 +150,77 @@ export class AttestationVerifier {
     }
 
     return this.verifyDeviceLayer(envelope, deviceProof, jwks, options.expectedRequestId);
+  }
+
+  private async verifyForwarded(
+    envelope: AttestationEnvelope,
+    resolverBaseUrl: string,
+    options: VerifyDeviceAttestationOptions & VerifyOptions,
+  ): Promise<VerificationResult> {
+    const { crossProvider, expectedRequestId } = options;
+    const home = httpsOrigin(resolverBaseUrl);
+    const remote = httpsOrigin(crossProvider?.resolverUrl);
+    const childId = crossProvider?.requestId;
+    const delegatedTo = crossProvider?.delegatedTo;
+    if (
+      !home || !remote || home === remote ||
+      !isNonblank(expectedRequestId) || !isNonblank(childId) || !isNonblank(delegatedTo) ||
+      requestIdsMatch(expectedRequestId, childId)
+    ) {
+      return { valid: false, error: 'Cross-provider verification requires distinct origins and pinned request and delegate IDs' };
+    }
+    if (options.requireDirect || options.requireDevice) {
+      return { valid: false, error: 'Cross-provider delegation cannot satisfy direct or device evidence requirements' };
+    }
+
+    const parent = envelope.innerAttestation;
+    const homeKeys = await this.fetchJwks(home, true);
+    if (homeKeys instanceof Error) return { valid: false, error: homeKeys.message };
+    const homeKey = profileSigningKey(envelope.outerSignature, homeKeys);
+    if (!homeKey || !verifySignedJson(parent, envelope.outerSignature, homeKeys).valid) {
+      return { valid: false, error: 'Cross-provider parent signature verification failed' };
+    }
+
+    const resolution = parent.resolution;
+    const forwarded = resolution?.forwarded;
+    const endpointId = `web:${delegatedTo}`;
+    if (
+      !requestIdsMatch(expectedRequestId, parent.requestId) || parent.version !== '1.0' ||
+      !isSingleChoice(parent.decision) || !parseInstant(parent.decision.timestamp) ||
+      !isRecord(resolution) || resolution.method !== 'delegated' ||
+      resolution.delegatedTo !== delegatedTo || resolution.autoApproveRule != null ||
+      resolution.delegatedAttestation != null || resolution.delegatedSignature != null ||
+      !isBrowserEndpoint(resolution.endpoint, endpointId) || envelope.deviceAttestation != null ||
+      !isRecord(forwarded) || forwarded.profile !== 'ohpp-cross-provider-1' ||
+      httpsOrigin(forwarded.resolver) !== remote || !requestIdsMatch(childId, forwarded.requestId) ||
+      !isEnvelope(forwarded.attestation)
+    ) {
+      return { valid: false, error: 'Cross-provider parent does not match the pinned forwarding record' };
+    }
+
+    const child = forwarded.attestation;
+    const answer = child.innerAttestation;
+    if (
+      child.deviceAttestation != null || !requestIdsMatch(childId, answer.requestId) ||
+      answer.version !== parent.version || !isRecord(answer.resolution) ||
+      answer.resolution.method !== 'direct' || !isBrowserEndpoint(answer.resolution.endpoint, endpointId) ||
+      !isSingleChoice(answer.decision) || answer.decision.selectedOption !== parent.decision.selectedOption ||
+      answer.decision.timestamp !== parent.decision.timestamp
+    ) {
+      return { valid: false, error: 'Cross-provider child does not match the expected direct browser answer' };
+    }
+
+    const remoteKeys = await this.fetchJwks(remote, true);
+    if (remoteKeys instanceof Error) return { valid: false, error: remoteKeys.message };
+    const remoteKey = profileSigningKey(child.outerSignature, remoteKeys);
+    if (!remoteKey || !verifySignedJson(answer, child.outerSignature, remoteKeys).valid) {
+      return { valid: false, error: 'Cross-provider child signature verification failed' };
+    }
+    if (homeKey.x === remoteKey.x && homeKey.y === remoteKey.y) {
+      return { valid: false, error: 'Cross-provider signatures must use independent key material' };
+    }
+    const evidenceError = validateResolutionEvidence(answer, remoteKeys, child.outerSignature.keyId);
+    return evidenceError ? { valid: false, error: evidenceError } : { valid: true };
   }
 
   private verifyDeviceLayer(
@@ -253,18 +340,20 @@ export class AttestationVerifier {
     return { valid: true };
   }
 
-  private async fetchJwks(resolverBaseUrl: string): Promise<JwkSet | Error> {
-    const metadata = await this.discovery.getMetadata(resolverBaseUrl);
+  private async fetchJwks(resolverBaseUrl: string, pinned = this.pinResolverOrigin): Promise<JwkSet | Error> {
+    const metadata = await this.discovery.getMetadata(resolverBaseUrl, pinned);
     if (!metadata) {
       return new Error('Could not discover Resolver metadata');
     }
-    const jwksResponse = await this.httpClient.get(metadata.endpoints.keys);
+    const jwksResponse = pinned
+      ? await this.httpClient.get(metadata.endpoints.keys, undefined, true)
+      : await this.httpClient.get(metadata.endpoints.keys);
     if (!jwksResponse.ok) {
       return new Error('Could not fetch Resolver JWKS');
     }
     try {
       const jwks = JSON.parse(jwksResponse.body) as JwkSet;
-      if (!Array.isArray(jwks.keys)) {
+      if (!Array.isArray(jwks.keys) || !jwks.keys.every(isRecord)) {
         return new Error('Could not parse JWKS response');
       }
       return jwks;
@@ -272,6 +361,46 @@ export class AttestationVerifier {
       return new Error('Could not parse JWKS response');
     }
   }
+}
+
+function isEnvelope(value: unknown): value is AttestationEnvelope {
+  return isRecord(value) && isRecord(value.innerAttestation) && isRecord(value.outerSignature);
+}
+
+function httpsOrigin(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !/^https:\/\/[^/\\?#\s]+\/?$/i.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? undefined : url.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function isBrowserEndpoint(endpoint: unknown, expectedId: string): boolean {
+  return isRecord(endpoint) && endpoint.type === 'browser' && endpoint.id === expectedId;
+}
+
+function isSingleChoice(decision: ParticipationAttestation['decision']): boolean {
+  return isRecord(decision) && isNonblank(decision.selectedOption) &&
+    decision.selectedOptions == null && decision.value == null;
+}
+
+function profileSigningKey(signature: SignatureInfo, jwks: JwkSet): Jwk | undefined {
+  if (signature.algorithm !== 'ES256' || !isNonblank(signature.keyId)) return undefined;
+  const matches = jwks.keys.filter((key) => key.kid === signature.keyId);
+  const key = matches[0];
+  if (matches.length !== 1 || key.kty !== 'EC' || key.crv !== 'P-256') return undefined;
+  // Enforce canonical coordinates so equality is a comparison of key material.
+  try {
+    if (key.x && key.y &&
+        strictBase64urlDecode(key.x).length === 32 && strictBase64urlDecode(key.y).length === 32) {
+      return key;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 function verifyResolverSignature(
@@ -388,6 +517,7 @@ function findFieldMismatch(
   ) {
     return 'resolution.endpoint';
   }
+  if (resolution.forwarded != null) return 'resolution.forwarded';
   if (!sameOptionalString(resolution.autoApproveRule, inner.resolution.autoApproveRule)) {
     return 'resolution.autoApproveRule';
   }
@@ -496,7 +626,8 @@ function hasDelegationEvidence(resolution: ParticipationAttestation['resolution'
     resolution.autoApproveRule != null ||
     resolution.delegatedTo != null ||
     resolution.delegatedAttestation != null ||
-    resolution.delegatedSignature != null
+    resolution.delegatedSignature != null ||
+    resolution.forwarded != null
   );
 }
 
@@ -516,6 +647,9 @@ function validateResolutionEvidence(
     return 'Attestation decision timestamp is invalid';
   }
 
+  if (resolution.forwarded != null) {
+    return 'Cross-provider delegation requires explicit verification';
+  }
   const method = canonicalResolutionMethod(resolution.method);
   if (!method) {
     return 'Attestation resolution method is unsupported';

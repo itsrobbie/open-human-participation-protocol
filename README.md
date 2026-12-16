@@ -38,11 +38,12 @@ The repository contains a **1.0 protocol specification under development** and a
 | Can one app serve unrelated organisations? | [Pizza and Insurance](docs/06-getting-started/01-quick-start.md#try-one-flutter-client-with-pizza-and-insurance) used one iPhone enrollment for seven order steps and a claim decision. All eight signed responses verified against the same enrolled key. |
 | Can a service stop an agent and ask me? | In the [order demo](docs/06-getting-started/01-quick-start.md#watch-an-agent-wait-for-you), Pizza lets a scripted agent order, then requires a direct reply once you link OHPP. |
 | Can I change provider or client? | The [local interoperability demo](demo/interop/README.md) changes one at a time, with explicit relinking. It uses two provider implementations, two clients and a single-choice question. |
+| Can someone on another provider answer for me? | [Delegate across providers](demo/interop/README.md#delegate-across-providers) passes one choice to an account on a second Resolver. The Node.js Requester checks both signatures and records a delegated answer. |
 | What did the phone sign? | The [signed example](docs/04-specification/examples/device-attestation.json) illustrates the device evidence for a direct reply using synthetic keys. |
 
 Use Portal’s [participation choices](docs/06-getting-started/01-quick-start.md#try-participation-choices-with-marketplace) to save an answer for future matching requests, require your enrolled device or assign an eligible request to another user on the same Resolver. Both SDKs let a Requester verify the [reported resolution method](docs/04-specification/01-message-schemas.md#resolution-methods) and require a direct reply for a specific request. A Requester can also require evidence from an enrolled device.
 
-The open interface connects Requesters to Resolvers. Each provider chooses how to communicate with its clients. Cross-provider federation and automatic account migration are outside these demonstrations.
+The open interface connects Requesters to Resolvers. Each provider chooses how to communicate with its clients. Delegation across two providers is optional. Moving an account still requires an explicit link to the new provider.
 
 A valid signature tells you which key signed which bytes. On the iPhone, the participant also reported seeing Face ID prompts and both services in History. The signature alone cannot establish identity, attention, understanding or the exact screen shown. [What the evidence means](docs/03-the-protocol/03-how-it-works.md)
 

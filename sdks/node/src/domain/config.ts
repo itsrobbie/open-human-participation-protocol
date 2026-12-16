@@ -14,6 +14,8 @@ export interface OhppClientOptions {
   callbackPath: string;
   /** URL of the Resolver this app communicates with */
   resolverUrl: string;
+  /** Refuse redirects on Resolver requests and signature verification. */
+  pinResolverOrigin?: boolean;
   /** Credential store for persisting registration tokens */
   credentialStore: CredentialStore;
   /** Optional icon URL for display in Client UIs */

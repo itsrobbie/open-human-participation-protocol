@@ -164,7 +164,7 @@ That envelope is the evidence. Any `selectedOption`, `selectedOptions`, or `valu
 ### Verify the answer for your request
 
 1. Require a successful `resolved` status read carrying a well-formed envelope. Use the registered Resolver's advertised JWKS. Select a compatible key by `outerSignature.keyId`.
-2. Verify the Resolver signature over the [canonical inner bytes](../04-specification/01-message-schemas.md#canonical-signed-json). Use the same discovered key to verify nested evidence when the method is `delegated`.
+2. Verify the Resolver signature over the [canonical inner bytes](../04-specification/01-message-schemas.md#canonical-signed-json). Use the same discovered key to verify nested evidence for same-Resolver delegation.
 3. Check that the signed `requestId` and `version` match the submitted request. Validate the [resolution method and required fields](../04-specification/01-message-schemas.md#resolution-methods). If you require a direct response, accept only a verified `direct` result.
 4. Read `decision.selectedOption`, `decision.selectedOptions` or `decision.value` from the verified inner record. Check the original type, option keys or input constraints, time and account. Apply your acceptance policy before acting. Treat missing, malformed, mismatched or unsupported evidence as a verification failure.
 
@@ -173,6 +173,34 @@ That envelope is the evidence. Any `selectedOption`, `selectedOptions`, or `valu
 Use the [embedded device verification rules](../04-specification/01-message-schemas.md#deviceattestation-optional-embedded-device-verification) if your application requires this optional profile. They check the Resolver endorsement of the enrolled public key, the device signature over the original payload bytes and their linkage to the signed inner record and expected request. Require the evidence on a verified `direct` result. Reject the outcome for this policy if proof is missing or invalid.
 
 Successful verification authenticates the Resolver's reported method and answer, and with embedded proof it authenticates the enrolled key's signature. Identity, physical presence, comprehension, protected presentation and genuine hardware are outside those checks. The same device key can be recognised across recipients.
+
+### Verify an opt-in cross-provider reply
+
+For a forwarded delivery-day question, keep the original request and its home Resolver binding. Your app must already allow a particular remote Resolver origin. Before accepting a reply, retain the forwarding record with the child ID and registered delegate and match its origin to that configured origin. The local [interop walkthrough](../../demo/interop/README.md) shows how the owner grants forwarding in the demo.
+
+For example, let `parentId` be the original ID from Step 4 and `userId` the home registration's user ID. The following values illustrate the independent origin and the two fields retained from the grant.
+
+```js
+const crossProvider = {
+  resolverUrl: "https://resolver:8443",
+  requestId: "22222222-2222-4222-8222-222222222222",
+  delegatedTo: "example-delegate"
+};
+
+const status = await client.getStatus(parentId, userId, { crossProvider });
+```
+
+To verify a retained envelope, pass the same narrowly scoped forwarding record.
+
+```js
+const result = await client.verifyAttestation(envelope, { expectedRequestId: parentId, crossProvider });
+```
+
+For polling, require a verified resolved status. For a retained envelope, require successful verification. Supplying `crossProvider` restricts verification to forwarded evidence and requires both signatures and their linkage. Direct-only and device-required policies reject a forwarded result. The .NET and earlier readers refuse the forwarded profile.
+
+Check that the signed single choice is one you offered, such as `fri`, and that the answer meets the original deadline. Confirm that the original operation is still open and can apply the choice once. Read only the signed decision. Treat pending, invalid, unsupported, expired or cancelled outcomes as supplying no decision. See [trust assumptions](../04-specification/03-security.md#cross-provider-verification).
+
+If the user switches home provider, create a fresh link and send new requests through it. Keep previous receipts tied to their issuer and original operation. Use the [relinking rules](../04-specification/02-ceremonies.md#relinking) for pending requests and provider settings.
 
 ---
 

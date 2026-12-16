@@ -49,6 +49,39 @@ The two providers deliberately support a compatible client transport. The CLI us
 
 This exercise demonstrates explicit relinking for one compatible request type. Third-party support, federation, automatic migration, device identity, protected display and physical human participation remain untested. Both clients here use software keys. The host driver automates the interaction.
 
+## What changes when you switch
+
+The first two rounds keep the same Insurance account and the same running CLI. After relinking, compare the two completed claims in Claim History. The earlier claim keeps its original participation record. The new question goes to the new provider.
+
+| Item | In this demonstration |
+| --- | --- |
+| Outstanding questions | Insurance refuses to disconnect while a claim awaits participation. Complete it or let it expire and refresh. Pending work never moves to another provider. |
+| Service registrations | Disconnect removes the stored Insurance connection. Link each service again with a new challenge. Removing a local connection does not revoke a remote registration. |
+| Access at the old provider | Revoke the service in its provider settings where supported. The reference Portal can revoke a registration and cancel its pending requests. Alternate is an in-memory fixture. Stopping it discards its state. |
+| Rules, grants and device keys | These belong to the provider. Review them there, enrol again and explicitly set up any choices you want at the new provider. |
+| Receipts and history | Insurance keeps its own claim history. Provider inboxes and histories stay separate. Offline verification of an old receipt requires the applicable public keys and original context. Save those before a temporary signer stops. |
+
+## Delegate across providers
+
+Someone else can answer one question without changing your provider. Here, the owner uses Alternate. Their delegate uses the reference Resolver. A synthetic workshop service wants a choice between two time slots.
+
+From the repository root, use the [development prerequisites](../../README.md#run-it-locally) plus Node.js 20 or later and npm. Use a fresh development tenant with Docker Compose supporting `!override`. The exercise uses the shared local Postgres, Keycloak and development certificate authority and a separate delegation database. It drives synthetic accounts through HTTPS, including the same browser-answer endpoint as Portal. No phone, real booking or manual login is required.
+
+```sh
+make independence
+make independence-stop
+```
+
+1. The workshop service registers with Alternate. The delegate separately links Alternate as a Requester at the reference Resolver. Each registration uses its own challenge and callback.
+2. The owner forwards the pending choice, withdraws the grant, then grants it again. Withdrawal leaves the original pending. The new grant has a fresh request ID. A late reply to the old grant cannot complete it.
+3. The delegate answers the forwarded question. Alternate checks the signed direct reply before returning a delegated result. The original Requester checks both providers’ signatures and the expected grant. Reading the result twice should create only one booking in memory.
+
+Look for one booking, two different request IDs and different signer fingerprints. The test harness drives the owner and delegate and passes the grant details to the Requester before the answer. This is a local setup for exchanging those details. There is no public delegate directory. A real Requester must establish its own trust and decide whether to accept delegation.
+
+`make independence-stop` removes the demo containers and certificate copies. The shared backing services and database persist. Use the same `STACK_ID` on both commands if set explicitly. Each run starts a fresh provider session. Wait for it to finish before running it again with the same `STACK_ID`. Use separate IDs for simultaneous runs.
+
+The [optional evidence profile](../../docs/04-specification/01-message-schemas.md#cross-provider-delegated-profile) covers one delegated `select` and a direct browser response. The account link and grant controls are provider features. Only the Node.js SDK opts into this profile. The base readers and the .NET SDK keep their existing verification rules.
+
 ## Capture Alternate conformance cases
 
 From the repository root, run `node demo/interop/alternate/conformance.mjs > bundle.json` with Node 20 or later. The driver creates a fresh in-memory Alternate instance, a synthetic requester registration and separate owner, device and delegate credentials. It uses the provider handler and an in-process requester callback transport. No listener, external services or installed packages are required.

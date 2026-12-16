@@ -3,15 +3,16 @@ import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { siteInput } from '../site/inputs.mjs'
-import { plan } from './verify.mjs'
+import { independenceInput, plan } from './verify.mjs'
 
 const jobFlags = new Map([
   ['contracts', null], ['coverage-floors', 'coverage'], ['e2e', 'e2e'], ['dotnet', 'dotnet'],
   ['bank-ui', 'bank_ui'], ['portal', 'portal'], ['native', 'native'], ['flutter', 'flutter'],
   ['strict', 'strict'], ['site', 'site'], ['pages-deploy', 'site'], ['conformance', 'conformance'],
+  ['independence', 'independence'],
 ])
 const flags = [...new Set(jobFlags.values())].filter(Boolean)
-const independentlyRoutedAdditions = new Set(['site', 'pages-deploy', 'conformance'])
+const independentlyRoutedAdditions = new Set(['site', 'pages-deploy', 'conformance', 'independence'])
 const workflowPath = /^\.github\/workflows\/[^/]+\.ya?ml$/
 const laneSuites = {
   host: ['test-unit-sdk', 'test-unit-lab', 'test-unit-bank', 'test-unit-bank-offline', 'test-unit-resolver'],
@@ -32,10 +33,11 @@ const fallback = reason => ({
 
 // The local verifier owns application inputs. These exceptions describe CI-only
 // dependencies and checks that have no matching standalone local suite.
-export function selectJobs(paths, changedWorkloads) {
+export function selectJobs(paths, changedWorkloads, webStackChanged = false) {
   if (paths.some(file => workflowPath.test(file)) && !changedWorkloads)
     return fallback('workflows were not compared')
   const jobs = Object.fromEntries(flags.map(name => [name, false]))
+  jobs.e2e = webStackChanged
   const lanes = new Set()
   for (const id of changedWorkloads ?? []) {
     if (!jobFlags.has(id)) return fallback('unknown changed workflow job')
@@ -47,6 +49,7 @@ export function selectJobs(paths, changedWorkloads) {
     jobs.site ||= siteInput(file)
     if ((/\.md$/i.test(file) && !file.startsWith('docs/') && !file.startsWith('conformance/')) || file.startsWith('.github/workflows/') ||
         ['scripts/verify.mjs', 'scripts/ci-plan.mjs'].includes(file)) continue
+    jobs.independence ||= independenceInput(file)
     if (file === 'scripts/check-coverage-floors.mjs') {
       jobs.coverage = true
       continue
@@ -152,17 +155,20 @@ export function planEvent(env, runGit = git, parseWorkflows = parseYAML) {
   if (!diff) return fallback('empty event comparison')
   const paths = diff.slice(0, -1).split('\0')
   const makefile = paths.indexOf('Makefile')
+  let webStackChanged = false
   if (makefile >= 0) {
     try {
       const before = runGit('show', `${baseline}:Makefile`)
       const after = runGit('show', `${checkout}:Makefile`)
-      if (before !== after && outsideWebStack(before) === outsideWebStack(after))
-        paths[makefile] = 'docker-compose.apps.yml'
+      if (before !== after && outsideWebStack(before) === outsideWebStack(after)) {
+        paths.splice(makefile, 1)
+        webStackChanged = true
+      }
     } catch {
       return fallback('Makefile comparison unavailable')
     }
   }
-  if (!paths.some(file => workflowPath.test(file))) return selectJobs(paths)
+  if (!paths.some(file => workflowPath.test(file))) return selectJobs(paths, undefined, webStackChanged)
   try {
     const before = workflowJobs(baseline, runGit, parseWorkflows)
     const after = workflowJobs(checkout, runGit, parseWorkflows)
@@ -171,7 +177,7 @@ export function planEvent(env, runGit = git, parseWorkflows = parseYAML) {
         [...before.keys()].some(id => !after.has(id)))
       return fallback('workflow job IDs changed')
     const changed = [...after.keys()].filter(id => !isDeepStrictEqual(before.get(id), after.get(id)))
-    return selectJobs(paths, changed)
+    return selectJobs(paths, changed, webStackChanged)
   } catch {
     return fallback('workflow comparison unavailable')
   }

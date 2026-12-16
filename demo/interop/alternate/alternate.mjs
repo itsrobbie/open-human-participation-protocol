@@ -70,7 +70,7 @@ function validAnswer(request, answer) {
 }
 
 export function createAlternate(
-  { origin, requesterId, requesterOrigin, username, password, participationChoice },
+  { origin, requesterId, requesterOrigin, username, password, participationChoice, forwarding },
   request = fetch,
 ) {
   if (!origin || !requesterId || !requesterOrigin || !username || !password)
@@ -106,7 +106,92 @@ export function createAlternate(
   }
   const byRegistration = (token) => [...registrations.values()].find((r) => r.accessToken === token)
   const expire = (rec, now = Date.now()) => {
-    if (rec.status === 'pending' && rec.expiry && Date.parse(rec.expiry) <= now) rec.status = 'expired'
+    if (rec.status === 'pending' && rec.expiry && Date.parse(rec.expiry) <= now) {
+      rec.status = 'expired'
+      invalidateForward(rec)
+    }
+  }
+
+  async function cancelForward(grant) {
+    try {
+      await forwarding.cancel(grant)
+    } catch {
+      // Remote cleanup cannot change the local withdrawal or cancellation.
+    }
+  }
+  function invalidateForward(rec) {
+    const grant = rec.forward?.grant ?? rec.forward?.cleanup
+    delete rec.forward
+    if (grant) void cancelForward(grant)
+  }
+  function readForwardGrant(result, parentId) {
+    const { resolverUrl, requestId, delegatedTo } = result
+    const remote = URL.canParse(resolverUrl) && new URL(resolverUrl)
+    if (remote && remote.protocol === 'https:' && remote.origin === resolverUrl &&
+        remote.origin !== new URL(origin).origin && typeof requestId === 'string' &&
+        DASHED.test(requestId) && requestId.toLowerCase() !== parentId &&
+        typeof delegatedTo === 'string' && delegatedTo.trim()) {
+      return { resolverUrl, requestId, delegatedTo }
+    }
+  }
+  async function sendForward(rec, slot) {
+    const { id, version, type, action, options, createdAt, expiry } = rec.request
+    const { summary, description, rationale, category } = action
+    let prepared
+    let grant
+    try {
+      const result = await forwarding.send({
+        id, version, type, createdAt, expiry,
+        action: { summary, description, rationale, category },
+        options: options.map(({ key, label }) => ({ key, label })),
+      }, (binding) => { prepared = readForwardGrant(binding, rec.id) })
+      grant = readForwardGrant(result, rec.id)
+    } catch {
+      // A failed response may follow a successful send. Keep the slot until withdrawal.
+    }
+    expire(rec)
+    if (rec.forward === slot) {
+      if (grant) slot.grant = grant
+      else slot.cleanup = prepared
+    } else if (grant ?? prepared) {
+      // The child may only have reached the Resolver after local withdrawal.
+      void cancelForward(grant ?? prepared)
+    }
+  }
+  async function pollForward(rec) {
+    const slot = rec.forward
+    const grant = slot?.grant
+    if (!grant) return
+    let child
+    try {
+      // The adapter verifies the remote signature using its configured binding.
+      child = await forwarding.poll(grant)
+    } catch {
+      // The requester can poll again while the grant is active.
+    }
+    const now = Date.now()
+    expire(rec, now)
+    if (rec.status !== 'pending' || rec.forward !== slot || !child) return
+    const { requestId, version, decision, resolution, issuedAt } = child.innerAttestation ?? {}
+    if (child.outerSignature?.algorithm !== 'ES256' || child.deviceAttestation != null ||
+        typeof requestId !== 'string' || requestId.toLowerCase() !== grant.requestId.toLowerCase() ||
+        version !== rec.request.version || !decision ||
+        !Object.keys(decision).every((key) => key === 'selectedOption' || key === 'timestamp' ||
+          ((key === 'selectedOptions' || key === 'value') && decision[key] === null)) ||
+        !exactFields(resolution, 'method', 'endpoint') || resolution.method !== 'direct' ||
+        !exactFields(resolution.endpoint, 'type', 'id') || resolution.endpoint.type !== 'browser' ||
+        resolution.endpoint.id !== `web:${grant.delegatedTo}` || !offered(rec.request, decision.selectedOption) ||
+        typeof decision.timestamp !== 'string' || issuedAt !== decision.timestamp) return
+    const timestamp = Date.parse(decision.timestamp)
+    if (!Number.isFinite(timestamp) || timestamp <= Date.parse(rec.request.createdAt) || timestamp > now) return
+
+    resolve(rec, attestation(rec, decision, {
+      method: 'delegated', endpoint: resolution.endpoint, delegatedTo: grant.delegatedTo,
+      forwarded: {
+        profile: 'ohpp-cross-provider-1', resolver: grant.resolverUrl, requestId: grant.requestId, attestation: child,
+      },
+    }))
+    delete rec.forward
   }
 
   function resolverSignature(bytes) {
@@ -166,6 +251,15 @@ export function createAlternate(
           },
         })
       if (method === 'GET' && p === '/keys') return reply(200, { keys: [resolverJwk] })
+
+      if (forwarding && method === 'GET' && p === '/.well-known/ohpp/app-metadata')
+        return reply(200, forwarding.metadata)
+      if (forwarding && method === 'POST' && p === '/ohpp/registration-callback')
+        return (await forwarding.accept(input)) === true ? reply(200, { ok: true }) : reply(400, { error: 'invalid callback' })
+      if (forwarding && method === 'POST' && p === '/api/forwarding/challenge') {
+        if (token !== sessionToken) return reply(401, { error: 'owner required' })
+        return reply(200, { challengePayload: forwarding.challenge() })
+      }
 
       if (method === 'POST' && p === '/api/auth/login') {
         const body = input
@@ -276,6 +370,32 @@ export function createAlternate(
 
       // These controls are private to this provider. The public request cannot
       // set a rule, grant authority, or submit a delegate answer.
+      const forwardMatch = forwarding && p.match(/^\/api\/participation\/([^/]+)\/forward$/)
+      if (forwardMatch && ['PUT', 'DELETE'].includes(method)) {
+        if (token !== sessionToken) return reply(401, { error: 'owner required' })
+        const rec = requests.get(forwardMatch[1])
+        if (!rec) return reply(404, { error: 'not found' })
+        expire(rec)
+        if (rec.status !== 'pending') return reply(409, { error: 'request is not pending' })
+        if (method === 'DELETE') {
+          invalidateForward(rec)
+          return reply(200, { ok: true })
+        }
+        if (rec.request.type !== 'select') return reply(400, { error: 'select request required' })
+        if (rec.delegatedTo) return reply(409, { error: 'request already assigned' })
+        if (!rec.forward) {
+          const slot = {}
+          rec.forward = slot
+          slot.sending = sendForward(rec, slot)
+        }
+        const slot = rec.forward
+        await slot.sending
+        expire(rec)
+        if (rec.forward !== slot) return reply(409, { error: 'grant is no longer active' })
+        if (!slot.grant) return reply(502, { error: 'forwarding could not be confirmed' })
+        return reply(200, slot.grant)
+      }
+
       if (participationChoice?.automation === true && p === '/api/participation/rule' &&
           ['PUT', 'DELETE'].includes(method)) {
         if (token !== sessionToken) return reply(401, { error: 'owner required' })
@@ -314,6 +434,7 @@ export function createAlternate(
         expire(rec, now.getTime())
         if (rec.status !== 'pending') return reply(409, { error: 'request is not pending' })
         if (grant) {
+          if (method === 'PUT' && rec.forward) return reply(409, { error: 'request already assigned' })
           if (method === 'PUT' && (input?.delegateId !== delegateId || rec.request.type !== 'select'))
             return reply(400, { error: 'select request and local delegate required' })
           rec.delegatedTo = method === 'PUT' ? delegateId : undefined
@@ -343,8 +464,10 @@ export function createAlternate(
         if (statusMatch[2] === 'cancel') {
           if (rec.status !== 'pending') return reply(409, { error: 'request is not pending' })
           rec.status = 'cancelled'
+          invalidateForward(rec)
           return reply(200, { status: rec.status })
         }
+        if (rec.forward?.grant) await pollForward(rec)
         const out = { requestId: rec.id, status: rec.status }
         if (rec.status === 'resolved') {
           out.attestation = rec.envelope
@@ -434,7 +557,7 @@ export function createAlternate(
         if (!dev) return reply(401, { error: 'unauthorized' })
         for (const rec of requests.values()) expire(rec)
         return reply(200, [...requests.values()]
-          .filter((rec) => rec.status === 'pending' && !rec.delegatedTo)
+          .filter((rec) => rec.status === 'pending' && !rec.delegatedTo && !rec.forward)
           .map(inboxItem))
       }
 
@@ -467,10 +590,9 @@ export function createAlternate(
         const rec = requests.get(String(body.requestId).toLowerCase())
         if (!rec) return reply(404, { error: 'request not found' })
         if (rec.status !== 'pending' || rec.delegatedTo) return fail('request is not available to this device')
-        if (rec.expiry && Date.parse(rec.expiry) <= Date.now()) {
-          rec.status = 'expired'
-          return fail('request expired')
-        }
+        expire(rec)
+        if (rec.status === 'expired') return fail('request expired')
+        if (rec.forward) return fail('request is not available to this device')
         const field = decisionFields[rec.request.type]
         if (
           !exactFields(payload, 'id', 'requestId', 'version', 'decision', 'resolution', 'issuedAt') ||
@@ -534,14 +656,23 @@ async function readBody(req) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { ORIGIN, REQUESTER_ID, REQUESTER_ORIGIN, DEMO_USERNAME, DEMO_PASSWORD, TLS_CERT, TLS_KEY } =
-    process.env
+  const {
+    ORIGIN, REQUESTER_ID, REQUESTER_ORIGIN, DEMO_USERNAME, DEMO_PASSWORD, TLS_CERT, TLS_KEY,
+    FORWARD_RESOLVER, FORWARD_APP_ID, OHPP_SDK_URL,
+  } = process.env
+  let forwarding
+  if (FORWARD_RESOLVER) {
+    const { createForwarding } = await import('./forwarding.mjs')
+    const sdk = await import(OHPP_SDK_URL)
+    forwarding = createForwarding({ origin: ORIGIN, resolverUrl: FORWARD_RESOLVER, appId: FORWARD_APP_ID, sdk })
+  }
   const handle = createAlternate({
     origin: ORIGIN,
     requesterId: REQUESTER_ID,
     requesterOrigin: REQUESTER_ORIGIN,
     username: DEMO_USERNAME,
     password: DEMO_PASSWORD,
+    forwarding,
   })
   https
     .createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, async (req, res) => {

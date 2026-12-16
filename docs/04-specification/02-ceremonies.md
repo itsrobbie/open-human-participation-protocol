@@ -190,7 +190,7 @@ Verifier                          Resolver (JWKS endpoint only)
 
 ### What "valid" means
 
-A valid outer (Resolver) signature proves the Resolver signed that inner attestation, and it has not been tampered with since. For a delegated result, a verified `delegatedSignature` additionally proves that the same Resolver signed the nested delegate attestation for this request. When `deviceAttestation` is present and also verifies, it additionally proves the enrolled device key signed those exact response bytes and the Resolver endorsed the enclosed device public key. See [Attestation envelope](01-message-schemas.md#attestation-envelope) for the full check sequence and the public example in [device-attestation.json](examples/device-attestation.json).
+A valid outer (Resolver) signature proves the Resolver signed that inner attestation, and it has not been tampered with since. For a same-Resolver delegated result, a verified `delegatedSignature` additionally proves that the same Resolver signed the nested delegate attestation for this request. When `deviceAttestation` is present and also verifies, it additionally proves the enrolled device key signed those exact response bytes and the Resolver endorsed the enclosed device public key. See [Attestation envelope](01-message-schemas.md#attestation-envelope) for the full check sequence and the public example in [device-attestation.json](examples/device-attestation.json).
 
 Neither result proves the identity of the human (identity verification is the provider's responsibility; `userId` is an opaque identifier on that Resolver), that the human carefully considered their decision, protected on-screen presentation, or physical presence. Resolver-to-client transport is provider-specific; changing the requester does not change the client, and changing the provider may change that transport.
 
@@ -202,52 +202,32 @@ The [Requester integration guide](../06-getting-started/02-integrate-requester.m
 
 ### Offline verification
 
-Retain the original signed envelope, the trusted keys applicable at the time and the request context. A verifier with these inputs can check the signatures offline. The ordinary SDK calls can fetch keys over the network. A cached key alone says nothing about current trust status.
+Retain the original signed envelope, the trusted keys applicable at the time and the request context. For cross-provider evidence retain both issuers' keys and the expected forwarding record. A verifier with these inputs can check the signatures offline. The ordinary SDK calls can fetch keys over the network. A cached key alone says nothing about current trust status.
 
 ## Federation (cross-provider delegation)
 
-This optional design describes forwarding between compatible Resolvers. Both parties need to support forwarding and the relevant delegation policy. The local substitution walkthrough demonstrates relinking, not federation. Cross-provider forwarding is future work, not current support. The verifiable delegated profile in this revision stays within one trusted Resolver and is verified only against that Resolver's JWKS (see [Resolution methods](01-message-schemas.md#resolution-methods)). Current verifiers must not accept a cross-issuer chain as a delegated result under that profile.
+The optional [cross-provider delegated profile](01-message-schemas.md#cross-provider-delegated-profile) uses two independently configured Resolvers. Home Resolver A acts as a Requester to remote Resolver B. It uses ordinary registration, discovery, request submission and polling at B.
 
 ### Sequence
 
-```
-Requester            Resolver A (user's)          Resolver B (delegate's)       Delegate's Attester
-    │                      │                            │                              │
-    │── 1. Request ───────>│                            │                              │
-    │                      │                            │                              │
-    │              2. Check delegation rules             │                              │
-    │                 (matches - forward to B)           │                              │
-    │                      │                            │                              │
-    │                      │── 3. POST to federation ──>│                              │
-    │                      │   endpoint on Resolver B   │                              │
-    │                      │                            │── 4. Route to delegate ──────>│
-    │                      │                            │                              │
-    │                      │                            │                    5. Delegate participates
-    │                      │                            │                              │
-    │                      │                            │<── 6. Inner attestation ──────│
-    │                      │                            │                              │
-    │                      │<── 7. Return inner ────────│                              │
-    │                      │       attestation          │                              │
-    │                      │                            │                              │
-    │              8. Wrap: outer attestation            │                              │
-    │                 method=delegated                   │                              │
-    │                 delegatedAttestation=inner         │                              │
-    │                      │                            │                              │
-    │<── 9. Wrapped attestation ──│                     │                              │
-```
+1. The owner authorises a separate setup challenge linking A to the delegate's account at B. A retains B's own registration, user ID and credentials.
+2. The owner explicitly grants forwarding for an eligible, unassigned, pending `select` at A. A holds the active slot while forwarding so direct replies, automation and local delegation cannot race it. Repeating a live grant returns its existing child ID. If a send is uncertain, A holds the slot until explicit withdrawal.
+3. A submits a fresh child ID at B with the original question, options and expiry. It uses its B registration for authentication and `validation.userId`. The parent's validation, user identifier and credentials stay at A.
+4. A polls B and verifies the returned evidence for the retained child ID, version, delegate, browser method, offered option and decision time. It completes the parent once, while the grant and request are still active, pending and live. Withdrawal or parent cancellation invalidates the grant immediately, including while a send or poll is outstanding. A attempts to cancel the child and ignores late replies. A new assignment uses a new child ID.
 
 ### What the Requester sees
 
-In that future design, the Requester would receive an attestation where:
-- `resolution.method` = `"delegated"`
-- `resolution.delegatedTo` identifies the delegate
-- `resolution.delegatedAttestation` contains the full inner attestation from the delegate's Resolver
-
-Both attestations would be independently verifiable using their respective Resolver's JWKS. That cross-provider verification is not part of the current profile. In the current same-Resolver profile, the nested attestation is the delegate's direct browser answer (`endpoint.id` = `web:<delegatedTo>`) for the same request, and `resolution.delegatedSignature` is verified against the same JWKS key as `outerSignature`.
+A resolved result reports `method: delegated` and carries B's signed envelope inside A's signed inner record. The Requester verifies A against the original registration and parent ID. It verifies B against a separately admitted origin and the expected child ID and delegate from the forwarding record retained before accepting the answer. A checks the child with the same bindings before wrapping it. See [security checks](03-security.md#cross-provider-verification).
 
 ### Delegation is a Resolver feature
 
-The protocol does not define how delegation rules are configured. That's up to the Resolver/Client App implementation. Rule and delegate authorisation for the current same-Resolver profile is likewise provider setup outside the generic exchange. A future cross-provider profile would need its own endpoint and verification rules before any peer could require or rely on it. Resolvers may choose not to support federation at all (set `endpoints.federation` to null in their metadata).
+Providers own the controls for linking, granting and withdrawing delegation. The optional profile uses the ordinary participation endpoints at B and leaves `endpoints.federation` reserved. Direct-only and device-required policies refuse a forwarded result. Baseline readers continue to use the same-Resolver rules.
+
+### Relinking
+
+Changing home provider uses a fresh registration challenge and an explicit replacement of the Requester's binding. Send subsequent requests through the new binding. Reconcile or close old pending requests using the original binding and prevent late results from authorising effects after the switch. Keep existing receipts with their original request and issuer provenance. Credentials, pending requests, saved choices, local automation and grants stay with the old provider or their original records. Configure any new provider choices explicitly.
+
+The [local interop walkthrough](../../demo/interop/README.md) describes the synthetic forwarding and relinking exercises.
 
 ---
 

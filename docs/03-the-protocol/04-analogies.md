@@ -14,8 +14,8 @@ Once linked, the client can collect a choice, a date or a written response. The 
 
 ## A household explains delegation
 
-Imagine Robbie asks his wife to handle delivery slots while he is away. They use different providers. A provider supporting cross-provider delegation could forward a question and return a record marked `delegated`. The shop would decide whether a delegate may answer this particular question. Delegation that can be verified in this revision stays within one trusted provider and carries signed evidence of the delegate's answer to the same request.
+Imagine Robbie asks his wife to handle delivery slots while he is away. They use different providers. A provider supporting cross-provider delegation could forward a question and return a record marked `delegated`. The shop would decide whether a delegate may answer this particular question. The original delegation profile covers people who share one provider. The optional cross-provider profile carries a signed reply from the second provider inside the first provider’s signed record.
 
-The cross-provider version is a design example. The [provider substitution demo](../../demo/interop/README.md) switches providers through registration. It does not forward a live request between them.
+[Try one forwarded choice](../../demo/interop/README.md#delegate-across-providers) between two local providers. The original service can tell that a delegate answered and check both providers’ signatures. The [provider substitution demo](../../demo/interop/README.md) shows how to change your own provider instead.
 
 [See the protocol boundary](02-roles.md) · [Read the federation design](../04-specification/02-ceremonies.md#federation-cross-provider-delegation)

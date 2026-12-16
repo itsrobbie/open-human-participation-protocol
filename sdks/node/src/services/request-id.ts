@@ -6,7 +6,8 @@
  * case-insensitively. Any other (legacy opaque) identifier compares exactly,
  * byte for byte. Non-string values never match.
  */
-function canonicalUuid(value: string): string | null {
+export function canonicalUuid(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
   if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value)) return value.toLowerCase();
   if (/^[0-9a-fA-F]{32}$/.test(value)) {
     const h = value.toLowerCase();

@@ -71,6 +71,8 @@ export interface TransactionInfo {
 // --- Send Request Parameters (user-facing) ---
 
 export interface SendRequestParams {
+  /** Optional fresh UUID assigned by the caller before submission. */
+  requestId?: string;
   userId: string;
   type: RequestType;
   action: ActionInfo;
@@ -159,6 +161,15 @@ export interface ResolutionInfo {
    * resolutions.
    */
   delegatedSignature?: SignatureInfo;
+  /** Optional one-hop cross-provider evidence. Requires explicit verification pins. */
+  forwarded?: ForwardedAttestation;
+}
+
+export interface ForwardedAttestation {
+  profile: 'ohpp-cross-provider-1';
+  resolver: string;
+  requestId: string;
+  attestation: AttestationEnvelope;
 }
 
 export interface SignatureInfo {

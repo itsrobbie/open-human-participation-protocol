@@ -191,12 +191,21 @@
         "id": { "$ref": "#/$defs/NonBlank" }
       }
     },
+    "BrowserEndpoint": {
+      "$ref": "#/$defs/Endpoint",
+      "type": "object",
+      "properties": {
+        "type": { "const": "browser" },
+        "id": { "type": "string", "pattern": "^web:\\S" }
+      }
+    },
     "Resolution": {
       "description": "Canonical signed methods. Historical automated spellings belong to separate compatibility readers.",
       "type": "object",
       "required": ["method", "endpoint"],
       "properties": {
         "method": { "enum": ["direct", "auto-approved", "delegated"] },
+        "forwarded": false,
         "endpoint": { "$ref": "#/$defs/Endpoint" },
         "autoApproveRule": {
           "anyOf": [{ "$ref": "#/$defs/NonBlank" }, { "type": "null" }]
@@ -258,7 +267,7 @@
         "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$" }
       }
     },
-    "ParticipationAttestation": {
+    "AttestationFields": {
       "type": "object",
       "required": ["id", "requestId", "version", "decision", "resolution", "signature", "issuedAt"],
       "properties": {
@@ -266,9 +275,16 @@
         "requestId": { "$ref": "#/$defs/UuidV4" },
         "version": { "$ref": "#/$defs/ProfileVersion" },
         "decision": { "$ref": "#/$defs/Decision" },
-        "resolution": { "$ref": "#/$defs/Resolution" },
+        "resolution": { "type": "object" },
         "signature": { "$ref": "#/$defs/SignatureInfo" },
         "issuedAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "ParticipationAttestation": {
+      "$ref": "#/$defs/AttestationFields",
+      "type": "object",
+      "properties": {
+        "resolution": { "$ref": "#/$defs/Resolution" }
       }
     },
     "DelegatedAttestation": {
@@ -281,11 +297,7 @@
           "properties": {
             "method": { "const": "direct" },
             "endpoint": {
-              "type": "object",
-              "properties": {
-                "type": { "const": "browser" },
-                "id": { "type": "string", "pattern": "^web:\\S" }
-              }
+              "$ref": "#/$defs/BrowserEndpoint"
             }
           }
         }
@@ -304,13 +316,20 @@
         "outerSignature": { "$ref": "#/$defs/Es256Signature" }
       }
     },
-    "AttestationEnvelope": {
+    "EnvelopeFields": {
       "type": "object",
       "required": ["innerAttestation", "outerSignature", "issuedAt"],
       "properties": {
-        "innerAttestation": { "$ref": "#/$defs/ParticipationAttestation" },
+        "innerAttestation": { "type": "object" },
         "outerSignature": { "$ref": "#/$defs/Es256Signature" },
-        "issuedAt": { "$ref": "#/$defs/Timestamp" },
+        "issuedAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "AttestationEnvelope": {
+      "$ref": "#/$defs/EnvelopeFields",
+      "type": "object",
+      "properties": {
+        "innerAttestation": { "$ref": "#/$defs/ParticipationAttestation" },
         "deviceAttestation": {
           "anyOf": [{ "$ref": "#/$defs/DeviceAttestation" }, { "type": "null" }]
         }
@@ -335,6 +354,76 @@
                 }
               },
               "signature": { "$ref": "#/$defs/Es256Signature" }
+            }
+          }
+        }
+      }
+    },
+    "SingleChoiceDecision": {
+      "$ref": "#/$defs/Decision",
+      "type": "object",
+      "required": ["selectedOption"],
+      "properties": {
+        "selectedOption": { "type": "string" },
+        "selectedOptions": { "type": "null" },
+        "value": { "type": "null" }
+      }
+    },
+    "ForwardedEvidence": {
+      "type": "object",
+      "required": ["profile", "resolver", "requestId", "attestation"],
+      "properties": {
+        "profile": { "const": "ohpp-cross-provider-1" },
+        "resolver": {
+          "$ref": "#/$defs/WebUrl",
+          "type": "string",
+          "pattern": "^https://(?:\\[[0-9a-fA-F:.]+\\]|[^/?#@:\\s]+)(?::[0-9]+)?$"
+        },
+        "requestId": { "$ref": "#/$defs/UuidV4" },
+        "attestation": {
+          "$ref": "#/$defs/AttestationEnvelope",
+          "type": "object",
+          "properties": {
+            "innerAttestation": {
+              "type": "object",
+              "properties": {
+                "decision": { "$ref": "#/$defs/SingleChoiceDecision" },
+                "resolution": {
+                  "type": "object",
+                  "properties": {
+                    "method": { "const": "direct" },
+                    "endpoint": { "$ref": "#/$defs/BrowserEndpoint" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "CrossProviderEnvelope": {
+      "$ref": "#/$defs/EnvelopeFields",
+      "description": "Opt-in ES256 evidence for a single forwarded browser choice. Readers independently verify both signatures, trusted origins and keys, expected request and delegate bindings, and matching endpoint and decision.",
+      "type": "object",
+      "properties": {
+        "deviceAttestation": { "type": "null" },
+        "innerAttestation": {
+          "$ref": "#/$defs/AttestationFields",
+          "type": "object",
+          "properties": {
+            "decision": { "$ref": "#/$defs/SingleChoiceDecision" },
+            "resolution": {
+              "type": "object",
+              "required": ["method", "endpoint", "delegatedTo", "forwarded"],
+              "properties": {
+                "method": { "const": "delegated" },
+                "endpoint": { "$ref": "#/$defs/BrowserEndpoint" },
+                "delegatedTo": { "$ref": "#/$defs/NonBlank" },
+                "forwarded": { "$ref": "#/$defs/ForwardedEvidence" },
+                "autoApproveRule": false,
+                "delegatedAttestation": false,
+                "delegatedSignature": false
+              }
             }
           }
         }

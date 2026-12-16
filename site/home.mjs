@@ -129,8 +129,8 @@ ${eyebrow('Reference implementation')}<h2>What works <em>today?</em></h2>
 ${go('start.html#watch-an-agent-wait-for-you', 'Try the order demo')}</article>
 <article><h3>One iPhone, two services</h3><p>One person used the same app for seven steps of a pizza order and a decision about an insurance claim. All eight signed replies verified against the same enrolled key.</p>
 ${go(origin + 'README.md#what-works-today', 'Read the iPhone results')}</article>
-<article><h3>Switch providers or clients</h3><p>A local demo uses two providers and two clients. It swaps one at a time, relinks the account and asks the same single-choice question. Automatic account migration is outside this demo.</p>
-${go(origin + 'demo/interop/README.md', 'Run the interoperability demo')}</article>
+<article><h3>Choose who answers</h3><p>You can switch providers by relinking a service. Or stay with yours and delegate one question to someone on another provider. The service can check both providers’ signatures and see that a delegate answered.</p>
+${go(origin + 'demo/interop/README.md#delegate-across-providers', 'Try delegation across providers')}</article>
 </div>${go('roadmap.html', 'See the full roadmap')}</div></section>`
   const finish = `<section class="frame block split"><div>${eyebrow('For developers')}<h2>Build with <em>OHPP.</em></h2><p class="lead">Implement the open specification independently or try a signed exchange in a local browser. The reference system is one implementation. The 1.0 specification is still in development.</p></div>
 <div class="directory">${go('specification.html', 'Read the specification') + go('start.html', 'Run a local example') + go('conformance.html', 'Test your implementation') + go(origin + 'docs/06-getting-started/02-integrate-requester.md', 'Integrate a requester') + go(origin + 'docs/06-getting-started/04-faq.md', 'Read the FAQ')}</div></section>`

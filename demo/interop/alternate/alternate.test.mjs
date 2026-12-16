@@ -233,13 +233,13 @@ const delegate = { username: 'delegate', password: 'synthetic-delegate' }
 const appId = 'requester.test'
 const options = [{ key: 'blue', label: 'Blue' }, { key: 'green', label: 'Green' }]
 
-async function fixture(withChoice = false) {
+async function fixture(withChoice = false, forwarding) {
   let callback
   // Keep the synthetic callback token out of test output.
   const resolver = createAlternate(
     {
       origin: 'https://alternate.test', requesterId: appId, requesterOrigin: 'https://requester.test',
-      ...owner, ...(withChoice ? { participationChoice: { automation: true, delegate } } : {}),
+      ...owner, forwarding, ...(withChoice ? { participationChoice: { automation: true, delegate } } : {}),
     },
     async (url, init) => {
       if (url.pathname === '/.well-known/ohpp/app-metadata')
@@ -398,4 +398,292 @@ test('cancellation uses the discovered final segment and remains registration-bo
   assert.equal((await f.call(path, f.accessToken, undefined, 'POST')).status, 200)
   assert.equal((await f.status(q)).status, 'cancelled')
   assert.equal((await f.call(path, f.accessToken, undefined, 'POST')).status, 409)
+})
+
+const remoteResolver = 'https://delegate.test:8443'
+const challengePath = '/api/forwarding/challenge'
+const forwardPath = (q) => `/api/participation/${q.id}/forward`
+const grantForwarding = (f, q) => f.call(forwardPath(q), f.ownerToken, {}, 'PUT')
+const withdrawForwarding = (f, q) => f.call(forwardPath(q), f.ownerToken, undefined, 'DELETE')
+const cancelParent = (f, q) => f.call(f.statusPath(q.id).replace(/\/status$/, '/cancel'), f.accessToken, {}, 'POST')
+const remoteGrant = () => ({
+  resolverUrl: remoteResolver, requestId: crypto.randomUUID(), delegatedTo: 'synthetic-remote-user',
+})
+
+function deferred() {
+  let resolve
+  const promise = new Promise((complete) => { resolve = complete })
+  return { promise, resolve }
+}
+
+function stubForwarding(overrides) {
+  return {
+    metadata: { appId: 'alternate.test', endpoints: { registrationCallback: '/ohpp/registration-callback' } },
+    challenge: () => Buffer.from('{}').toString('base64url'),
+    accept: async () => false,
+    send: async () => remoteGrant(),
+    poll: async () => null,
+    cancel: async () => {},
+    ...overrides,
+  }
+}
+
+function childReceipt(grant, timestamp = canonicalUtc(new Date())) {
+  return {
+    innerAttestation: {
+      id: crypto.randomUUID(), requestId: grant.requestId, version: '1.0',
+      decision: { selectedOption: 'blue', timestamp },
+      resolution: { method: 'direct', endpoint: { type: 'browser', id: `web:${grant.delegatedTo}` } },
+      signature: { algorithm: 'ES256', value: 'synthetic-browser-signature', keyId: `web:${grant.delegatedTo}` },
+      issuedAt: timestamp,
+    },
+    outerSignature: { algorithm: 'ES256', value: 'synthetic-remote-signature', keyId: 'synthetic-remote-key' },
+    issuedAt: canonicalUtc(new Date()),
+  }
+}
+
+test('forwarding setup is opt-in and only the owner can create a challenge', async () => {
+  const metadataPath = '/.well-known/ohpp/app-metadata'
+  const callbackPath = '/ohpp/registration-callback'
+  const disabled = await fixture()
+  assert.equal((await disabled.call(challengePath, disabled.ownerToken, {})).status, 404)
+  assert.equal((await disabled.call(metadataPath)).status, 404)
+  assert.equal((await disabled.call(callbackPath, undefined, {})).status, 404)
+  const rejected = { challengeId: crypto.randomUUID() }
+  const accepted = { challengeId: crypto.randomUUID() }
+  let challenges = 0
+  const calls = []
+  const forwarding = stubForwarding({
+    challenge: () => { challenges++; return 'e30' },
+    accept: async (body) => { calls.push(body); return body === accepted },
+  })
+  const f = await fixture(true, forwarding)
+  assert.equal((await f.call(challengePath, await f.login(delegate), {})).status, 401)
+  assert.equal(challenges, 0)
+  assert.deepEqual(await f.call(challengePath, f.ownerToken, {}), { status: 200, json: { challengePayload: 'e30' } })
+  assert.deepEqual((await f.call(metadataPath)).json, forwarding.metadata)
+  assert.equal((await f.call(callbackPath, undefined, rejected)).status, 400)
+  assert.equal((await f.call(callbackPath, undefined, accepted)).status, 200)
+  assert.deepEqual(calls, [rejected, accepted])
+})
+
+test('only a pending unassigned select is forwarded, once, while local paths are excluded', async () => {
+  const sending = deferred()
+  const started = deferred()
+  const child = remoteGrant()
+  const sent = []
+  const f = await fixture(true, stubForwarding({
+    send: async (parent) => { sent.push(parent); started.resolve(); return sending.promise },
+  }))
+  const delegateToken = await f.login(delegate)
+  const { id: delegateId } = (await f.call('/api/users/me', delegateToken, {})).json
+  const q = { ...f.question(), expiry: new Date(Date.now() + 60_000).toISOString() }
+  Object.assign(q.action, { description: 'A **sample** choice', rationale: 'For the demo' })
+  await f.submit(q)
+  assert.equal((await f.call(forwardPath(q), delegateToken, {}, 'PUT')).status, 401)
+  assert.equal((await f.call(forwardPath(q), delegateToken, undefined, 'DELETE')).status, 401)
+  const text = f.question('text')
+  await f.submit(text)
+  assert.equal((await grantForwarding(f, text)).status, 400)
+  await f.call('/api/participation/rule', f.ownerToken, { appId, category: 'routine', selectedOption: 'blue' }, 'PUT')
+  const automatic = f.question('select', 'routine')
+  assert.equal((await f.submit(automatic)).json.status, 'resolved')
+  assert.equal((await grantForwarding(f, automatic)).status, 409)
+  const localPath = `/api/participation/${q.id}/delegate`
+  assert.equal((await f.call(localPath, f.ownerToken, { delegateId }, 'PUT')).status, 200)
+  assert.equal((await grantForwarding(f, q)).status, 409)
+  await f.call(localPath, f.ownerToken, undefined, 'DELETE')
+  assert.equal(sent.length, 0)
+  const pending = grantForwarding(f, q)
+  await Promise.race([started.promise, pending.then(() => assert.fail('grant ended before dispatch'))])
+  const repeat = grantForwarding(f, q)
+  const device = await f.device()
+  assert.ok(!(await device.inbox()).some((item) => item.requestId === q.id))
+  assert.equal((await device.answer(q, { selectedOption: 'blue' })).status, 400)
+  assert.equal((await f.call(localPath, f.ownerToken, { delegateId }, 'PUT')).status, 409)
+  sending.resolve(child)
+  for (const result of [await pending, await repeat, await grantForwarding(f, q)])
+    assert.deepEqual(result, { status: 200, json: child })
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0].action, q.action)
+  assert.deepEqual(sent[0].options, q.options)
+  assert.equal(sent[0].expiry, q.expiry)
+  assert.equal(sent[0].validation, undefined)
+  assert.equal(sent[0].requester, undefined)
+})
+
+test('uncertain send holds the slot until withdrawal, and cancellation during send disposes of the late child', async () => {
+  const sending = deferred()
+  const started = deferred()
+  const uncertain = remoteGrant()
+  const child = remoteGrant()
+  const cancellations = []
+  let attempts = 0
+  let polls = 0
+  const f = await fixture(false, stubForwarding({
+    send: async (_parent, onPrepared) => {
+      const first = ++attempts === 1
+      onPrepared?.(first ? uncertain : child)
+      if (first) throw new Error('synthetic uncertainty')
+      started.resolve()
+      return sending.promise
+    },
+    poll: async () => { polls++; return childReceipt(uncertain) },
+    cancel: async (grant) => { cancellations.push(grant); throw new Error('synthetic cancellation failure') },
+  }))
+  const q = f.question()
+  await f.submit(q)
+  assert.equal((await grantForwarding(f, q)).status, 502)
+  assert.equal((await grantForwarding(f, q)).status, 502)
+  assert.equal(attempts, 1)
+  assert.deepEqual(await f.status(q), { requestId: q.id, status: 'pending' })
+  assert.equal(polls, 0)
+  assert.equal((await withdrawForwarding(f, q)).status, 200)
+  assert.deepEqual(cancellations, [uncertain])
+  const device = await f.device()
+  assert.deepEqual((await device.inbox()).map((item) => item.requestId), [q.id])
+  const pending = grantForwarding(f, q)
+  await Promise.race([started.promise, pending.then(() => assert.fail('grant ended before dispatch'))])
+  assert.equal((await cancelParent(f, q)).status, 200)
+  assert.deepEqual(cancellations, [uncertain])
+  sending.resolve(child)
+  assert.equal((await pending).status, 409)
+  assert.deepEqual(cancellations, [uncertain, child])
+  assert.equal(attempts, 2)
+  assert.deepEqual(await f.status(q), { requestId: q.id, status: 'cancelled' })
+})
+
+test('withdrawal invalidates the old poll before reassigning a fresh child', async () => {
+  const oldAnswer = deferred()
+  const polling = deferred()
+  const patches = [remoteGrant(), remoteGrant()]
+  const cancellations = []
+  const f = await fixture(false, stubForwarding({
+    send: async () => patches.shift(),
+    poll: async () => { polling.resolve(); return oldAnswer.promise },
+    cancel: async (grant) => { cancellations.push(grant) },
+  }))
+  const q = f.question()
+  await f.submit(q)
+  const first = (await grantForwarding(f, q)).json
+  const oldPoll = f.status(q)
+  await Promise.race([polling.promise, oldPoll.then(() => assert.fail('status ended before poll'))])
+  assert.equal((await withdrawForwarding(f, q)).status, 200)
+  assert.deepEqual(cancellations, [first])
+  const second = (await grantForwarding(f, q)).json
+  assert.notEqual(second.requestId, first.requestId)
+  oldAnswer.resolve(childReceipt(first))
+  assert.deepEqual(await oldPoll, { requestId: q.id, status: 'pending' })
+})
+
+test('a child reply cannot win a poll that crosses the parent deadline or cancellation', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 17) })
+  for (const boundary of ['expiry', 'cancel']) {
+    const answer = deferred()
+    const polling = deferred()
+    const cancellations = []
+    const f = await fixture(false, stubForwarding({
+      poll: async () => { polling.resolve(); return answer.promise },
+      cancel: async (grant) => { cancellations.push(grant) },
+    }))
+    const q = { ...f.question(), expiry: new Date(Date.now() + 1000).toISOString() }
+    await f.submit(q)
+    const child = (await grantForwarding(f, q)).json
+    const receipt = childReceipt(child)
+    const status = f.status(q)
+    await Promise.race([polling.promise, status.then(() => assert.fail('status ended before poll'))])
+    if (boundary === 'expiry') t.mock.timers.tick(1000)
+    else assert.equal((await cancelParent(f, q)).status, 200)
+    answer.resolve(receipt)
+    assert.deepEqual(await status, { requestId: q.id, status: boundary === 'expiry' ? 'expired' : 'cancelled' })
+    assert.deepEqual(cancellations, [child])
+  }
+})
+
+test('Alternate accepts only a bound direct browser select and signs the exact child receipt once', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 17) })
+  let childReply = null
+  let polls = 0
+  const f = await fixture(false, stubForwarding({
+    poll: async () => {
+      polls++
+      if (childReply instanceof Error) throw childReply
+      return childReply
+    },
+  }))
+  const q = f.question()
+  await f.submit(q)
+  const { json: grant, status } = await grantForwarding(f, q)
+  assert.equal(status, 200)
+  t.mock.timers.tick(1000)
+  const pending = { requestId: q.id, status: 'pending' }
+  assert.deepEqual(await f.status(q), pending)
+  childReply = new Error('synthetic poll failure')
+  assert.deepEqual(await f.status(q), pending)
+  const invalid = [
+    (e) => { e.innerAttestation.requestId = crypto.randomUUID() },
+    (e) => { e.innerAttestation.version = '1.1' },
+    (e) => { e.innerAttestation.resolution.method = 'auto-approved' },
+    (e) => { e.innerAttestation.resolution.method = 'delegated' },
+    (e) => { e.innerAttestation.resolution.endpoint.type = 'device' },
+    (e) => { e.innerAttestation.resolution.endpoint.id = 'web:different-user' },
+    (e) => { e.innerAttestation.resolution.forwarded = { profile: 'ohpp-cross-provider-1' } },
+    (e) => { e.deviceAttestation = {} },
+    (e) => { e.innerAttestation.decision.selectedOption = 'unoffered' },
+    (e) => { e.innerAttestation.decision.value = 'ambiguous' },
+    (e) => { e.innerAttestation.decision.selectedOptions = [] },
+    (e) => { e.innerAttestation.decision.extra = null },
+    (e) => { e.innerAttestation.issuedAt = '2026-01-01T00:00:00Z' },
+    (e) => { e.outerSignature.algorithm = 'EdDSA' },
+  ]
+  for (const change of invalid) {
+    childReply = childReceipt(grant)
+    change(childReply)
+    assert.deepEqual(await f.status(q), pending)
+  }
+  for (const timestamp of [new Date(Date.parse(q.createdAt) - 1), new Date(q.createdAt), new Date(Date.now() + 1000)]) {
+    childReply = childReceipt(grant, timestamp.toISOString())
+    assert.deepEqual(await f.status(q), pending)
+  }
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const remoteKey = publicKey.export({ format: 'jwk' })
+  const receipt = childReceipt(grant, '2026-12-17T00:00:00.1234567+00:00')
+  Object.assign(receipt.innerAttestation.decision, { selectedOptions: null, value: null })
+  receipt.outerSignature = {
+    algorithm: 'ES256', keyId: publicKeyId(remoteKey),
+    value: crypto.sign('sha256', Buffer.from(JSON.stringify(receipt.innerAttestation)), {
+      key: privateKey, dsaEncoding: 'ieee-p1363',
+    }).toString('base64url'),
+  }
+  const firstAnswer = deferred()
+  const secondAnswer = deferred()
+  childReply = firstAnswer.promise
+  const firstStatus = f.status(q)
+  childReply = secondAnswer.promise
+  const secondStatus = f.status(q)
+  firstAnswer.resolve(receipt)
+  const result = await firstStatus
+  secondAnswer.resolve(receipt)
+  assert.deepEqual(await secondStatus, result)
+  const pollCount = polls
+  assert.deepEqual(await f.status(q), result)
+  assert.equal(polls, pollCount)
+  assert.equal(result.status, 'resolved')
+  assert.equal(result.selectedOption, 'blue')
+  const { innerAttestation: inner, outerSignature } = result.attestation
+  assert.equal(inner.requestId, q.id)
+  assert.equal(inner.version, q.version)
+  assert.deepEqual(inner.decision, receipt.innerAttestation.decision)
+  assert.equal(inner.issuedAt, inner.decision.timestamp)
+  assert.deepEqual(inner.resolution, {
+    method: 'delegated', endpoint: receipt.innerAttestation.resolution.endpoint, delegatedTo: grant.delegatedTo,
+    forwarded: { profile: 'ohpp-cross-provider-1', resolver: remoteResolver, requestId: grant.requestId, attestation: receipt },
+  })
+  assert.equal(result.attestation.deviceAttestation, undefined)
+  const [homeKey] = (await f.call('/keys')).json.keys
+  assert.notEqual(homeKey.kid, receipt.outerSignature.keyId)
+  const { signature, ...signedFields } = inner
+  assert.ok(verify(JSON.stringify(signedFields), homeKey, signature.value))
+  assert.ok(verify(JSON.stringify(inner), homeKey, outerSignature.value))
+  assert.ok(verify(JSON.stringify(inner.resolution.forwarded.attestation.innerAttestation), remoteKey, receipt.outerSignature.value))
 })

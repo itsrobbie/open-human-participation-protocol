@@ -1,0 +1,45 @@
+# Local test overlay on the substitution stack. Both providers and the
+# requester have their own TLS material. No additional published ports.
+services:
+  resolver:
+    ports: !reset []
+    environment:
+      Resolver__AppIdOverrides__alternate.demo.test: https://alternate:8443
+
+  alternate:
+    environment:
+      REQUESTER_ID: requester.demo.test
+      REQUESTER_ORIGIN: https://requester:8443
+      FORWARD_APP_ID: alternate.demo.test
+      FORWARD_RESOLVER: https://resolver:8443
+      OHPP_SDK_URL: file:///sdk/index.js
+    volumes:
+      - ./demo/interop/alternate/forwarding.mjs:/app/forwarding.mjs:ro
+      - ./sdks/node/dist:/sdk:ro
+
+  requester-certs:
+    image: alpine:3.20
+    network_mode: none
+    volumes:
+      - ca_certs:/source:ro
+      - requester_tls:/requester
+    command: ["cp", "/source/ca_bundle.crt", "/source/requester.chain.crt", "/source/requester.key", "/requester/"]
+
+  requester:
+    image: node:22-alpine
+    user: node
+    read_only: true
+    networks: [ohpp-app]
+    volumes:
+      - requester_tls:/certs:ro
+      - ./demo/interop/independence.mjs:/app/independence.mjs:ro
+      - ./sdks/node/dist:/sdk:ro
+    command: ["node", "/app/independence.mjs"]
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/ca_bundle.crt
+      TLS_CERT: /certs/requester.chain.crt
+      TLS_KEY: /certs/requester.key
+      OHPP_SDK_URL: file:///sdk/index.js
+
+volumes:
+  requester_tls:

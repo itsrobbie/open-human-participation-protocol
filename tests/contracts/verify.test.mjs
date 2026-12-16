@@ -126,16 +126,24 @@ test('scripted agent logic runs with contracts, browser wiring only for implemen
   assert.deepEqual(selected(['demo/agent/src/main.js']), ['test-contracts', 'test'])
 })
 
-test('offline conformance inputs select only their standalone host check and existing consumers', () => {
+test('offline conformance keeps its host check and shared Alternate wiring selects the smoke', () => {
   for (const [file, expected] of [
     ['conformance/schema.test.mjs', ['conformance']],
     ['demo/interop/alternate/conformance.mjs', ['conformance']],
     ['demo/interop/alternate/requester-metadata.json', ['conformance']],
-    ['demo/interop/alternate/alternate.mjs', ['test-contracts', 'conformance']],
+    ['demo/interop/alternate/alternate.mjs', ['test-contracts', 'conformance', 'independence']],
     ['docs/04-specification/schemas/ohpp-1.0.schema.json', ['test-unit-site', 'conformance']],
     ['docs/04-specification/examples/conformance.json', ['test-unit-site', 'conformance']],
     ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ConformanceBundleTests.cs', ['conformance']],
   ]) assert.deepEqual(selected([file]), expected, file)
+})
+
+test('cross-provider wiring is listed as a separate Docker check without launching it', () => {
+  const selection = plan(['demo/interop/independence.mjs'])
+  assert.equal(selection.fallback, false)
+  assert.deepEqual(selection.fast, [])
+  assert.deepEqual(selection.deferred, ['independence'])
+  assert.equal(run(selection, () => { throw Error('unexpected host execution') }).status, 'deferred')
 })
 
 test('working-tree conformance runs the default bundle and requires results from both test runners', () => {
