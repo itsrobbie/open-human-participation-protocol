@@ -157,3 +157,18 @@ code{font-family:var(--mono);font-size:.88em;letter-spacing:0}
 .hero{gap:18px;padding-top:32px}
 .proof-results{grid-template-columns:auto;gap:32px;margin-top:28px}
 }
+
+.night .lead strong{color:white}
+.benefits{display:grid;grid-template-columns:repeat(6,1fr);gap:44px 3%;margin-top:54px}
+.benefits article{grid-column:span 2;border-top:2px solid var(--blue);padding-top:24px}
+.benefits h3{font-size:clamp(24px,2vw,30px)}
+.benefits p{max-width:46ch;margin-top:14px;color:var(--body)}
+.benefits article:nth-child(n+4){grid-column:span 3}
+.wash .frame>.go{color:var(--blue)}
+.roadmap{max-width:855px;counter-reset:milestone}
+.roadmap .prose h2{counter-increment:milestone}
+.roadmap .prose h2:before{content:counter(milestone,decimal-leading-zero);color:var(--blue);font:600 .62em var(--mono);margin-right:18px}
+.roadmap .prose h2+p strong{display:inline-block;background:#E6EEFF;color:var(--ink);padding:6px 12px;border-left:4px solid var(--blue);font-size:16px}
+.roadmap .credit{border-top:1px solid var(--line);padding-top:24px}
+@media(max-width:940px){.links{font-size:14px;gap:14px}.benefits{grid-template-columns:1fr 1fr;gap:28px}.benefits article:nth-child(n){grid-column:auto}}
+@media(max-width:650px){.benefits{grid-template-columns:1fr;margin-top:32px}}

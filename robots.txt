@@ -1,3 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://itsrobbie.github.io/open-human-participation-protocol/sitemap.xml
