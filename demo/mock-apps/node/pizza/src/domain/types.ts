@@ -53,7 +53,19 @@ export interface DeliveryAddress {
   instructions?: string;
 }
 
-export interface Order {
+export interface OhppStatus {
+  connected: boolean;
+  resolverBaseUrl?: string;
+}
+
+export interface ParticipationRecord {
+  resolverBaseUrl?: string;
+  challengeId?: string;
+  registrationId?: string;
+  resolutionMethod?: string;
+}
+
+export interface Order extends ParticipationRecord {
   id: string;
   userId: string;
   items: CartItem[];
@@ -75,7 +87,7 @@ export interface Order {
   estimatedDelivery?: string;
 }
 
-export interface OhppPizzaFlow {
+export interface OhppPizzaFlow extends ParticipationRecord {
   id: string;
   userId: string;
   transactionId: string;

@@ -31,6 +31,7 @@ public sealed class WorldDatabaseInitializer
                 user_id text null
             );
             alter table bank.accounts add column if not exists owner_user_id text not null default 'demo-user';
+            alter table bank.accounts add column if not exists challenge_id text;
             create table if not exists bank.transactions (
                 id text primary key,
                 account_id text not null references bank.accounts(id),
@@ -44,6 +45,11 @@ public sealed class WorldDatabaseInitializer
                 ,scheduled_for timestamptz null
             );
             alter table bank.transactions add column if not exists scheduled_for timestamptz null;
+            alter table bank.transactions
+                add column if not exists resolver_url text,
+                add column if not exists challenge_id text,
+                add column if not exists requires_device boolean not null default false,
+                add column if not exists verified_method text;
             create table if not exists bank.registrations (
                 registration_id text primary key,
                 challenge_id text not null,
@@ -104,6 +110,7 @@ public interface IBankRegistrationStore : IRegistrationStore
         string appUserId,
         DateTimeOffset createdAt,
         CancellationToken cancellationToken = default);
+    Task<PendingBankRegistration?> GetChallengeAsync(string challengeId, CancellationToken cancellationToken = default);
     Task<PendingBankRegistration?> ConsumeChallengeAsync(
         string challengeId,
         CancellationToken cancellationToken = default);
@@ -116,7 +123,7 @@ public sealed class PostgresRegistrationStore : IBankRegistrationStore
 
     public async Task StoreRegistrationAsync(RegistrationResponse response, CancellationToken cancellationToken = default)
     {
-        if (!await HasPendingChallengeAsync(response.ChallengeId, cancellationToken))
+        if (await GetChallengeAsync(response.ChallengeId, cancellationToken) is null)
             throw new InvalidOperationException("Registration callback does not match a pending challenge.");
 
         await using var command = _dataSource.CreateCommand("""
@@ -128,16 +135,6 @@ public sealed class PostgresRegistrationStore : IBankRegistrationStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private async Task<bool> HasPendingChallengeAsync(
-        string challengeId,
-        CancellationToken cancellationToken)
-    {
-        await using var command = _dataSource.CreateCommand(
-            "select exists(select 1 from bank.pending_challenges where challenge_id = $1)");
-        command.Parameters.AddWithValue(challengeId);
-        return (bool)(await command.ExecuteScalarAsync(cancellationToken) ?? false);
-    }
-
     public async Task RecordChallengeAsync(
         string challengeId,
         string accountId,
@@ -146,6 +143,7 @@ public sealed class PostgresRegistrationStore : IBankRegistrationStore
         CancellationToken cancellationToken = default)
     {
         await using var command = _dataSource.CreateCommand("""
+            with retired as (delete from bank.pending_challenges where account_id = $2)
             insert into bank.pending_challenges (challenge_id, account_id, app_user_id, created_at)
             values ($1, $2, $3, $4)
             on conflict (challenge_id) do update set
@@ -160,19 +158,22 @@ public sealed class PostgresRegistrationStore : IBankRegistrationStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<PendingBankRegistration?> ConsumeChallengeAsync(
+    public Task<PendingBankRegistration?> GetChallengeAsync(string challengeId, CancellationToken cancellationToken = default) =>
+        ReadChallengeAsync("select account_id, app_user_id, created_at from bank.pending_challenges where challenge_id = $1", challengeId, cancellationToken);
+
+    public Task<PendingBankRegistration?> ConsumeChallengeAsync(string challengeId, CancellationToken cancellationToken = default) =>
+        ReadChallengeAsync("delete from bank.pending_challenges where challenge_id = $1 returning account_id, app_user_id, created_at", challengeId, cancellationToken);
+
+    private async Task<PendingBankRegistration?> ReadChallengeAsync(
+        string sql,
         string challengeId,
         CancellationToken cancellationToken = default)
     {
-        await using var command = _dataSource.CreateCommand("""
-            delete from bank.pending_challenges
-            where challenge_id = $1
-            returning account_id, app_user_id;
-            """);
+        await using var command = _dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue(challengeId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new PendingBankRegistration(reader.GetString(0), reader.GetString(1))
+            ? new PendingBankRegistration(reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2))
             : null;
     }
 
@@ -193,7 +194,7 @@ public sealed class PostgresRegistrationStore : IBankRegistrationStore
     private static RegistrationResponse Read(NpgsqlDataReader reader) => new() { ChallengeId = reader.GetString(0), ResolverBaseUrl = reader.GetString(1), UserId = reader.GetString(2), AccessToken = reader.GetString(3), RegistrationId = reader.GetString(4), CreatedAt = reader.GetFieldValue<DateTimeOffset>(5) };
 }
 
-public sealed record PendingBankRegistration(string AccountId, string AppUserId);
+public sealed record PendingBankRegistration(string AccountId, string AppUserId, DateTimeOffset CreatedAt);
 
 public sealed class PostgresAccountStore : IAccountStore
 {
@@ -203,7 +204,7 @@ public sealed class PostgresAccountStore : IAccountStore
 
     public async Task<Account?> GetByIdAsync(string accountId, CancellationToken cancellationToken = default)
     {
-        await using var command = _dataSource.CreateCommand("select id, owner_user_id, name, balance, payees, resolver_url, access_token, user_id from bank.accounts where id = $1");
+        await using var command = _dataSource.CreateCommand("select id, owner_user_id, name, balance, payees, resolver_url, access_token, user_id, challenge_id from bank.accounts where id = $1");
         command.Parameters.AddWithValue(accountId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadAccount(reader) : null;
@@ -212,11 +213,11 @@ public sealed class PostgresAccountStore : IAccountStore
     public async Task SaveAsync(Account account, CancellationToken cancellationToken = default)
     {
         await using var command = _dataSource.CreateCommand("""
-            insert into bank.accounts (id, owner_user_id, name, balance, payees, resolver_url, access_token, user_id)
-            values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
+            insert into bank.accounts (id, owner_user_id, name, balance, payees, resolver_url, access_token, user_id, challenge_id)
+            values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)
             on conflict (id) do update set name = excluded.name, balance = excluded.balance,
                 payees = excluded.payees, resolver_url = excluded.resolver_url,
-                access_token = excluded.access_token, user_id = excluded.user_id
+                access_token = excluded.access_token, user_id = excluded.user_id, challenge_id = excluded.challenge_id
             where bank.accounts.owner_user_id = excluded.owner_user_id;
             """);
         AddAccountParameters(command, account);
@@ -226,7 +227,7 @@ public sealed class PostgresAccountStore : IAccountStore
 
     public async Task<IReadOnlyList<Account>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        await using var command = _dataSource.CreateCommand("select id, owner_user_id, name, balance, payees, resolver_url, access_token, user_id from bank.accounts order by id");
+        await using var command = _dataSource.CreateCommand("select id, owner_user_id, name, balance, payees, resolver_url, access_token, user_id, challenge_id from bank.accounts order by id");
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var accounts = new List<Account>();
         while (await reader.ReadAsync(cancellationToken)) accounts.Add(ReadAccount(reader));
@@ -243,6 +244,7 @@ public sealed class PostgresAccountStore : IAccountStore
         command.Parameters.AddWithValue((object?)account.OhppRegistration?.ResolverUrl ?? DBNull.Value);
         command.Parameters.AddWithValue((object?)account.OhppRegistration?.AccessToken ?? DBNull.Value);
         command.Parameters.AddWithValue((object?)account.OhppRegistration?.UserId ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)account.OhppRegistration?.ChallengeId ?? DBNull.Value);
     }
 
     private static Account ReadAccount(NpgsqlDataReader reader) => new()
@@ -256,7 +258,8 @@ public sealed class PostgresAccountStore : IAccountStore
         {
             ResolverUrl = reader.GetString(5),
             AccessToken = reader.GetString(6),
-            UserId = reader.GetString(7)
+            UserId = reader.GetString(7),
+            ChallengeId = reader.IsDBNull(8) ? null : reader.GetString(8)
         }
     };
 }
@@ -270,8 +273,8 @@ public sealed class PostgresTransactionStore : ITransactionStore
     public async Task RecordAsync(TransactionRecord record, CancellationToken cancellationToken = default)
     {
         await using var command = _dataSource.CreateCommand("""
-            insert into bank.transactions (id, account_id, payee_name, amount, reference, status, participation_request_id, created_at, resolved_at, scheduled_for)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            insert into bank.transactions (id, account_id, payee_name, amount, reference, status, participation_request_id, created_at, resolved_at, scheduled_for, resolver_url, challenge_id, requires_device, verified_method)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             on conflict (id) do update set status = excluded.status, resolved_at = excluded.resolved_at;
             """);
         command.Parameters.AddWithValue(record.Id);
@@ -284,6 +287,10 @@ public sealed class PostgresTransactionStore : ITransactionStore
         command.Parameters.AddWithValue(record.CreatedAt);
         command.Parameters.AddWithValue((object?)record.ResolvedAt ?? DBNull.Value);
         command.Parameters.AddWithValue((object?)record.ScheduledFor ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)record.ResolverUrl ?? DBNull.Value);
+        command.Parameters.AddWithValue((object?)record.ChallengeId ?? DBNull.Value);
+        command.Parameters.AddWithValue(record.RequiresDevice);
+        command.Parameters.AddWithValue((object?)record.VerifiedMethod ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -291,13 +298,14 @@ public sealed class PostgresTransactionStore : ITransactionStore
         string id,
         TransferStatus status,
         DateTimeOffset resolvedAt,
+        string? verifiedMethod = null,
         CancellationToken cancellationToken = default)
     {
         var sql = status == TransferStatus.Completed
             ? """
               with transitioned as (
                   update bank.transactions
-                  set status = $1, resolved_at = $2
+                  set status = $1, resolved_at = $2, verified_method = $4
                   where id = $3 and status = 'PendingApproval'
                   returning account_id, amount
               )
@@ -308,13 +316,14 @@ public sealed class PostgresTransactionStore : ITransactionStore
               """
             : """
               update bank.transactions
-              set status = $1, resolved_at = $2
+              set status = $1, resolved_at = $2, verified_method = $4
               where id = $3 and status = 'PendingApproval';
               """;
         await using var command = _dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue(status.ToString());
         command.Parameters.AddWithValue(resolvedAt);
         command.Parameters.AddWithValue(id);
+        command.Parameters.AddWithValue((object?)verifiedMethod ?? DBNull.Value);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
@@ -349,7 +358,7 @@ public sealed class PostgresTransactionStore : ITransactionStore
 
     public async Task<IReadOnlyList<TransactionRecord>> GetByAccountIdAsync(string accountId, CancellationToken cancellationToken = default)
     {
-        await using var command = _dataSource.CreateCommand("select id, account_id, payee_name, amount, reference, status, participation_request_id, created_at, resolved_at, scheduled_for from bank.transactions where account_id = $1 order by created_at desc");
+        await using var command = _dataSource.CreateCommand("select id, account_id, payee_name, amount, reference, status, participation_request_id, created_at, resolved_at, scheduled_for, resolver_url, challenge_id, requires_device, verified_method from bank.transactions where account_id = $1 order by created_at desc");
         command.Parameters.AddWithValue(accountId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var records = new List<TransactionRecord>();
@@ -359,7 +368,7 @@ public sealed class PostgresTransactionStore : ITransactionStore
 
     private async Task<TransactionRecord?> GetOneAsync(string field, string value, CancellationToken cancellationToken)
     {
-        await using var command = _dataSource.CreateCommand($"select id, account_id, payee_name, amount, reference, status, participation_request_id, created_at, resolved_at, scheduled_for from bank.transactions where {field} = $1 limit 1");
+        await using var command = _dataSource.CreateCommand($"select id, account_id, payee_name, amount, reference, status, participation_request_id, created_at, resolved_at, scheduled_for, resolver_url, challenge_id, requires_device, verified_method from bank.transactions where {field} = $1 limit 1");
         command.Parameters.AddWithValue(value);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadRecord(reader) : null;
@@ -371,6 +380,10 @@ public sealed class PostgresTransactionStore : ITransactionStore
         Reference = reader.IsDBNull(4) ? null : reader.GetString(4), Status = Enum.Parse<TransferStatus>(reader.GetString(5)),
         ParticipationRequestId = reader.IsDBNull(6) ? null : reader.GetString(6), CreatedAt = reader.GetFieldValue<DateTimeOffset>(7),
         ResolvedAt = reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
-        ScheduledFor = reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9)
+        ScheduledFor = reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9),
+        ResolverUrl = reader.IsDBNull(10) ? null : reader.GetString(10),
+        ChallengeId = reader.IsDBNull(11) ? null : reader.GetString(11),
+        RequiresDevice = reader.GetBoolean(12),
+        VerifiedMethod = reader.IsDBNull(13) ? null : reader.GetString(13)
     };
 }

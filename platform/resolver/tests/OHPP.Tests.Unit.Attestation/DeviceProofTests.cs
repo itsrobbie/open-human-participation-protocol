@@ -232,18 +232,23 @@ public sealed class DeviceProofTests : IDisposable
 
     [Theory]
     [InlineData("enrolled", true)]
+    [InlineData("cli", true)]
     [InlineData("no binding", false)]
     [InlineData("other device", false)]
     [InlineData("changed key", false)]
+    [InlineData("changed type", false)]
     [InlineData("legacy projection", false)]
     public async Task RequiredDevice_OnlyStructuredProofFromThePinnedEnrollmentResolves(string scenario, bool accepted)
     {
+        // Before type snapshots, only iOS enrollments could be pinned.
+        _device.DeviceType = scenario is "changed type" or "cli" ? "cli" : "ios";
         var pinned = new PendingRequest
         {
             Id = _request.Id, UserId = _request.UserId, AppRegistrationId = _request.AppRegistrationId,
             Status = _request.Status, Type = _request.Type, CreatedAt = _request.CreatedAt, ExpiresAt = _request.ExpiresAt,
             AppId = _request.AppId, ActionSummary = _request.ActionSummary, RequestPayload = _request.RequestPayload,
             RequiresDevice = true,
+            RequiredDeviceType = scenario == "cli" ? "cli" : null,
             RequiredDeviceId = scenario switch { "no binding" => null, "other device" => Guid.NewGuid(), _ => _device.Id },
             RequiredDevicePublicKey = scenario switch { "no binding" => null, "changed key" => "previous-key", _ => _device.PublicKey }
         };

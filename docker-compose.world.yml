@@ -1,0 +1,181 @@
+# Last overlay for make world. Keep the usual DNS names inside this project.
+# Explicitly replace BOTH external resources inherited from the app stack.
+networks:
+  ohpp-shared: !override
+    name: ${COMPOSE_PROJECT_NAME}_backing
+    external: false
+    driver: bridge
+
+volumes:
+  ca_certs: !override
+    name: ${COMPOSE_PROJECT_NAME}_certs
+    external: false
+  postgres_tls:
+  keycloak_tls:
+  bank_tls:
+  pizza_tls:
+  marketplace_tls:
+
+services:
+  cert-init:
+    environment:
+      CERT_SERVICES: postgres keycloak resolver alternate bank insurance-claims pizza marketplace
+
+  substitution-certs:
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
+    volumes: !override
+      - ca_certs:/source:ro
+      - postgres_tls:/postgres
+      - keycloak_tls:/keycloak
+      - resolver_tls:/resolver
+      - alternate_tls:/alternate
+      - bank_tls:/bank
+      - insurance_tls:/insurance-claims
+      - pizza_tls:/pizza
+      - marketplace_tls:/marketplace
+      - client_tls:/client
+    command:
+      - |
+        cp /source/root_ca.crt /client/
+        for name in postgres keycloak resolver alternate bank insurance-claims pizza marketplace; do
+          cp /source/root_ca.crt /source/ca_bundle.crt /source/$$name.chain.crt /source/$$name.key /$$name/
+        done
+
+  postgres:
+    depends_on:
+      substitution-certs:
+        condition: service_completed_successfully
+    ports: !override []
+    # Retain the original init scripts and TLS entrypoint. Postgres runs the
+    # tenant schema script in POSTGRES_DB on first creation of this volume.
+    volumes:
+      - postgres_tls:/certs:ro
+    environment:
+      POSTGRES_DB: ${OHPP_DB_NAME}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ohpp -d $$POSTGRES_DB"]
+
+  keycloak:
+    depends_on:
+      substitution-certs:
+        condition: service_completed_successfully
+    ports: !override
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - keycloak_tls:/certs:ro
+    environment:
+      KC_HOSTNAME_URL: http://localhost:8180
+
+  resolver:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      Resolver__AppIdOverrides__bank.demo.test: https://bank:8443
+      Resolver__AppIdOverrides__pizza.demo.test: https://pizza:8443
+      Resolver__AppIdOverrides__marketplace.demo.test: https://marketplace:8443
+      Resolver__AppIdOverrides__alternate.demo.test: https://alternate:8443
+      Participation__DeviceRequired__0__AppId: bank.demo.test
+      Participation__DeviceRequired__0__Category: agent-transfer
+      Participation__DeviceRequired__0__AllowCli: "true"
+      Participation__DeviceRequired__1__AppId: insurance-claims.demo.test
+      Participation__DeviceRequired__1__Category: insurance-claim
+      Participation__DeviceRequired__1__AllowCli: "true"
+
+  alternate:
+    depends_on:
+      substitution-certs:
+        condition: service_completed_successfully
+    environment:
+      REQUESTER_ID: !reset null
+      REQUESTER_ORIGIN: !reset null
+      REQUESTER_ORIGINS: >-
+        {"bank.demo.test":"https://bank:8443",
+         "insurance-claims.demo.test":"https://insurance-claims:8443",
+         "pizza.demo.test":"https://pizza:8443",
+         "marketplace.demo.test":"https://marketplace:8443"}
+      FORWARD_APP_ID: alternate.demo.test
+      FORWARD_RESOLVER: https://resolver:8443
+      OHPP_SDK_URL: file:///sdk/index.js
+    volumes:
+      - ./demo/interop/alternate/forwarding.mjs:/app/forwarding.mjs:ro
+      - ./sdks/node/dist:/sdk:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch(process.env.ORIGIN + '/.well-known/ohpp/metadata').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  bank:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_BANK}:5010"
+    volumes: !override
+      - bank_tls:/certs:ro
+    environment:
+      ASPNETCORE_URLS: "http://+:5010;https://+:8443"
+      Kestrel__Certificates__Default__Path: /certs/bank.chain.crt
+      Kestrel__Certificates__Default__KeyPath: /certs/bank.key
+      Auth__PublicAuthority: http://localhost:8180/realms/ohpp-bank
+      Bank__BaseUrl: https://bank:8443
+      Bank__ResolverOrigins__0: https://resolver:8443
+      Bank__ResolverOrigins__1: https://alternate:8443
+
+  insurance-claims:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_INSURANCE}:5020"
+    environment:
+      Auth__PublicAuthority: http://localhost:8180/realms/ohpp-insurance
+      Insurance__BaseUrl: https://insurance-claims:8443
+
+  pizza:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_PIZZA}:5030"
+    volumes: !override
+      - pizza_tls:/certs:ro
+    environment:
+      AUTH_PUBLIC_AUTHORITY: http://localhost:8180/realms/ohpp-pizza
+      PIZZA_BASE_URL: https://pizza:8443
+      PIZZA_RESOLVER_ORIGINS: https://resolver:8443,https://alternate:8443
+      OHPP_TLS_CERT_PATH: /certs/pizza.chain.crt
+      OHPP_TLS_KEY_PATH: /certs/pizza.key
+
+  marketplace:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_MARKETPLACE}:5040"
+    volumes: !override
+      - marketplace_tls:/certs:ro
+    environment:
+      AUTH_PUBLIC_AUTHORITY: http://localhost:8180/realms/ohpp-marketplace
+      MARKETPLACE_BASE_URL: https://marketplace:8443
+      MARKETPLACE_RESOLVER_ORIGINS: https://resolver:8443,https://alternate:8443
+      OHPP_TLS_CERT_PATH: /certs/marketplace.chain.crt
+      OHPP_TLS_KEY_PATH: /certs/marketplace.key
+
+  agent:
+    build:
+      args:
+        VITE_WORLD_KEYCLOAK_PORT: '8180'
+        VITE_OHPP_WORLD: '1'
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_AGENT}:80"
+    volumes:
+      - client_tls:/certs:ro
+
+  portal:
+    build:
+      args:
+        VITE_OTEL_EXPORTER_OTLP_ENDPOINT: ""
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_PORTAL}:80"
+    volumes: !override
+      - client_tls:/certs:ro
+
+  landing:
+    ports: !override
+      - "127.0.0.1:${OHPP_PORT_LANDING}:80"
+    environment:
+      OHPP_WORLD: '1'

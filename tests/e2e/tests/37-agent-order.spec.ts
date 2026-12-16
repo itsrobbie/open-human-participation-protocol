@@ -31,6 +31,11 @@ test('same agent and account, with and without an OHPP handoff', async ({ browse
       requester: {
         name: 'Order agent',
         historyMatch: pizza.historyMatch,
+        async isAlreadyConnected() {
+          const linked = await pizza.isAlreadyConnected()
+          expect(linked).toBe(false)
+          return linked
+        },
         generateChallengeUri: () => pizza.generateChallengeUri(),
         confirmConnected: () => pizza.confirmConnected(),
         async initiateAction() {

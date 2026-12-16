@@ -163,7 +163,13 @@ test('local app lists, displayed URLs and contract globs need the web stack only
   const before = services + contracts
   const after = services.trimEnd() + ' agent\n\t@echo "  Agent:   http://localhost:$(OHPP_PORT_AGENT)"\n' +
     contracts + ' demo/agent/tests/*.test.js'
-  for (const [source, expected] of [[after, ['e2e']], [after + '\n\t$(MAKE) flutter-test-unit', all]]) {
+  const world = 'ifneq ($(filter world world-cli world-owner world-stop help-all,$(MAKECMDGOALS)),)\ninclude scripts/world.mk\nendif\n\n'
+  for (const [source, expected] of [
+    [after, ['e2e']],
+    [world + before, ['e2e']],
+    [world.replace('world-cli', 'flutter-test-unit') + before, all],
+    [after + '\n\t$(MAKE) flutter-test-unit', all],
+  ]) {
     const read = gitFixture([
       [['rev-parse', 'HEAD'], check],
       [['show', '-s', '--format=%P', check], `${base} ${head}\n`],
@@ -173,6 +179,11 @@ test('local app lists, displayed URLs and contract globs need the web stack only
     ])
     assert.deepEqual(names(planEvent(pr, read)), expected)
   }
+})
+
+test('isolated World commands and overlay are covered by the always-on contracts job', () => {
+  for (const file of ['scripts/world.mk', 'docker-compose.world.yml'])
+    assert.deepEqual(names(selectJobs([file])), [], file)
 })
 
 test('CI maps conformance and preserves existing jobs for shared verifier inputs', () => {

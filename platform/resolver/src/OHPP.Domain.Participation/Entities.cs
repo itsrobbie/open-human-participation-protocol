@@ -17,6 +17,8 @@ public sealed class PendingRequest
     public bool RequiresDevice { get; init; }
     public Guid? RequiredDeviceId { get; init; }
     public string? RequiredDevicePublicKey { get; init; }
+    // Bindings created before device types were stored were iOS-only.
+    public string? RequiredDeviceType { get; init; }
 }
 
 public sealed class DeviceParticipationRequest

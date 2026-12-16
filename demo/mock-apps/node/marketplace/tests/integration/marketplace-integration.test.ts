@@ -85,7 +85,7 @@ describe('Marketplace Integration', () => {
 
       const ohppClient = {
         sendRequest: vi.fn(async () => ({ success: true, requestId: 'req-int-1' })),
-        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', selectedOption: 'confirm' })),
+        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', attestation: { innerAttestation: { resolution: { method: 'direct' } } }, selectedOption: 'confirm' })),
         cancelRequest: vi.fn(async () => ({ success: true })),
       } as unknown as OhppRequesterClient;
 
@@ -118,7 +118,7 @@ describe('Marketplace Integration', () => {
 
       const ohppClient = {
         sendRequest: vi.fn(async () => ({ success: true, requestId: 'req-sig-1' })),
-        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', value: 'sig-proof-abc' })),
+        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', attestation: { innerAttestation: { resolution: { method: 'direct' } } }, value: 'sig-proof-abc' })),
         cancelRequest: vi.fn(async () => ({ success: true })),
       } as unknown as OhppRequesterClient;
 
@@ -151,7 +151,7 @@ describe('Marketplace Integration', () => {
 
       const ohppClient = {
         sendRequest: vi.fn(async () => ({ success: true, requestId: 'req-bundle-1' })),
-        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', selectedOptions: ['b1', 'b2'] })),
+        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', attestation: { innerAttestation: { resolution: { method: 'direct' } } }, selectedOptions: ['b1', 'b2'] })),
         cancelRequest: vi.fn(async () => ({ success: true })),
       } as unknown as OhppRequesterClient;
 
@@ -181,7 +181,7 @@ describe('Marketplace Integration', () => {
 
       const ohppClient = {
         sendRequest: vi.fn(async () => ({ success: true, requestId: 'req-refund-1' })),
-        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', selectedOption: 'confirm' })),
+        getStatus: vi.fn(async () => ({ success: true, status: 'resolved', attestation: { innerAttestation: { resolution: { method: 'direct' } } }, selectedOption: 'confirm' })),
         cancelRequest: vi.fn(async () => ({ success: true })),
       } as unknown as OhppRequesterClient;
 

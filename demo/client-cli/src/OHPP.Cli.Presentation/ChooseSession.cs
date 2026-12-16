@@ -5,14 +5,21 @@ using OHPP.Protocol;
 namespace OHPP.Cli.Presentation;
 
 /// <summary>
-/// Interactive --choose mode: repeatedly pick one configured provider origin,
-/// sign in afresh, enroll a fresh device and key, paste and validate a
-/// challenge, poll for one select request, answer it by number with an
-/// explicitly entered choice, sign the direct-device form, submit, and
-/// return to provider choice. Nothing is persisted across turns or sessions.
+/// Each turn links one service and asks for an explicit select response.
+/// Ordinary --choose enrolls afresh. World keeps one signed-in device per
+/// configured origin for one participant, only for the duration of RunAsync.
 /// </summary>
 public sealed class ChooseSession
 {
+    private sealed class Device(string username, string accessToken, string token, Guid id)
+    {
+        public string Username { get; } = username;
+        public string? AccessToken { get; set; } = accessToken;
+        public string Token { get; } = token;
+        public Guid Id { get; } = id;
+        public (IResolverClient Client, string PrivateKey)? Signing { get; set; }
+    }
+
     private readonly IChooseTransport _transport;
     private readonly Func<CliConfig, IResolverClient> _deviceClientFactory;
     private readonly IKeyPairGenerator _keyPairGenerator;
@@ -44,8 +51,10 @@ public sealed class ChooseSession
         TextReader input,
         TextWriter output,
         Func<Task<string?>> passwordReader,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool world = false)
     {
+        Dictionary<Uri, Device>? devices = world ? new() : null;
         while (!cancellationToken.IsCancellationRequested)
         {
             for (var i = 0; i < providers.Count; i++)
@@ -67,7 +76,7 @@ public sealed class ChooseSession
 
             try
             {
-                if (!await RunTurnAsync(providers[index - 1], input, output, passwordReader, cancellationToken))
+                if (!await RunTurnAsync(providers[index - 1], devices, input, output, passwordReader, cancellationToken))
                     return;
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or TaskCanceledException)
@@ -77,34 +86,51 @@ public sealed class ChooseSession
         }
     }
 
-    /// <returns>false only on EOF (exit); true to return to provider choice.</returns>
-    private async Task<bool> RunTurnAsync(
+    private static async Task<string?> PromptPasswordAsync(TextWriter output, Func<Task<string?>> passwordReader)
+    {
+        await output.WriteAsync("Password: ");
+        await output.FlushAsync();
+        var password = await passwordReader();
+        if (!string.IsNullOrEmpty(password)) return password;
+        await output.WriteLineAsync("Password is required.");
+        return null;
+    }
+
+    private async Task<string?> ReauthenticateAsync(
+        Uri origin, string username, TextWriter output,
+        Func<Task<string?>> passwordReader, CancellationToken cancellationToken)
+    {
+        await output.WriteLineAsync($"Sign in again as {username} at {origin}");
+        var password = await PromptPasswordAsync(output, passwordReader);
+        if (password is null) return null;
+
+        var token = await _transport.LoginAsync(origin, username, password, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(token)) return token;
+        await output.WriteLineAsync("Sign-in failed. Returning to provider choice.");
+        return null;
+    }
+
+    private async Task<(Device? Device, bool Eof)> SignInAsync(
         Uri origin, TextReader input, TextWriter output,
         Func<Task<string?>> passwordReader, CancellationToken cancellationToken)
     {
         await output.WriteAsync("Username: ");
         await output.FlushAsync();
         var username = (await input.ReadLineAsync(cancellationToken))?.Trim();
-        if (username is null) return false;
+        if (username is null) return (null, true);
         if (string.IsNullOrEmpty(username))
         {
             await output.WriteLineAsync("Username is required.");
-            return true;
+            return (null, false);
         }
 
-        await output.WriteAsync("Password: ");
-        await output.FlushAsync();
-        var password = await passwordReader();
-        if (string.IsNullOrEmpty(password))
-        {
-            await output.WriteLineAsync("Password is required.");
-            return true;
-        }
+        var password = await PromptPasswordAsync(output, passwordReader);
+        if (password is null) return (null, false);
 
         await output.WriteAsync("Device name [cli]: ");
         await output.FlushAsync();
         var deviceName = (await input.ReadLineAsync(cancellationToken))?.Trim();
-        if (deviceName is null) return false;
+        if (deviceName is null) return (null, true);
         if (string.IsNullOrEmpty(deviceName)) deviceName = "cli";
 
         var accessToken = await _transport.LoginAsync(origin, username, password, cancellationToken);
@@ -112,15 +138,35 @@ public sealed class ChooseSession
             || !await _transport.EnsureUserAsync(origin, accessToken, cancellationToken))
         {
             await output.WriteLineAsync("Sign-in failed. Returning to provider choice.");
-            return true;
+            return (null, false);
         }
 
         var (deviceToken, enrolledDeviceId) = await _transport.CreateDeviceAsync(origin, accessToken, deviceName, cancellationToken);
         if (string.IsNullOrEmpty(deviceToken) || enrolledDeviceId == Guid.Empty)
         {
             await output.WriteLineAsync("Device enrollment failed. Returning to provider choice.");
-            return true;
+            return (null, false);
         }
+
+        return (new Device(username, accessToken, deviceToken, enrolledDeviceId), false);
+    }
+
+    /// <returns>false only on EOF (exit); true to return to provider choice.</returns>
+    private async Task<bool> RunTurnAsync(
+        Uri origin, Dictionary<Uri, Device>? devices, TextReader input, TextWriter output,
+        Func<Task<string?>> passwordReader, CancellationToken cancellationToken)
+    {
+        var device = devices?.GetValueOrDefault(origin);
+        if (device is null)
+        {
+            (device, var eof) = await SignInAsync(origin, input, output, passwordReader, cancellationToken);
+            if (device is null) return !eof;
+            devices?.Add(origin, device);
+        }
+        device.AccessToken ??= await ReauthenticateAsync(origin, device.Username, output, passwordReader, cancellationToken);
+        if (device.AccessToken is null) return true;
+        if (devices is not null)
+            await output.WriteLineAsync($"Signed in as {device.Username} at {origin}");
 
         await output.WriteAsync("Paste registration URI: ");
         await output.FlushAsync();
@@ -137,21 +183,27 @@ public sealed class ChooseSession
             return true;
         }
 
-        var (publicKey, privateKey) = _keyPairGenerator.Generate();
-        var config = new CliConfig
+        if (device.Signing is null)
         {
-            DeviceToken = deviceToken,
-            ResolverUrl = origin.ToString(),
-            PublicKeyPem = publicKey,
-            PrivateKeyPem = privateKey
-        };
-        var deviceClient = _deviceClientFactory(config);
-        if (!await deviceClient.RegisterPublicKeyAsync(publicKey, "ES256", cancellationToken))
-        {
-            await output.WriteLineAsync("Key enrollment failed. Returning to provider choice.");
-            return true;
+            var (publicKey, privateKey) = _keyPairGenerator.Generate();
+            var config = new CliConfig
+            {
+                DeviceToken = device.Token,
+                ResolverUrl = origin.ToString(),
+                PublicKeyPem = publicKey,
+                PrivateKeyPem = privateKey
+            };
+            var client = _deviceClientFactory(config);
+            if (!await client.RegisterPublicKeyAsync(publicKey, "ES256", cancellationToken))
+            {
+                await output.WriteLineAsync("Key enrollment failed. Returning to provider choice.");
+                return true;
+            }
+
+            device.Signing = (client, privateKey);
         }
 
+        var (deviceClient, signingKey) = device.Signing.Value;
         var existing = await deviceClient.GetPendingRequestsAsync(cancellationToken);
         if (existing is null)
         {
@@ -161,7 +213,18 @@ public sealed class ChooseSession
         var previous = existing.Select(r => r.RequestId).ToHashSet();
         var payload = uri[(uri.IndexOf($"{ProtocolConstants.ChallengeParam}=", StringComparison.OrdinalIgnoreCase)
             + $"{ProtocolConstants.ChallengeParam}=".Length)..];
-        if (!await _transport.ProcessChallengeAsync(origin, accessToken, payload, cancellationToken))
+        var result = await _transport.ProcessChallengeAsync(origin, device.AccessToken, payload, cancellationToken);
+        if (devices is not null && result == IdentityOperationResult.Unauthorized)
+        {
+            // Invalidate before prompting so a failed or interrupted login cannot reuse the rejected token.
+            device.AccessToken = null;
+            await output.WriteLineAsync("Provider rejected the login. The link will not be retried automatically.");
+            device.AccessToken = await ReauthenticateAsync(origin, device.Username, output, passwordReader, cancellationToken);
+            if (device.AccessToken is not null)
+                await output.WriteLineAsync("Signed in. Check the service, then choose this provider and paste a registration URI to link.");
+            return true;
+        }
+        if (result != IdentityOperationResult.Succeeded)
         {
             await output.WriteLineAsync("Challenge processing failed. Returning to provider choice.");
             return true;
@@ -216,7 +279,7 @@ public sealed class ChooseSession
 
         var decision = request.Options[optionIndex - 1].Key;
         var (attestationPayload, signature) = _directBuilder.Build(
-            request.RequestId, enrolledDeviceId, decision, privateKey);
+            request.RequestId, device.Id, decision, signingKey);
         var submitted = await deviceClient.SubmitAttestationAsync(request.RequestId, attestationPayload, signature, cancellationToken);
         await output.WriteLineAsync(submitted ? "Attestation submitted." : "Submission failed.");
         return true;

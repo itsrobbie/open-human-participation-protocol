@@ -7,8 +7,8 @@ export class PostgresOrderStore implements IOrderStore {
 
   async save(order: Order): Promise<void> {
     await this.pool.query(
-      `INSERT INTO pizza.orders (id, user_id, items, subtotal, delivery_fee, tip, total, status, order_mode, delivery_address, scheduled_for, special_instructions, participation_request_id, participation_status, transaction_id, ohpp_pizza_step, created_at, updated_at, estimated_delivery)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+      `INSERT INTO pizza.orders (id, user_id, items, subtotal, delivery_fee, tip, total, status, order_mode, delivery_address, scheduled_for, special_instructions, participation_request_id, participation_status, transaction_id, ohpp_pizza_step, created_at, updated_at, estimated_delivery, resolver_base_url, challenge_id, registration_id, resolution_method)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
        ON CONFLICT (id) DO UPDATE SET
          items = EXCLUDED.items,
          subtotal = EXCLUDED.subtotal,
@@ -41,6 +41,7 @@ export class PostgresOrderStore implements IOrderStore {
         order.createdAt,
         order.updatedAt,
         order.estimatedDelivery ?? null,
+        order.resolverBaseUrl, order.challengeId, order.registrationId, order.resolutionMethod,
       ],
     );
   }
@@ -83,21 +84,27 @@ export class PostgresOrderStore implements IOrderStore {
     newStatus: Order['status'],
     participationStatus: Order['participationStatus'],
     updatedAt: string,
+    resolutionMethod?: string,
   ): Promise<Order | null> {
     const result = await this.pool.query(
       `UPDATE pizza.orders
           SET status = $4,
               participation_status = COALESCE($5, participation_status),
+              resolution_method = $7,
               updated_at = $6
         WHERE id = $1 AND user_id = $2 AND status = $3
         RETURNING *`,
-      [id, userId, expectedStatus, newStatus, participationStatus ?? null, updatedAt],
+      [id, userId, expectedStatus, newStatus, participationStatus ?? null, updatedAt, resolutionMethod],
     );
     return result.rows.length > 0 ? this.mapRow(result.rows[0]) : null;
   }
 
   private mapRow(row: Record<string, unknown>): Order {
     return {
+      resolverBaseUrl: (row.resolver_base_url as string) ?? undefined,
+      challengeId: (row.challenge_id as string) ?? undefined,
+      registrationId: (row.registration_id as string) ?? undefined,
+      resolutionMethod: (row.resolution_method as string) ?? undefined,
       id: row.id as string,
       userId: row.user_id as string,
       items: typeof row.items === 'string' ? JSON.parse(row.items as string) : row.items as Order['items'],

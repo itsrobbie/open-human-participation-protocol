@@ -86,7 +86,9 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
                 ? pending.Where(r => !r.RequiresDevice || (r.RequiredDeviceId == deviceId
                     && r.RequiredDevicePublicKey != null && _db.Devices.Any(device =>
                         device.Id == deviceId && device.UserId == r.UserId && device.IsActive
-                        && device.DeviceType == "ios" && device.KeyAlgorithm == "ES256"
+                        && (device.DeviceType == "ios" || device.DeviceType == "cli")
+                        && device.DeviceType == (r.RequiredDeviceType ?? "ios")
+                        && device.KeyAlgorithm == "ES256"
                         && device.PublicKey == r.RequiredDevicePublicKey)))
                 : pending.Where(r => !r.RequiresDevice);
         }

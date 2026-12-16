@@ -5,7 +5,12 @@ startTelemetry();
 
 import express from 'express';
 import pg from 'pg';
-import { OhppRequesterClient, ChallengeGenerator } from '@ohpp/sdk';
+import { createServer } from 'node:https';
+import { readFileSync } from 'node:fs';
+import { InvalidRegistration } from './infrastructure/postgres-registration-store.js';
+import { clientFactory, resolverOrigins } from './infrastructure/provider.js';
+import { checkoutServices } from './infrastructure/checkout.js';
+import { ChallengeGenerator } from '@ohpp/sdk';
 import { ohppCallbackMiddleware, ohppAppMetadataMiddleware } from '@ohpp/sdk/express';
 import {
   SystemClock,
@@ -17,14 +22,16 @@ import {
   authMiddleware,
   type AuthConfig,
 } from './infrastructure/index.js';
-import { OrderService, StandardOrderService, OhppPizzaFlowController, FlowSequencer } from './services/index.js';
+import { OrderService, FlowSequencer } from './services/index.js';
 import { createApiRoutes } from './presentation/index.js';
 
 const PORT = parseInt(process.env.PORT ?? '5030', 10);
 const APP_ID = process.env.PIZZA_APP_ID ?? 'pizza.demo.test';
 const APP_NAME = 'Slice & Dice Pizza';
 const BASE_URL = process.env.PIZZA_BASE_URL ?? `http://localhost:${PORT}`;
-const RESOLVER_URL = process.env.PIZZA_RESOLVER_URL ?? 'http://resolver:8080';
+const origins = resolverOrigins(
+  process.env.PIZZA_RESOLVER_ORIGINS ?? process.env.PIZZA_RESOLVER_URL ?? 'https://resolver:8443',
+);
 const CALLBACK_PATH = '/ohpp/callback';
 
 const authConfig: AuthConfig = {
@@ -50,28 +57,14 @@ async function main() {
   const menuStore = new PostgresMenuStore(pool);
   const orderStore = new PostgresOrderStore(pool);
   const flowStore = new PostgresFlowStore(pool);
-  const registrationStore = new PostgresRegistrationStore(pool);
-
-  // OHPP SDK Client
-  const ohppClient = new OhppRequesterClient({
-    appId: APP_ID,
-    appName: APP_NAME,
-    baseUrl: BASE_URL,
-    callbackPath: CALLBACK_PATH,
-    resolverUrl: RESOLVER_URL,
-    credentialStore: registrationStore,
-  });
-
+  const registrationStore = new PostgresRegistrationStore(pool, origins);
+  const options = {
+    appId: APP_ID, appName: APP_NAME, baseUrl: BASE_URL, callbackPath: CALLBACK_PATH,
+    resolverUrl: [...origins][0], credentialStore: registrationStore,
+  };
   const challengeGenerator = new ChallengeGenerator({ appId: APP_ID });
-
-  // Services
   const orderService = new OrderService(orderStore, clock);
-  const standardOrderService = new StandardOrderService(
-    orderService, ohppClient, registrationStore,
-  );
-  const flowController = new OhppPizzaFlowController(
-    flowStore, orderStore, ohppClient, registrationStore, clock,
-  );
+  const { standardOrderService, flowController } = checkoutServices(pool, clock, clientFactory(options, origins));
 
   // Background sequencer: keeps multi-step OHPP flows advancing device-to-device
   // without the user parked on the ordering screen (the protocol has no
@@ -96,22 +89,13 @@ async function main() {
   });
 
   // OHPP protocol endpoints (no auth required)
-  app.use(ohppAppMetadataMiddleware({
-    appId: APP_ID,
-    appName: APP_NAME,
-    baseUrl: BASE_URL,
-    callbackPath: CALLBACK_PATH,
-    resolverUrl: RESOLVER_URL,
-    credentialStore: registrationStore,
-  }));
-  app.use(ohppCallbackMiddleware({
-    appId: APP_ID,
-    appName: APP_NAME,
-    baseUrl: BASE_URL,
-    callbackPath: CALLBACK_PATH,
-    resolverUrl: RESOLVER_URL,
-    credentialStore: registrationStore,
-  }));
+  app.use(ohppAppMetadataMiddleware(options));
+  const callback = ohppCallbackMiddleware(options);
+  app.use((req, res, next) => {
+    callback(req, res, next).catch(err => {
+      res.status(err instanceof InvalidRegistration ? 400 : 500).json({ error: 'Registration failed' });
+    });
+  });
 
   // Protected API routes
   const apiRouter = createApiRoutes({
@@ -130,10 +114,16 @@ async function main() {
     res.sendFile('index.html', { root: 'public' });
   });
 
+  const { OHPP_TLS_CERT_PATH: cert, OHPP_TLS_KEY_PATH: key } = process.env;
+  if (cert !== undefined || key !== undefined) {
+    if (!cert || !key) throw new Error('Both OHPP TLS certificate and key paths are required');
+    createServer({ cert: readFileSync(cert), key: readFileSync(key) }, app).listen(8443);
+  }
+
   app.listen(PORT, () => {
     console.log(`${APP_NAME} running on port ${PORT}`);
     console.log(`  App ID: ${APP_ID}`);
-    console.log(`  Resolver: ${RESOLVER_URL}`);
+    console.log(`  Resolvers: ${[...origins].join(', ')}`);
     // Start advancing in-progress OHPP flows in the background.
     flowSequencer.start();
     console.log('  Flow sequencer: started');

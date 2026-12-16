@@ -1,7 +1,7 @@
 // Pure decision logic for the deterministic agent demo.
 // No DOM, network, storage, or OIDC here: UI and adapter code own those.
 
-export const PIZZA_AUTHORITY = 'http://localhost:8080/realms/ohpp-pizza';
+const SERVICES = ['pizza', 'bank', 'marketplace', 'insurance'];
 export const AGENT_CLIENT_ID = 'ohpp-order-agent';
 
 export const STEP_LABELS = [
@@ -33,23 +33,32 @@ export const FIXED_DELIVERY_ADDRESS = Object.freeze({
   instructions: 'OHPP agent demo (synthetic address)',
 });
 
-export function buildOidcSettings(origin) {
+export function serviceSelection(world, saved) {
+  const services = world === '1' ? SERVICES : ['pizza'];
+  return { services, initial: services.includes(saved) ? saved : 'pizza' };
+}
+
+export function buildOidcSettings(origin, service = 'pizza', port = '8080') {
+  if (!SERVICES.includes(service) || !['8080', '8180'].includes(port)) {
+    throw new Error('Unsupported sign-in configuration.');
+  }
+  const authority = `http://localhost:${port}/realms/ohpp-${service}`;
   const base = String(origin || '').replace(/\/+$/, '');
   return {
-    authority: PIZZA_AUTHORITY,
-    client_id: AGENT_CLIENT_ID,
+    authority,
+    client_id: service === 'pizza' ? AGENT_CLIENT_ID : 'ohpp-world-agent',
     redirect_uri: `${base}/callback`,
     post_logout_redirect_uri: `${base}/`,
     response_type: 'code',
     scope: 'openid profile',
     automaticSilentRenew: false,
     metadata: {
-      issuer: PIZZA_AUTHORITY,
-      authorization_endpoint: `${PIZZA_AUTHORITY}/protocol/openid-connect/auth`,
-      token_endpoint: `${PIZZA_AUTHORITY}/protocol/openid-connect/token`,
-      userinfo_endpoint: `${PIZZA_AUTHORITY}/protocol/openid-connect/userinfo`,
-      end_session_endpoint: `${PIZZA_AUTHORITY}/protocol/openid-connect/logout`,
-      jwks_uri: `${PIZZA_AUTHORITY}/protocol/openid-connect/certs`,
+      issuer: authority,
+      authorization_endpoint: `${authority}/protocol/openid-connect/auth`,
+      token_endpoint: `${authority}/protocol/openid-connect/token`,
+      userinfo_endpoint: `${authority}/protocol/openid-connect/userinfo`,
+      end_session_endpoint: `${authority}/protocol/openid-connect/logout`,
+      jwks_uri: `${authority}/protocol/openid-connect/certs`,
     },
   };
 }
@@ -101,6 +110,7 @@ export function createInitialState() {
     orderStatus: null,
     pollCount: 0,
     submitted: false,
+    skippedWait: false,
     outcome: null,
     message: '',
   };
@@ -141,7 +151,7 @@ export function reduceAgentEvent(state, event) {
         item: event.item || null,
         stepIndex: 2,
         message: event.item
-          ? `Menu fetched. Agent chose the first available pizza: ${event.item.name} (${formatMoney(event.item.basePrice)}).`
+          ? `Menu fetched. Agent chose ${event.item.name} (${formatMoney(event.item.basePrice)}).`
           : 'Menu fetched, but no available pizza was found.',
       };
     case 'ORDER_PLACED': {
@@ -150,20 +160,20 @@ export function reduceAgentEvent(state, event) {
       const outcome = classifyOrderStatus(order);
       const base = { ...state, submitted: true, orderId: order.id || null, orderStatus: order.status || null };
       if (outcome === 'confirmed') {
-        return finish(base, 'confirmed', 4, state.connected
+        return finish({ ...base, skippedWait: true }, 'confirmed', 4, state.connected
           ? 'Order confirmed by Pizza.'
-          : 'Order confirmed directly by Pizza — no OHPP participation was requested for this run.');
+          : 'Order confirmed directly by Pizza. No OHPP participation was requested for this run.');
       }
       if (outcome === 'pending') {
         return {
           ...base, stepIndex: 3,
-          message: 'Pizza is waiting. Open Pending in Portal and review the order. The agent cannot answer for you.',
+          message: 'Pizza is waiting. Review the order with your provider. The agent cannot answer for you.',
         };
       }
       if (outcome === 'cancelled') {
-        return finish(base, 'cancelled', 4, 'Order was cancelled. The agent has stopped; it will not resubmit.');
+        return finish(base, 'cancelled', 4, 'Order was cancelled. The agent has stopped. It will not resubmit.');
       }
-      return finish(base, 'problem', 4, 'Pizza returned an unexpected order state. The agent has stopped; it will not resubmit.');
+      return finish(base, 'problem', 4, 'Pizza returned an unexpected order state. The agent has stopped. It will not resubmit.');
     }
     case 'POLL_RESULT': {
       if (!state.submitted || state.outcome) return state;
@@ -172,20 +182,20 @@ export function reduceAgentEvent(state, event) {
       const polled = { ...state, pollCount: state.pollCount + 1, orderStatus: order.status || state.orderStatus };
       if (outcome === 'pending') {
         if (polled.pollCount > MAX_WAIT_POLLS) {
-          return finish(polled, 'problem', 4, 'Still waiting after the polling budget. The agent has stopped without resubmitting — check the order in Pizza.');
+          return finish(polled, 'problem', 4, 'Still waiting after the polling budget. The agent has stopped without resubmitting. Check the order in Pizza.');
         }
-        return { ...polled, stepIndex: 3, message: `Waiting for a direct human response… (check ${polled.pollCount})` };
+        return { ...polled, stepIndex: 3, message: 'Waiting for a direct reply. Review the order with your provider.' };
       }
       if (outcome === 'confirmed') {
         return finish(polled, 'confirmed', 4, 'Pizza confirmed the order after the Resolver reported a direct reply.');
       }
       if (outcome === 'cancelled') {
-        return finish(polled, 'cancelled', 4, 'The request was not confirmed and the order was cancelled. The agent has stopped; it will not resubmit.');
+        return finish(polled, 'cancelled', 4, 'The request was not confirmed and the order was cancelled. The agent has stopped. It will not resubmit.');
       }
-      return finish(polled, 'problem', 4, 'Pizza returned an unexpected order state while polling. The agent has stopped; it will not resubmit.');
+      return finish(polled, 'problem', 4, 'Pizza returned an unexpected order state while polling. The agent has stopped. It will not resubmit.');
     }
     case 'FAILED':
-      return finish(state, 'problem', 4, `${event.message || 'Something went wrong.'} The agent has stopped; it will not resubmit.`);
+      return finish(state, 'problem', 4, `${event.message || 'Something went wrong.'} The agent has stopped. It will not resubmit.`);
     default:
       return state;
   }

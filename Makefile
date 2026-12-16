@@ -334,6 +334,10 @@ cli: ## Run the interactive development attester simulator
 SUBSTITUTION = $(COMPOSE) -f docker-compose.substitution.yml --profile tools
 INDEPENDENCE = $(SUBSTITUTION) -f docker-compose.independence.yml
 
+ifneq ($(filter world world-cli world-owner world-stop help-all,$(MAKECMDGOALS)),)
+include scripts/world.mk
+endif
+
 # Keep delegation separate from the CLI walkthrough, including its registrations.
 .PHONY: independence independence-stop
 independence independence-stop: override OHPP_PROJECT := $(OHPP_PROJECT)-independence

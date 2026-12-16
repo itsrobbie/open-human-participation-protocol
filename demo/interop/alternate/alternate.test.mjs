@@ -233,17 +233,22 @@ const delegate = { username: 'delegate', password: 'synthetic-delegate' }
 const appId = 'requester.test'
 const options = [{ key: 'blue', label: 'Blue' }, { key: 'green', label: 'Green' }]
 
-async function fixture(withChoice = false, forwarding) {
+async function fixture(withChoice = false, forwarding, requesterOrigins) {
   let callback
   // Keep the synthetic callback token out of test output.
   const resolver = createAlternate(
     {
-      origin: 'https://alternate.test', requesterId: appId, requesterOrigin: 'https://requester.test',
+      origin: 'https://alternate.test',
+      ...(requesterOrigins ? { requesterOrigins } : { requesterId: appId, requesterOrigin: 'https://requester.test' }),
       ...owner, forwarding, ...(withChoice ? { participationChoice: { automation: true, delegate } } : {}),
     },
     async (url, init) => {
+      const identity = requesterOrigins
+        ? Object.keys(requesterOrigins).find((id) => requesterOrigins[id] === url.origin)
+        : appId
       if (url.pathname === '/.well-known/ohpp/app-metadata')
-        return Response.json({ appId, endpoints: { registrationCallback: '/callback' } })
+        return Response.json({ appId: identity, endpoints: { registrationCallback: '/callback' } })
+      assert.equal(url.origin, requesterOrigins?.[expectedApp] ?? 'https://requester.test')
       callback = JSON.parse(init.body)
       return new Response(null, { status: 204 })
     },
@@ -252,12 +257,14 @@ async function fixture(withChoice = false, forwarding) {
     resolver({ path, token, body, method })
   const login = async (credentials) => (await call('/api/auth/login', undefined, credentials)).json.accessToken
   const ownerToken = await login(owner)
-  const register = async () => {
+  let expectedApp
+  const register = async (requesterAppId = appId, challengeId = crypto.randomUUID(), expectedStatus = 200) => {
+    expectedApp = requesterAppId
     const challengePayload = Buffer.from(JSON.stringify({
-      challengeId: crypto.randomUUID(), requesterAppId: appId,
+      challengeId, requesterAppId,
       createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
     })).toString('base64url')
-    assert.equal((await call('/api/registrations/process-challenge', ownerToken, { challengePayload })).status, 200)
+    assert.equal((await call('/api/registrations/process-challenge', ownerToken, { challengePayload })).status, expectedStatus)
     return callback
   }
   const { userId, accessToken } = await register()
@@ -686,4 +693,39 @@ test('Alternate accepts only a bound direct browser select and signs the exact c
   assert.ok(verify(JSON.stringify(signedFields), homeKey, signature.value))
   assert.ok(verify(JSON.stringify(inner), homeKey, outerSignature.value))
   assert.ok(verify(JSON.stringify(inner.resolution.forwarded.attestation.innerAttestation), remoteKey, receipt.outerSignature.value))
+})
+
+test('multiple requesters share one CLI enrollment while registrations and rules stay app-bound', async () => {
+  const other = 'other.test'
+  const f = await fixture(true, undefined, { [appId]: 'https://first:8443', [other]: 'https://second:8443' })
+  const cli = await f.device()
+  await f.register('constructor', crypto.randomUUID(), 400)
+  const challengeId = crypto.randomUUID()
+  const second = await f.register(other, challengeId)
+  await f.register(appId, challengeId)
+  const rule = { appId, category: 'routine', selectedOption: 'green' }
+  assert.equal((await f.call('/api/participation/rule', f.ownerToken, rule, 'PUT')).status, 200)
+  const a = f.question()
+  const b = { ...f.question('select', 'routine'), requester: { appId: other } }
+  assert.equal((await f.submit(b)).status, 400)
+  assert.equal((await f.call('/questions', second.accessToken, a)).status, 400)
+  assert.equal((await f.submit(a)).json.status, 'pending')
+  assert.equal((await f.call('/questions', second.accessToken, b)).json.status, 'pending')
+  assert.equal((await f.submit(f.question('select', 'routine'))).json.status, 'resolved')
+  assert.deepEqual((await cli.inbox()).map((q) => [q.requestId, q.appId]), [[a.id, appId], [b.id, other]])
+  assert.equal((await cli.answer(b, { selectedOption: 'blue' })).status, 200)
+  assert.equal((await f.call(f.statusPath(b.id), f.accessToken)).status, 404)
+  assert.equal((await f.call(f.statusPath(b.id), second.accessToken)).json.selectedOption, 'blue')
+  const relink = await f.register(other)
+  assert.equal((await f.call(f.statusPath(b.id), relink.accessToken)).status, 404)
+  assert.equal((await f.call('/questions', relink.accessToken, { ...b, id: crypto.randomUUID() })).status, 200)
+})
+
+test('multiple requester configuration requires distinct exact HTTPS origins', () => {
+  for (const requesterOrigins of [
+    null, {}, ['https://first'], { [appId]: 'http://first' }, { [appId]: 'https://first/path' },
+    { [appId]: 'https://first', 'other.test': 'https://first' },
+  ]) {
+    assert.throws(() => createAlternate({ origin: 'https://alternate.test', ...owner, requesterOrigins }))
+  }
 })

@@ -38,7 +38,7 @@ export class FlowSequencer {
 
   constructor(
     private readonly flowStore: IOhppPizzaFlowStore,
-    private readonly flowController: OhppPizzaFlowController,
+    private readonly flowController: Pick<OhppPizzaFlowController, 'advanceFlow'>,
     options: FlowSequencerOptions,
   ) {
     this.intervalMs = options.intervalMs;

@@ -3,7 +3,6 @@ import { OhppPizzaFlowController } from '../../src/services/ohpp-pizza-flow-cont
 import type { IOhppPizzaFlowStore, IOrderStore, IClock } from '../../src/domain/interfaces.js';
 import type { OhppPizzaFlow, Order } from '../../src/domain/types.js';
 import type { OhppRequesterClient } from '@ohpp/sdk';
-import type { PostgresRegistrationStore } from '../../src/infrastructure/postgres-registration-store.js';
 
 function mockFlowStore(): IOhppPizzaFlowStore & { savedOrders: Order[] } {
   const flows = new Map<string, OhppPizzaFlow>();
@@ -59,10 +58,12 @@ function mockOhppClient(): OhppRequesterClient {
   } as unknown as OhppRequesterClient;
 }
 
-function mockRegistrationStore(connected = true): PostgresRegistrationStore {
-  return {
-    hasRegistration: vi.fn().mockResolvedValue(connected), getForAppUser: vi.fn().mockResolvedValue(connected ? { challengeId: "ch", resolverBaseUrl: "http://resolver:8080", userId: "resolver-user-id", accessToken: "tok", registrationId: "r1", createdAt: "2026-07-01T10:00:00Z" } : null),
-  } as unknown as PostgresRegistrationStore;
+function mockRegistrationStore(connected = true) {
+  const link = {
+    challengeId: 'ch', resolverBaseUrl: 'https://resolver:8443', userId: 'resolver-user-id',
+    accessToken: 'tok', registrationId: 'r1', createdAt: '2026-07-01T10:00:00Z',
+  };
+  return { getForAppUser: vi.fn(async (_user: string) => connected ? link : null) };
 }
 
 describe('OhppPizzaFlowController', () => {
@@ -74,7 +75,7 @@ describe('OhppPizzaFlowController', () => {
     flowStore = mockFlowStore();
     ohppClient = mockOhppClient();
     controller = new OhppPizzaFlowController(
-      flowStore, mockOrderStore(), ohppClient, mockRegistrationStore(), mockClock(),
+      flowStore, mockOrderStore(), async () => ohppClient, mockRegistrationStore(), mockClock(),
     );
   });
 
@@ -89,7 +90,7 @@ describe('OhppPizzaFlowController', () => {
 
   it('startFlow_ohppNotConnected_returnsError', async () => {
     controller = new OhppPizzaFlowController(
-      flowStore, mockOrderStore(), ohppClient, mockRegistrationStore(false), mockClock(),
+      flowStore, mockOrderStore(), async () => ohppClient, mockRegistrationStore(false), mockClock(),
     );
     const result = await controller.startFlow('user-1');
     expect(result.success).toBe(false);
@@ -281,6 +282,18 @@ describe('OhppPizzaFlowController', () => {
     expect(result.success).toBe(true);
     expect(result.flow?.currentStep).toBe(1);
     expect(result.flow?.totalSteps).toBe(7);
+  });
+
+  it('never polls or cancels an old flow through a replacement registration', async () => {
+    const links = mockRegistrationStore();
+    const sameUser = (await links.getForAppUser('user-1'))!;
+    controller = new OhppPizzaFlowController(flowStore, mockOrderStore(), async () => ohppClient, links, mockClock());
+    const { flow } = await controller.startFlow('user-1');
+    vi.mocked(links.getForAppUser).mockResolvedValue({ ...sameUser, challengeId: 'replacement' });
+    expect((await controller.advanceFlow(flow!.id, 'user-1')).success).toBe(false);
+    expect((await controller.cancelFlow(flow!.id, 'user-1')).success).toBe(false);
+    expect(ohppClient.getStatus).not.toHaveBeenCalled();
+    expect(ohppClient.cancelRequest).not.toHaveBeenCalled();
   });
 
   it('cancelFlow_cancelsActiveOhppRequest', async () => {

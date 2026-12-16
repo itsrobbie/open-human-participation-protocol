@@ -34,18 +34,22 @@ public sealed class ProviderParticipationService(
         if (string.IsNullOrWhiteSpace(category))
             return (false, null);
 
-        var required = deviceRequiredScopes?.Any(scope => scope.AppId == appId && scope.Category == category) == true
+        var matchingScopes = deviceRequiredScopes?.Where(scope => scope.AppId == appId && scope.Category == category)
+            .ToArray() ?? [];
+        // Only unanimous operator opt-in can allow CLI. Owner requirements always mean iOS.
+        var iosOnly = matchingScopes.Any(scope => !scope.AllowCli)
             || (await rules.GetByUserIdAsync(userId, cancellationToken)).Any(rule =>
                 rule.UserId == userId && rule.Enabled && rule.AuthLevel == ParticipationRule.RequiredDeviceAuthLevel
                 && rule.AppId == appId && !rule.AutoRespondEnabled
                 && rule.Conditions.Count == 1 && rule.Conditions.Any(condition =>
                     condition.Field == "category" && condition.Operator == "equals" && condition.Value == category));
-        if (!required)
+        if (!iosOnly && matchingScopes.Length == 0)
             return (false, null);
 
         var enrollments = await devices.GetActiveByUserIdAsync(userId, cancellationToken);
         var eligible = enrollments.Where(device => device.UserId == userId && device.IsActive
-            && device.DeviceType == "ios" && device.KeyAlgorithm == "ES256"
+            && (device.DeviceType == "ios" || (!iosOnly && device.DeviceType == "cli"))
+            && device.KeyAlgorithm == "ES256"
             && !string.IsNullOrWhiteSpace(device.PublicKey)).Take(2).ToArray();
 
         // A scoped rule cannot silently choose between multiple enrollments.

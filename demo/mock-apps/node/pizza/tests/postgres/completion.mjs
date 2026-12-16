@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { PostgresOrderStore } from './dist/infrastructure/postgres-order-store.js';
+import { checkoutServices } from './dist/infrastructure/checkout.js';
+import { SystemClock } from './dist/infrastructure/clock.js';
+import { InvalidRegistration, PostgresRegistrationStore } from './dist/infrastructure/postgres-registration-store.js';
 import { PostgresFlowStore } from './dist/infrastructure/postgres-flow-store.js';
 
 const connectionString = process.env.WORLD_DATABASE_CONNECTION_STRING;
@@ -55,7 +58,68 @@ async function observeOrder(id) {
   return rows[0];
 }
 
+async function checkRegistrationBinding() {
+  const reference = 'https://resolver:8443';
+  const alternate = 'https://alternate:8443';
+  const links = new PostgresRegistrationStore(pool, new Set([reference, alternate]));
+  const owner = randomUUID();
+  const link = {
+    registrationId: randomUUID(), challengeId: randomUUID(), resolverBaseUrl: reference,
+    userId: randomUUID(), accessToken: 'fixture', createdAt: now,
+  };
+  const expires = new Date(Date.now() + 60000).toISOString();
+  const expired = randomUUID();
+  const replaced = randomUUID();
+  try {
+    await links.recordPendingChallenge(expired, owner, '2000-01-01T00:00:00Z');
+    await assert.rejects(links.store({ ...link, challengeId: expired }), InvalidRegistration);
+    await links.recordPendingChallenge(replaced, owner, expires);
+    await links.recordPendingChallenge(link.challengeId, owner, expires);
+    await assert.rejects(links.store({ ...link, challengeId: replaced }), InvalidRegistration);
+    const attempts = await Promise.allSettled([links.store(link), links.store(link)]);
+    assert.equal(attempts.filter(item => item.status === 'fulfilled').length, 1);
+    assert.ok(attempts.find(item => item.status === 'rejected').reason instanceof InvalidRegistration);
+    assert.equal(await links.recordPendingChallenge(randomUUID(), owner, expires), false);
+
+    // Start a disconnect while the provider is handling the send. It must
+    // observe the pending order even though the insert follows the send.
+    let disconnect;
+    const { standardOrderService } = checkoutServices(pool, new SystemClock(), async () => ({
+      sendRequest: async () => {
+        disconnect = links.deleteForAppUser(owner);
+        return { success: true, requestId: randomUUID() };
+      },
+      getStatus: async () => ({
+        success: true, status: 'resolved',
+        attestation: { innerAttestation: { resolution: { method: 'direct' }, decision: { selectedOption: 'confirm' } } },
+      }),
+    }));
+    const result = await standardOrderService.checkout({
+      userId: owner, items: [{ totalPrice: 999, name: 'Pizza', quantity: 1 }],
+      deliveryAddress: { line1: '1 Test', city: 'Test', postcode: '1234' },
+    });
+    assert.equal(await disconnect, false);
+    assert.equal((await standardOrderService.resolveOrder(result.order.id, owner)).order.status, 'confirmed');
+    assert.equal(await links.deleteForAppUser(owner), true);
+    await assert.rejects(links.store(link), InvalidRegistration);
+    const next = { ...link, challengeId: randomUUID(), resolverBaseUrl: alternate };
+    await links.recordPendingChallenge(next.challengeId, owner, expires);
+    await links.store(next);
+    assert.equal((await links.getForAppUser(owner)).resolverBaseUrl, alternate);
+    const historical = await orders.getById(result.order.id, owner);
+    assert.equal(historical.resolverBaseUrl, reference);
+    assert.equal(historical.registrationId, link.registrationId);
+    assert.equal(historical.challengeId, link.challengeId);
+    assert.equal(historical.resolutionMethod, 'direct');
+    console.log('Pizza kept the original registration and verified method through disconnect and relink.');
+  } finally {
+    await pool.query('DELETE FROM pizza.orders WHERE user_id = $1', [owner]);
+    await links.deleteForAppUser(owner);
+  }
+}
+
 try {
+  await checkRegistrationBinding();
   await store.save(flow);
   // A NOT NULL violation proves the insert ran after the guarded flow update.
   await assert.rejects(store.completeWithOrder(flow, { ...order, total: null }), {

@@ -8,7 +8,7 @@ import { StandardOrderService } from '../../src/services/standard-order-service.
 import { OhppPizzaFlowController } from '../../src/services/ohpp-pizza-flow-controller.js';
 import type { IOrderStore, IMenuStore, IOhppPizzaFlowStore, IClock } from '../../src/domain/interfaces.js';
 import type { Order, OhppPizzaFlow, MenuItem, Topping } from '../../src/domain/types.js';
-import type { OhppRequesterClient, CredentialStore, RegistrationCredentials, AttestationEnvelope } from '@ohpp/sdk';
+import type { OhppRequesterClient, AttestationEnvelope } from '@ohpp/sdk';
 
 // --- In-memory stores ---
 
@@ -31,11 +31,12 @@ function createInMemoryOrderStore(): IOrderStore {
     }),
     transitionIfStatus: vi.fn(async (
       id: string, userId: string, expectedStatus: Order['status'], newStatus: Order['status'],
-      participationStatus: Order['participationStatus'], updatedAt: string,
+      participationStatus: Order['participationStatus'], updatedAt: string, resolutionMethod?: string,
     ) => {
       const o = orders.find((x) => x.id === id && x.userId === userId);
       if (!o || o.status !== expectedStatus) return null;
       o.status = newStatus;
+      o.resolutionMethod = resolutionMethod;
       if (participationStatus !== undefined) o.participationStatus = participationStatus;
       o.updatedAt = updatedAt;
       return { ...o };
@@ -71,14 +72,13 @@ function createMockClock(): IClock {
   return { now: () => new Date('2026-08-01T12:00:00Z'), isoNow: () => '2026-08-01T12:00:00.000Z' };
 }
 
-function createMockRegistrationStore(hasReg: boolean = true) {
+function createMockRegistrationStore() {
   return {
-    store: vi.fn(async () => {}),
-    get: vi.fn(async () => hasReg ? { challengeId: 'ch', resolverBaseUrl: 'http://resolver:8080', userId: 'user-1', accessToken: 'tok', registrationId: 'r1', createdAt: '2026-07-01T10:00:00Z' } : null),
-    getAll: vi.fn(async () => []),
-    delete: vi.fn(async () => {}),
-    hasRegistration: vi.fn(async () => hasReg), getForAppUser: vi.fn(async () => hasReg ? { challengeId: "ch", resolverBaseUrl: "http://resolver:8080", userId: "resolver-user-id", accessToken: "tok", registrationId: "r1", createdAt: "2026-07-01T10:00:00Z" } : null),
-  } as unknown as CredentialStore & { hasRegistration: (userId: string) => Promise<boolean> };
+    getForAppUser: vi.fn(async () => ({
+      challengeId: 'ch', resolverBaseUrl: 'https://resolver:8443', userId: 'resolver-user-id',
+      accessToken: 'tok', registrationId: 'r1', createdAt: '2026-07-01T10:00:00Z',
+    })),
+  };
 }
 
 let requestCounter = 0;
@@ -139,11 +139,11 @@ describe('Pizza Integration', () => {
     it('createToPending_resolveToConfirmed', async () => {
       const orderStore = createInMemoryOrderStore();
       const clock = createMockClock();
-      const regStore = createMockRegistrationStore(true);
+      const regStore = createMockRegistrationStore();
       const ohppClient = createSequentialOhppClient([{ status: 'resolved', attestationFor: directConfirmAttestation }]);
 
       const orderService = new OrderService(orderStore, clock);
-      const standardService = new StandardOrderService(orderService, ohppClient, regStore);
+      const standardService = new StandardOrderService(orderService, async () => ohppClient, regStore);
 
       // Checkout
       const checkoutResult = await standardService.checkout({
@@ -167,7 +167,7 @@ describe('Pizza Integration', () => {
       const orderStore = createInMemoryOrderStore();
       const flowStore = createInMemoryFlowStore();
       const clock = createMockClock();
-      const regStore = createMockRegistrationStore(true);
+      const regStore = createMockRegistrationStore();
 
       // Each step resolves in sequence
       const responses = [
@@ -181,7 +181,7 @@ describe('Pizza Integration', () => {
       ];
       const ohppClient = createSequentialOhppClient(responses);
 
-      const controller = new OhppPizzaFlowController(flowStore, orderStore, ohppClient, regStore, clock);
+      const controller = new OhppPizzaFlowController(flowStore, orderStore, async () => ohppClient, regStore, clock);
 
       // Start flow
       const startResult = await controller.startFlow('user-1');
@@ -203,10 +203,10 @@ describe('Pizza Integration', () => {
       const orderStore = createInMemoryOrderStore();
       const flowStore = createInMemoryFlowStore();
       const clock = createMockClock();
-      const regStore = createMockRegistrationStore(true);
+      const regStore = createMockRegistrationStore();
       const ohppClient = createSequentialOhppClient([{ status: 'expired' }]);
 
-      const controller = new OhppPizzaFlowController(flowStore, orderStore, ohppClient, regStore, clock);
+      const controller = new OhppPizzaFlowController(flowStore, orderStore, async () => ohppClient, regStore, clock);
       const startResult = await controller.startFlow('user-1');
 
       const advanceResult = await controller.advanceFlow(startResult.flow!.id, 'user-1');
@@ -217,10 +217,10 @@ describe('Pizza Integration', () => {
       const orderStore = createInMemoryOrderStore();
       const flowStore = createInMemoryFlowStore();
       const clock = createMockClock();
-      const regStore = createMockRegistrationStore(true);
+      const regStore = createMockRegistrationStore();
       const ohppClient = createSequentialOhppClient([]);
 
-      const controller = new OhppPizzaFlowController(flowStore, orderStore, ohppClient, regStore, clock);
+      const controller = new OhppPizzaFlowController(flowStore, orderStore, async () => ohppClient, regStore, clock);
       const startResult = await controller.startFlow('user-1');
 
       const cancelResult = await controller.cancelFlow(startResult.flow!.id, 'user-1');

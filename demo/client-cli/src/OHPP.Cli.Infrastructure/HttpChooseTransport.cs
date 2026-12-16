@@ -7,8 +7,11 @@ using OHPP.Cli.Infrastructure.Generated;
 namespace OHPP.Cli.Infrastructure;
 
 // Generated operations omit the response bodies needed for login and device enrollment.
-public sealed class HttpChooseTransport : IChooseTransport
+public sealed class HttpChooseTransport(Func<HttpMessageHandler>? handlerFactory = null) : IChooseTransport
 {
+    private HttpClient CreateClient(Uri origin) =>
+        new(handlerFactory?.Invoke() ?? new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = origin };
+
     public async Task<string?> LoginAsync(Uri origin, string username, string password, CancellationToken cancellationToken = default)
     {
         using var response = await SendAsync(origin, HttpMethod.Post, "/api/auth/login",
@@ -17,8 +20,9 @@ public sealed class HttpChooseTransport : IChooseTransport
         return await ReadStringPropertyAsync(response, "accessToken", "access_token", cancellationToken);
     }
 
-    public Task<bool> EnsureUserAsync(Uri origin, string accessToken, CancellationToken cancellationToken = default) =>
-        AuthenticatedAsync(origin, accessToken, api => api.CreateOrGetProfileAsync(cancellationToken));
+    public async Task<bool> EnsureUserAsync(Uri origin, string accessToken, CancellationToken cancellationToken = default) =>
+        await AuthenticatedAsync(origin, accessToken, api => api.CreateOrGetProfileAsync(cancellationToken))
+            == IdentityOperationResult.Succeeded;
 
     public async Task<(string? DeviceToken, Guid DeviceId)> CreateDeviceAsync(Uri origin, string accessToken, string deviceName, CancellationToken cancellationToken = default)
     {
@@ -35,33 +39,30 @@ public sealed class HttpChooseTransport : IChooseTransport
         return (deviceToken, deviceId);
     }
 
-    public Task<bool> ProcessChallengeAsync(Uri origin, string accessToken, string challengePayload, CancellationToken cancellationToken = default) =>
+    public Task<IdentityOperationResult> ProcessChallengeAsync(Uri origin, string accessToken, string challengePayload, CancellationToken cancellationToken = default) =>
         AuthenticatedAsync(origin, accessToken, api => api.ProcessRegistrationChallengeAsync(
             new ProcessChallengeRequest { ChallengePayload = challengePayload }, cancellationToken));
 
-    private static async Task<bool> AuthenticatedAsync(Uri origin, string accessToken, Func<IResolverApiClient, Task> operation)
+    private async Task<IdentityOperationResult> AuthenticatedAsync(Uri origin, string accessToken, Func<IResolverApiClient, Task> operation)
     {
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = origin };
+        using var http = CreateClient(origin);
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         try
         {
             await operation(new ResolverApiClient(http));
-            return true;
+            return IdentityOperationResult.Succeeded;
         }
-        catch (ApiException)
+        catch (ApiException ex)
         {
-            return false;
+            return ex.StatusCode == 401 ? IdentityOperationResult.Unauthorized : IdentityOperationResult.Failed;
         }
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(
+    private async Task<HttpResponseMessage> SendAsync(
         Uri origin, HttpMethod method, string path, HttpContent? content,
         string? accessToken, CancellationToken cancellationToken)
     {
-        using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            BaseAddress = origin
-        };
+        using var client = CreateClient(origin);
         using var request = new HttpRequestMessage(method, path) { Content = content };
         if (accessToken is not null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);

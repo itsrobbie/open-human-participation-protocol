@@ -1,16 +1,16 @@
-import type { Pool } from 'pg';
+import type { PoolClient } from 'pg';
 import type { IPurchaseStore } from '../domain/interfaces.js';
 import type { Purchase, PurchaseItem, PurchaseStatus, ShippingAddress } from '../domain/types.js';
 
 export class PostgresPurchaseStore implements IPurchaseStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: PoolClient) {}
 
   async save(purchase: Purchase): Promise<void> {
     await this.pool.query(
       `INSERT INTO marketplace.purchases
        (id, buyer_id, items, subtotal, shipping_cost, total, status, shipping_address, delivery_slot,
-        participation_request_id, participation_status, signature_attestation_id, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        participation_request_id, participation_status, signature_attestation_id, created_at, updated_at, evidence, follow_up)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
        ON CONFLICT (id) DO UPDATE SET
          items = EXCLUDED.items,
          subtotal = EXCLUDED.subtotal,
@@ -22,6 +22,8 @@ export class PostgresPurchaseStore implements IPurchaseStore {
          participation_request_id = EXCLUDED.participation_request_id,
          participation_status = EXCLUDED.participation_status,
          signature_attestation_id = EXCLUDED.signature_attestation_id,
+         evidence = EXCLUDED.evidence,
+         follow_up = EXCLUDED.follow_up,
          updated_at = EXCLUDED.updated_at`,
       [
         purchase.id,
@@ -38,6 +40,8 @@ export class PostgresPurchaseStore implements IPurchaseStore {
         purchase.signatureAttestationId ?? null,
         purchase.createdAt,
         purchase.updatedAt,
+        purchase.evidence ?? null,
+        purchase.followUp ?? null,
       ],
     );
   }
@@ -84,6 +88,8 @@ export class PostgresPurchaseStore implements IPurchaseStore {
       signatureAttestationId: (row.signature_attestation_id as string) || undefined,
       createdAt: row.created_at as string,
       updatedAt: row.updated_at as string,
+      evidence: (row.evidence as Purchase['evidence']) ?? undefined,
+      followUp: (row.follow_up as Purchase['followUp']) ?? undefined,
     };
   }
 }

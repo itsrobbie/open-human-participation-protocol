@@ -1,7 +1,7 @@
-import type { OhppRequesterClient } from '@ohpp/sdk';
+import { binding, matchesLink, type ClientFor } from '../infrastructure/provider.js';
 import type { CartItem, DeliveryAddress, Order } from '../domain/types.js';
 import { DELIVERY_FEE } from '../domain/types.js';
-import { OrderService } from './order-service.js';
+import { OrderService, type OrderResult } from './order-service.js';
 import type { PostgresRegistrationStore } from '../infrastructure/postgres-registration-store.js';
 
 export interface CheckoutParams {
@@ -29,8 +29,8 @@ export interface CheckoutResult {
 export class StandardOrderService {
   constructor(
     private readonly orderService: OrderService,
-    private readonly ohppClient: OhppRequesterClient,
-    private readonly registrationStore: PostgresRegistrationStore,
+    private readonly clientFor: ClientFor,
+    private readonly registrationStore: Pick<PostgresRegistrationStore, 'getForAppUser'>,
   ) {}
 
   async checkout(params: CheckoutParams): Promise<CheckoutResult> {
@@ -42,10 +42,8 @@ export class StandardOrderService {
       return { success: false, error: 'Delivery address is incomplete' };
     }
 
-    // Check if OHPP connected
-    const isConnected = await this.registrationStore.hasRegistration(params.userId);
-
-    if (!isConnected) {
+    const registration = await this.registrationStore.getForAppUser(params.userId);
+    if (!registration) {
       // No OHPP - confirm directly
       const result = await this.orderService.create({
         userId: params.userId,
@@ -57,11 +55,8 @@ export class StandardOrderService {
       return result;
     }
 
-    // Get the Resolver's userId for this app user
-    const registration = await this.registrationStore.getForAppUser(params.userId);
-    if (!registration) {
-      return { success: false, error: 'OHPP registration not found' };
-    }
+    const client = await this.clientFor(registration);
+    if (!client) return { success: false, error: 'OHPP provider unavailable' };
 
     // OHPP connected - send select confirmation request
     const subtotal = params.items.reduce((sum, item) => sum + item.totalPrice, 0);
@@ -72,7 +67,7 @@ export class StandardOrderService {
       .map((item) => `- ${item.name} x${item.quantity}: £${(item.totalPrice / 100).toFixed(2)}`)
       .join('\n');
 
-    const sendResult = await this.ohppClient.sendRequest({
+    const sendResult = await client.sendRequest({
       userId: registration.userId,
       type: 'select',
       action: {
@@ -98,9 +93,27 @@ export class StandardOrderService {
       deliveryAddress: params.deliveryAddress,
       specialInstructions: params.specialInstructions,
       orderMode: 'standard',
+      ...binding(registration),
       participationRequestId: sendResult.requestId,
     });
 
+    return result;
+  }
+
+  async cancel(orderId: string, userId: string): Promise<OrderResult> {
+    const order = await this.orderService.getById(orderId, userId);
+    if (order?.status !== 'pending_confirmation' || !order.participationRequestId) {
+      return this.orderService.cancel(orderId, userId);
+    }
+
+    // Cancellation stays available locally if the old provider is unavailable.
+    // Never send a cancellation for a previous link to a replacement.
+    const registration = await this.registrationStore.getForAppUser(userId);
+    const result = await this.orderService.cancel(orderId, userId);
+    if (result.success && matchesLink(order, registration)) {
+      const client = await this.clientFor(registration);
+      await client?.cancelRequest(order.participationRequestId, registration.userId);
+    }
     return result;
   }
 
@@ -142,11 +155,11 @@ export class StandardOrderService {
 
     // Get the Resolver's userId for status polling
     const registration = await this.registrationStore.getForAppUser(userId);
-    if (!registration) {
-      return { success: false, error: 'OHPP registration not found' };
-    }
+    if (!matchesLink(order, registration)) return { success: false, error: 'OHPP registration changed' };
+    const client = await this.clientFor(registration);
+    if (!client) return { success: false, error: 'OHPP provider unavailable' };
 
-    const status = await this.ohppClient.getStatus(order.participationRequestId, registration.userId);
+    const status = await client.getStatus(order.participationRequestId, registration.userId);
     if (!status.success) {
       return { success: false, error: status.error };
     }
@@ -156,11 +169,11 @@ export class StandardOrderService {
     }
 
     if (status.status === 'expired') {
-      return this.settlePendingOrder(order, 'cancelled', 'expired');
+      return this.orderService.settlePending(order.id, userId, 'cancelled', 'expired');
     }
 
     if (status.status === 'cancelled') {
-      return this.settlePendingOrder(order, 'cancelled', 'denied');
+      return this.orderService.settlePending(order.id, userId, 'cancelled', 'denied');
     }
 
     if (status.status === 'resolved') {
@@ -171,25 +184,12 @@ export class StandardOrderService {
       const inner = status.attestation?.innerAttestation;
       const confirmed =
         inner?.resolution?.method === 'direct' && inner?.decision?.selectedOption === 'confirm';
-      return confirmed
-        ? this.settlePendingOrder(order, 'confirmed', 'confirmed')
-        : this.settlePendingOrder(order, 'cancelled', 'denied');
+      return this.orderService.settlePending(
+        order.id, order.userId, confirmed ? 'confirmed' : 'cancelled',
+        confirmed ? 'confirmed' : 'denied', inner?.resolution?.method,
+      );
     }
 
     return { success: true, order };
-  }
-
-  /**
-   * Moves a still-pending order to its terminal state exactly once. The
-   * store applies the transition only from `pending_confirmation`, writing
-   * the participation outcome with the status; if a cancellation or a
-   * competing poll lands first, that winning state is returned unchanged.
-   */
-  private async settlePendingOrder(
-    order: Order,
-    status: 'confirmed' | 'cancelled',
-    participationStatus: 'confirmed' | 'denied' | 'expired',
-  ): Promise<CheckoutResult> {
-    return this.orderService.settlePending(order.id, order.userId, status, participationStatus);
   }
 }

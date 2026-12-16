@@ -1,5 +1,6 @@
 import { v4 as uuid } from 'uuid';
-import type { OhppRequesterClient, SendRequestParams } from '@ohpp/sdk';
+import { binding, matchesLink, type ClientFor } from '../infrastructure/provider.js';
+import type { SendRequestParams } from '@ohpp/sdk';
 import type { IOhppPizzaFlowStore, IOrderStore, IClock } from '../domain/interfaces.js';
 import type { OhppPizzaFlow, OhppPizzaSelections, CartItem, Order } from '../domain/types.js';
 import { SIZE_PRICES, TOPPING_PRICE, DELIVERY_FEE } from '../domain/types.js';
@@ -32,8 +33,8 @@ export class OhppPizzaFlowController {
   constructor(
     private readonly flowStore: IOhppPizzaFlowStore,
     private readonly orderStore: IOrderStore,
-    private readonly ohppClient: OhppRequesterClient,
-    private readonly registrationStore: PostgresRegistrationStore,
+    private readonly clientFor: ClientFor,
+    private readonly registrationStore: Pick<PostgresRegistrationStore, 'getForAppUser'>,
     private readonly clock: IClock,
   ) {}
 
@@ -41,8 +42,8 @@ export class OhppPizzaFlowController {
    * Starts a new OHPP Pizza flow for the user.
    */
   async startFlow(userId: string): Promise<FlowResult> {
-    const isConnected = await this.registrationStore.hasRegistration(userId);
-    if (!isConnected) {
+    const registration = await this.registrationStore.getForAppUser(userId);
+    if (!registration) {
       return { success: false, error: 'OHPP not connected' };
     }
 
@@ -64,6 +65,7 @@ export class OhppPizzaFlowController {
 
     const transactionId = `txn-ohpp-pizza-${uuid().replace(/-/g, '')}`;
     const flow: OhppPizzaFlow = {
+      ...binding(registration),
       id: uuid().replace(/-/g, ''),
       userId,
       transactionId,
@@ -112,8 +114,10 @@ export class OhppPizzaFlowController {
 
     // Poll status using the Resolver's userId
     const registration = await this.registrationStore.getForAppUser(userId);
-    const resolverUserId = registration?.userId ?? userId;
-    const status = await this.ohppClient.getStatus(flow.activeRequestId, resolverUserId);
+    if (!matchesLink(flow, registration)) return { success: false, error: 'OHPP registration changed' };
+    const client = await this.clientFor(registration);
+    if (!client) return { success: false, error: 'OHPP provider unavailable' };
+    const status = await client.getStatus(flow.activeRequestId, registration.userId);
     if (!status.success) {
       return { success: false, error: status.error ?? 'Failed to poll status' };
     }
@@ -131,6 +135,7 @@ export class OhppPizzaFlowController {
     }
 
     if (status.status === 'resolved') {
+      flow.resolutionMethod = status.attestation?.innerAttestation.resolution.method;
       return this.processStepResolution(flow, status.selectedOption, status.selectedOptions, status.value);
     }
 
@@ -148,8 +153,12 @@ export class OhppPizzaFlowController {
 
     if (flow.activeRequestId) {
       const registration = await this.registrationStore.getForAppUser(userId);
-      const resolverUserId = registration?.userId ?? userId;
-      await this.ohppClient.cancelRequest(flow.activeRequestId, resolverUserId);
+      // Legacy flows have no trustworthy binding. They can only be dismissed locally.
+      if (flow.challengeId) {
+        if (!matchesLink(flow, registration)) return { success: false, error: 'OHPP registration changed' };
+        const client = await this.clientFor(registration);
+        await client?.cancelRequest(flow.activeRequestId, registration.userId);
+      }
     }
 
     return this.abandonFlow(flow, 'cancelled');
@@ -220,6 +229,7 @@ export class OhppPizzaFlowController {
     // Advance to next step
     flow.currentStep = step + 1;
     flow.activeRequestId = undefined;
+    flow.resolutionMethod = undefined;
     flow.updatedAt = this.clock.isoNow();
 
     if (flow.currentStep > TOTAL_STEPS) {
@@ -269,16 +279,16 @@ export class OhppPizzaFlowController {
   private async sendStepRequest(flow: OhppPizzaFlow): Promise<{ success: boolean; requestId?: string; error?: string }> {
     // Resolve the Resolver's userId for this app user
     const registration = await this.registrationStore.getForAppUser(flow.userId);
-    if (!registration) {
-      return { success: false, error: 'OHPP registration not found' };
-    }
+    if (!matchesLink(flow, registration)) return { success: false, error: 'OHPP registration changed' };
+    const client = await this.clientFor(registration);
+    if (!client) return { success: false, error: 'OHPP provider unavailable' };
 
     const params = this.buildStepParams(flow, registration.userId);
     if (!params) {
       return { success: false, error: 'Could not build request for step' };
     }
 
-    const result = await this.ohppClient.sendRequest(params);
+    const result = await client.sendRequest(params);
     return {
       success: result.success,
       requestId: result.requestId,
@@ -456,6 +466,10 @@ export class OhppPizzaFlowController {
       scheduledFor: s.deliveryDate,
       specialInstructions: s.specialInstructions,
       transactionId: flow.transactionId,
+      resolverBaseUrl: flow.resolverBaseUrl,
+      challengeId: flow.challengeId,
+      registrationId: flow.registrationId,
+      resolutionMethod: flow.resolutionMethod,
       participationRequestId: flow.activeRequestId,
       createdAt: this.clock.isoNow(),
       updatedAt: this.clock.isoNow(),

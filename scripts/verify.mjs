@@ -70,6 +70,8 @@ export function independenceInput(file) {
 }
 
 const sharedTestInputs = new Map([
+  ['scripts/world.mk', ['test-contracts']],
+  ['docker-compose.world.yml', ['test-contracts']],
   ['docs/04-specification/examples/conformance.json', ['conformance']],
   ['demo/interop/alternate/conformance.mjs', ['conformance']],
   ['demo/interop/alternate/requester-metadata.json', ['conformance']],

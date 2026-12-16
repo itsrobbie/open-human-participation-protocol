@@ -3,19 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { UtensilsCrossed, Zap, ShoppingCart } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
-
-interface Order {
-  id: string;
-  items: { name: string }[];
-  total: number;
-  status: string;
-  orderMode: string;
-  createdAt: string;
-}
-
-interface OhppStatus {
-  connected: boolean;
-}
+import { OrderParticipation } from '../components/OrderParticipation.tsx';
+import type { OhppStatus, Order } from '../../../src/domain/types.ts';
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -43,7 +32,7 @@ export function DashboardPage() {
             </div>
             <h2 className="font-semibold text-lg">Order from Menu</h2>
           </div>
-          <p className="text-stone-500 dark:text-stone-400 text-sm">Browse our menu, build your order, and checkout. OHPP confirms at the end.</p>
+          <p className="text-stone-500 dark:text-stone-400 text-sm">{isConnected ? `Confirm your order through ${ohppStatus?.resolverBaseUrl}.` : 'Order without an OHPP confirmation.'}</p>
         </button>
 
         {/* OHPP Pizza */}
@@ -69,7 +58,7 @@ export function DashboardPage() {
             )}
           </div>
           <p className="text-stone-500 dark:text-stone-400 text-sm">
-            Order step-by-step via OHPP on your device. The protocol builds your pizza for you.
+            Choose your pizza step by step with a provider that supports dates and numbers.
           </p>
         </button>
       </div>
@@ -114,6 +103,7 @@ export function DashboardPage() {
                   <p className="text-sm text-stone-500 dark:text-stone-400">
                     {new Date(order.createdAt).toLocaleDateString()}
                   </p>
+                  <OrderParticipation order={order} />
                 </div>
                 <p className="font-medium">£{(order.total / 100).toFixed(2)}</p>
                 <StatusBadge status={order.status} />

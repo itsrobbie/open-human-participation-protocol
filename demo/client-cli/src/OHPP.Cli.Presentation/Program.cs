@@ -8,6 +8,12 @@ using OHPP.Cli.Services;
 using var telemetry = Observability.Init("ohpp.cli");
 
 // Explicit interactive provider-choice mode. Default behavior below is unchanged.
+var world = args.Contains("--world");
+if (world && !args.Contains("--choose"))
+{
+    Console.Error.WriteLine("--world requires --choose.");
+    Environment.Exit(1);
+}
 if (args.Contains("--choose"))
 {
     IReadOnlyList<Uri> providers = Array.Empty<Uri>();
@@ -29,12 +35,12 @@ if (args.Contains("--choose"))
     var session = new ChooseSession(
         new HttpChooseTransport(),
         config => new HttpResolverClient(
-            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }), config),
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }), config, requirePendingSnapshot: world),
         new Es256KeyPairGenerator(),
         new DirectSelectAttestationBuilder(),
         new ChallengeProcessor());
 
-    await session.RunAsync(providers, Console.In, Console.Out, ReadPasswordAsync);
+    await session.RunAsync(providers, Console.In, Console.Out, ReadPasswordAsync, world: world);
     Environment.Exit(0);
 }
 

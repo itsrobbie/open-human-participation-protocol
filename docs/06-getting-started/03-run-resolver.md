@@ -138,7 +138,7 @@ The reference provider sends requests through its device inbox and event stream.
 
 - **Automatic answers** apply to future single-select requests that match the saved app ID and category and still offer the chosen option. The Resolver evaluates enabled rules in priority order. An earlier matching rule can take precedence. A tie or an unsupported condition leaves the request for review.
 - **Manual delegation** assigns one pending single-select request to another user on the same Resolver. Both accounts must be eligible for browser approvals. The delegate gets the question and its options in their inbox. After assignment, only that delegate can answer. The Requester receives the signed delegated result with a nested answer.
-- **Required device** takes precedence over automatic rules. The reference provider requires the device when the authenticated app ID and exact category match either a configured scope or an enabled device choice. At intake, it binds the request to the eligible iOS enrollment and its key if exactly one is available. Browser replies and delegation are unavailable for that request. Rule edits and changes in enrollment cannot relax the requirement on a pending request. Without the required active enrollment, the request stays unanswered.
+- **Required device** takes precedence over automatic rules. The reference provider requires the device when the authenticated app ID and exact category match either a configured scope or an enabled device choice. By default it binds the request to the eligible iOS enrollment and its key at intake if exactly one is available. Browser replies and delegation are unavailable for that request. Rule edits and changes in enrollment cannot relax the requirement on a pending request. Without the required active enrollment, the request stays unanswered.
 
 Manage saved choices in **Portal → Pending → Saved choices**. This includes compatible rules you created with another client on the same provider. Disabling one choice leaves your other rules in place. Check for other matching rules if you want to answer every request yourself.
 
@@ -154,6 +154,8 @@ Participation__DeviceRequired__0__Category=insurance-claim
 ```
 
 The settings apply to new matching requests across that provider. Enroll the iPhone before sending the request. If the key changes or no single eligible key was available at intake, send a new request after resolving the enrollment issue. An old client may not recognise the provider's device requirement. Use the updated reference client for the local Face ID check.
+
+[OHPP World](../../demo/world.md) explicitly allows a CLI software key for two synthetic categories with `AllowCli=true` on those scopes. This setting applies only if every matching configured scope allows it. A matching user choice to require the iPhone takes priority. Without that stricter choice, exactly one eligible enrolment across the permitted types must be present. Use separate accounts to compare the CLI and iPhone.
 
 The Requester sets its own evidence policy. In its trusted HTTPS profile, Insurance uses the existing SDK to require verified direct device evidence for the expected request before accepting a decision. In the default local profile it verifies the attestation without requiring device proof. The requester check and the provider’s choice of local authentication are separate.
 

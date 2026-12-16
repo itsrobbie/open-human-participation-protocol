@@ -78,7 +78,9 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
         }
 
         if (request.RequiresDevice && (request.RequiredDeviceId != device.Id
-            || request.RequiredDevicePublicKey != device.PublicKey))
+            || request.RequiredDevicePublicKey != device.PublicKey
+            || device.DeviceType is not ("ios" or "cli")
+            || device.DeviceType != (request.RequiredDeviceType ?? "ios")))
             return Error.Forbidden("This request requires the enrolled device");
 
         var payloadResult = ParsePayload(attestationPayloadJson);

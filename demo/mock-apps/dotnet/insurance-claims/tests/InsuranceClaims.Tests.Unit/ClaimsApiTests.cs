@@ -456,6 +456,7 @@ public sealed class TestPolicyRepository : IPolicyRepository
 
 public sealed class TestParticipationClient : IParticipationClient
 {
+    public ParticipationStatus Status { get; init; } = new(false);
     public Func<Task>? OnSend { get; set; }
     public async Task<ParticipationRequestResult> RequestAsync(InsuranceClaim claim, ParticipationScenario scenario, CancellationToken cancellationToken = default)
     {
@@ -464,7 +465,7 @@ public sealed class TestParticipationClient : IParticipationClient
     }
 
     public Task<ParticipationStatus> GetStatusAsync(string requestId, string userId, CancellationToken cancellationToken = default, ParticipationBinding? binding = null) =>
-        Task.FromResult(new ParticipationStatus(false));
+        Task.FromResult(Status);
 }
 
 public sealed class FixedClock : IClock
@@ -492,7 +493,7 @@ public sealed class InsuranceTestAuthHandler : AuthenticationHandler<Authenticat
         if (!Request.Headers.TryGetValue(UserHeader, out var userId) && !missingStableId)
             return Task.FromResult(AuthenticateResult.NoResult());
 
-        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "test-subject") };
+        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "test-subject"), new("azp", "ohpp-insurance-app") };
         if (!missingStableId) claims.Add(new Claim("ohpp_user_id", userId.ToString()));
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using InsuranceClaims.Domain;
 using InsuranceClaims.Infrastructure;
 using Npgsql;
@@ -113,6 +114,7 @@ public sealed class InsuranceRepositoryTests : IClassFixture<InsuranceRepository
             AffectedItems = ["Building", "Contents"],
             EstimatedAmount = 725,
             Status = ClaimStatus.ApprovedForNextStep,
+            ParticipationBinding = new("https://alternate.test:8443", "private-challenge"),
             ParticipationRequestId = "request-repository",
             ParticipationScenario = ClaimScenario.SelectDisposition,
             SelectedOption = "continue",
@@ -131,6 +133,12 @@ public sealed class InsuranceRepositoryTests : IClassFixture<InsuranceRepository
         Assert.Equal("request-repository", loaded.ParticipationRequestId);
         Assert.Equal("continue", loaded.SelectedOption);
         Assert.Equal("signed-attestation", loaded.AttestationPayload);
+        Assert.Equal(claim.ParticipationBinding, loaded.ParticipationBinding);
+
+        var history = JsonSerializer.SerializeToElement(loaded, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("https://alternate.test:8443", history.GetProperty("resolverOrigin").GetString());
+        Assert.False(history.TryGetProperty("participationBinding", out _));
+        Assert.DoesNotContain("private-challenge", history.GetRawText());
     }
 
     [Fact]

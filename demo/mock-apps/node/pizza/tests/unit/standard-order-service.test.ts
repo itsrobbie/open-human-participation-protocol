@@ -4,7 +4,6 @@ import { OrderService } from '../../src/services/order-service.js';
 import type { IOrderStore, IClock } from '../../src/domain/interfaces.js';
 import type { Order } from '../../src/domain/types.js';
 import type { OhppRequesterClient, AttestationEnvelope } from '@ohpp/sdk';
-import type { PostgresRegistrationStore } from '../../src/infrastructure/postgres-registration-store.js';
 
 function mockOrderStore(): IOrderStore {
   const orders = new Map<string, Order>();
@@ -25,11 +24,12 @@ function mockOrderStore(): IOrderStore {
     // synchronous step, so a transition that landed first always wins.
     transitionIfStatus: vi.fn(async (
       id: string, userId: string, expectedStatus: Order['status'], newStatus: Order['status'],
-      participationStatus: Order['participationStatus'], updatedAt: string,
+      participationStatus: Order['participationStatus'], updatedAt: string, resolutionMethod?: string,
     ) => {
       const o = orders.get(id);
       if (!o || o.userId !== userId || o.status !== expectedStatus) return null;
       o.status = newStatus;
+      o.resolutionMethod = resolutionMethod;
       if (participationStatus !== undefined) o.participationStatus = participationStatus;
       o.updatedAt = updatedAt;
       return copy(o);
@@ -87,7 +87,7 @@ function makeAttestation(options: AttestationOptions = {}): AttestationEnvelope 
 function resolvedWith(attestation: AttestationEnvelope) {
   return {
     success: true,
-    status: 'resolved',
+    status: 'resolved' as const,
     attestation,
     selectedOption: attestation.innerAttestation.decision.selectedOption,
   };
@@ -103,14 +103,12 @@ function mockOhppClient(sendSuccess = true): OhppRequesterClient {
   } as unknown as OhppRequesterClient;
 }
 
-function mockRegistrationStore(connected = true): PostgresRegistrationStore {
-  return {
-    hasRegistration: vi.fn().mockResolvedValue(connected), getForAppUser: vi.fn().mockResolvedValue(connected ? { challengeId: "ch", resolverBaseUrl: "http://resolver:8080", userId: "resolver-user-id", accessToken: "tok", registrationId: "r1", createdAt: "2026-07-01T10:00:00Z" } : null),
-    get: vi.fn().mockResolvedValue(connected ? { accessToken: 'token' } : null),
-    getAll: vi.fn().mockResolvedValue([]),
-    store: vi.fn(),
-    delete: vi.fn(),
-  } as unknown as PostgresRegistrationStore;
+function mockRegistrationStore(connected = true) {
+  const link = {
+    challengeId: 'ch', resolverBaseUrl: 'https://resolver:8443', userId: 'resolver-user-id',
+    accessToken: 'tok', registrationId: 'r1', createdAt: '2026-07-01T10:00:00Z',
+  };
+  return { getForAppUser: vi.fn(async (_user: string) => connected ? link : null) };
 }
 
 const validItems = [{ id: 'i1', menuItemId: 'margherita', name: 'Margherita', quantity: 1, unitPrice: 999, totalPrice: 999 }];
@@ -121,7 +119,7 @@ function setupWithStatus(statusResult: unknown) {
   (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue(statusResult);
   const store = mockOrderStore();
   const orderService = new OrderService(store, mockClock());
-  const service = new StandardOrderService(orderService, client, mockRegistrationStore());
+  const service = new StandardOrderService(orderService, async () => client, mockRegistrationStore());
   return { client, orderService, service };
 }
 
@@ -133,7 +131,57 @@ describe('StandardOrderService', () => {
     ohppClient = mockOhppClient();
     const store = mockOrderStore();
     const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, ohppClient, mockRegistrationStore());
+    service = new StandardOrderService(orderService, async () => ohppClient, mockRegistrationStore());
+  });
+
+  it('keeps the verified origin and method in history across an explicit relink', async () => {
+    const links = mockRegistrationStore();
+    const first = (await links.getForAppUser('user-1'))!;
+    const second = { ...first, resolverBaseUrl: 'https://alternate:8443', challengeId: 'new' };
+    const orders = new OrderService(mockOrderStore(), mockClock());
+    const reference = mockOhppClient();
+    const alternate = mockOhppClient();
+    vi.mocked(reference.getStatus).mockResolvedValue(resolvedWith(makeAttestation()));
+    const clientFor = vi.fn(async (link) => link.challengeId === first.challengeId ? reference : alternate);
+    const svc = new StandardOrderService(orders, clientFor, links);
+    const input = { userId: 'user-1', items: validItems, deliveryAddress: validAddress };
+    const checkout = await svc.checkout(input);
+    await svc.resolveOrder(checkout.order!.id, input.userId);
+    vi.mocked(links.getForAppUser).mockResolvedValue(second);
+    await svc.checkout(input);
+    expect(alternate.sendRequest).toHaveBeenCalledOnce();
+    expect(await orders.getHistory(input.userId)).toMatchObject([
+      { resolverBaseUrl: first.resolverBaseUrl, resolutionMethod: 'direct', status: 'confirmed' },
+      { resolverBaseUrl: second.resolverBaseUrl, status: 'pending_confirmation' },
+    ]);
+  });
+
+  it.each([
+    { resolverBaseUrl: 'https://alternate:8443' }, { challengeId: 'other' }, { registrationId: 'other' },
+  ])('refuses to poll an order after changing %o', async change => {
+    const links = mockRegistrationStore();
+    const orders = new OrderService(mockOrderStore(), mockClock());
+    const svc = new StandardOrderService(orders, async () => ohppClient, links);
+    const { order } = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const original = (await links.getForAppUser('user-1'))!;
+    vi.mocked(links.getForAppUser).mockResolvedValue({ ...original, ...change });
+    expect((await svc.resolveOrder(order!.id, 'user-1')).success).toBe(false);
+    expect(ohppClient.getStatus).not.toHaveBeenCalled();
+    expect((await svc.cancel(order!.id, 'user-1')).order?.status).toBe('cancelled');
+    expect(ohppClient.cancelRequest).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending standard request with the linked provider user', async () => {
+    const { order } = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    await service.cancel(order!.id, 'user-1');
+    expect(ohppClient.cancelRequest).toHaveBeenCalledWith(LINKED_REQUEST_ID, 'resolver-user-id');
+  });
+
+  it('fails closed when a stored link is no longer configured', async () => {
+    const orders = new OrderService(mockOrderStore(), mockClock());
+    const svc = new StandardOrderService(orders, async () => null, mockRegistrationStore());
+    expect((await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress })).success).toBe(false);
+    expect(await orders.getHistory('user-1')).toEqual([]);
   });
 
   it('checkout_ohppConnected_sendsSelectRequest', async () => {
@@ -142,12 +190,13 @@ describe('StandardOrderService', () => {
     expect(ohppClient.sendRequest).toHaveBeenCalledTimes(1);
     expect(result.order?.status).toBe('pending_confirmation');
     expect(result.order?.participationRequestId).toBe(LINKED_REQUEST_ID);
+    expect(result.order).toMatchObject({ resolverBaseUrl: 'https://resolver:8443', challengeId: 'ch', registrationId: 'r1' });
   });
 
   it('checkout_ohppNotConnected_confirmsDirectly', async () => {
     const store = mockOrderStore();
     const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, mockOhppClient(), mockRegistrationStore(false));
+    service = new StandardOrderService(orderService, async () => mockOhppClient(), mockRegistrationStore(false));
 
     const result = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
     expect(result.success).toBe(true);
@@ -270,7 +319,7 @@ describe('StandardOrderService', () => {
     getStatus.mockResolvedValue(resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'confirm' })));
     const store = mockOrderStore();
     const orderService = new OrderService(store, mockClock());
-    const svc = new StandardOrderService(orderService, client, mockRegistrationStore());
+    const svc = new StandardOrderService(orderService, async () => client, mockRegistrationStore());
 
     const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
     const first = await svc.resolveOrder(checkout.order!.id, 'user-1');
@@ -291,7 +340,7 @@ describe('StandardOrderService', () => {
     );
     const store = mockOrderStore();
     const orderService = new OrderService(store, mockClock());
-    const svc = new StandardOrderService(orderService, client, mockRegistrationStore());
+    const svc = new StandardOrderService(orderService, async () => client, mockRegistrationStore());
 
     const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
     const id = checkout.order!.id;
@@ -330,7 +379,7 @@ describe('StandardOrderService', () => {
     const client = mockOhppClient();
     const store = mockOrderStore();
     const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, client, mockRegistrationStore());
+    service = new StandardOrderService(orderService, async () => client, mockRegistrationStore());
 
     // Order created pending; the user then answered "cancel" on their device.
     const checkout = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
@@ -351,7 +400,7 @@ describe('StandardOrderService', () => {
     const client = mockOhppClient(); // getStatus defaults to pending
     const store = mockOrderStore();
     const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, client, mockRegistrationStore());
+    service = new StandardOrderService(orderService, async () => client, mockRegistrationStore());
 
     const checkout = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
     const settled = await service.reconcilePendingOhppOrders('user-1');

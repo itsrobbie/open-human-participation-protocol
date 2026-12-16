@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using InsuranceClaims.Domain;
 using Npgsql;
 using OHPP.Protocol.Models;
@@ -12,9 +13,23 @@ internal static class ClaimsJson
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { ConfigureStoredClaim } },
     };
 
     static ClaimsJson() => Options.Converters.Add(new JsonStringEnumConverter());
+
+    private static void ConfigureStoredClaim(JsonTypeInfo type)
+    {
+        if (type.Type != typeof(InsuranceClaim)) return;
+
+        // Only the database keeps the full binding. Preserve the existing JSONB shape.
+        type.Properties.Remove(type.Properties.Single(p => p.Name == "resolverOrigin"));
+        type.Properties.Remove(type.Properties.Single(p => p.Name == "participationBinding"));
+        var binding = type.CreateJsonPropertyInfo(typeof(ParticipationBinding), "participationBinding");
+        binding.Get = claim => ((InsuranceClaim)claim).ParticipationBinding;
+        binding.Set = (claim, value) => ((InsuranceClaim)claim).ParticipationBinding = (ParticipationBinding?)value;
+        type.Properties.Add(binding);
+    }
 }
 
 public sealed class ClaimsDatabaseInitializer

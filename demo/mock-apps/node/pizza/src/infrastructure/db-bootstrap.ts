@@ -76,6 +76,19 @@ export async function bootstrapDatabase(pool: Pool): Promise<void> {
       app_user_id TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    ALTER TABLE pizza.pending_challenges ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+    ALTER TABLE pizza.registrations ADD COLUMN IF NOT EXISTS resolver_registration_id TEXT;
+    ALTER TABLE pizza.orders
+      ADD COLUMN IF NOT EXISTS resolver_base_url TEXT,
+      ADD COLUMN IF NOT EXISTS challenge_id TEXT,
+      ADD COLUMN IF NOT EXISTS registration_id TEXT,
+      ADD COLUMN IF NOT EXISTS resolution_method TEXT;
+    ALTER TABLE pizza.ohpp_pizza_flows
+      ADD COLUMN IF NOT EXISTS resolver_base_url TEXT,
+      ADD COLUMN IF NOT EXISTS challenge_id TEXT,
+      ADD COLUMN IF NOT EXISTS registration_id TEXT,
+      ADD COLUMN IF NOT EXISTS resolution_method TEXT;
   `);
 
   // Seed menu items (idempotent via ON CONFLICT DO NOTHING)

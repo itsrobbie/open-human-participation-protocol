@@ -40,10 +40,13 @@ public sealed class AddPayeeRequest
 /// </summary>
 public sealed class OhppRegistration
 {
+    public string? ChallengeId { get; init; }
     public required string ResolverUrl { get; init; }
     public required string AccessToken { get; init; }
     public required string UserId { get; init; }
 }
+
+public sealed record TransferDecision(TransferStatus Status, string? VerifiedMethod = null);
 
 public sealed class TransferResult
 {
@@ -74,6 +77,8 @@ public enum TransferStatus
 /// </summary>
 public sealed class TransactionRecord
 {
+    public static readonly TimeSpan ApprovalLifetime = TimeSpan.FromMinutes(5);
+
     public required string Id { get; init; }
     public required string AccountId { get; init; }
     public required string PayeeName { get; init; }
@@ -81,6 +86,11 @@ public sealed class TransactionRecord
     public string? Reference { get; init; }
     public required TransferStatus Status { get; set; }
     public string? ParticipationRequestId { get; init; }
+    public string? ResolverUrl { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ChallengeId { get; init; }
+    public bool RequiresDevice { get; init; }
+    public string? VerifiedMethod { get; set; }
     public required DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? ResolvedAt { get; set; }
     public DateTimeOffset? ScheduledFor { get; init; }

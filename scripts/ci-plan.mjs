@@ -117,10 +117,11 @@ function workflowJobs(revision, runGit, parseWorkflows) {
 }
 
 // A Makefile normally affects every runner. Ignore only literal Compose
-// service lists, local address output and extra demo contract test globs
+// service lists, local address output, the goal-specific World include and demo test globs
 // when comparing the rest of the recipes. Contracts always run first.
 function outsideWebStack(source) {
   return source
+    .replace('ifneq ($(filter world world-cli world-owner world-stop help-all,$(MAKECMDGOALS)),)\ninclude scripts/world.mk\nendif\n\n', '')
     .replace(/^((?:TEST_)?APP_SERVICES =)(?: [a-z][a-z0-9-]*)+$/gm, '$1')
     .replace(/^\t@echo " +[A-Za-z ]+: +http:\/\/localhost:\$\(OHPP_PORT_[A-Z_]+\)"\n/gm, '')
     .replace(/^(\tnode --test --test-reporter=\$\(CONTRACT_REPORTER\) tests\/contracts\/\*\.test\.mjs)(?: demo\/[a-z/-]+\/\*\.test\.m?js)+$/gm, '$1')

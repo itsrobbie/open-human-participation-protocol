@@ -56,7 +56,28 @@ export interface ShippingAddress {
   country: string;
 }
 
+export interface LinkBinding {
+  resolverBaseUrl: string;
+  challengeId: string;
+  requestId: string;
+}
+
+export interface PurchaseEvidence extends LinkBinding {
+  type: 'select' | 'signature' | 'multiselect';
+  expiresAt: string;
+  agent?: boolean;
+  resolutionMethod?: import('@ohpp/sdk').ResolutionInfo['method'];
+  delegatedTo?: string;
+  autoApproveRule?: string;
+  signerKeyId?: string;
+  forwardTo?: string;
+  grant?: import('@ohpp/sdk').CrossProviderVerification;
+  withdrawn?: string[];
+}
+
 export interface Purchase {
+  evidence?: PurchaseEvidence;
+  followUp?: LinkBinding & { type: 'datetime' | 'number' };
   id: string;
   buyerId: string;
   items: PurchaseItem[];

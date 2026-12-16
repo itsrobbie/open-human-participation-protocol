@@ -2,8 +2,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Shield, ShieldCheck, Unlink } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import type { OhppStatus } from '../../../src/domain/types.ts';
 
-interface OhppStatus { connected: boolean }
 interface ChallengeResponse { uri: string; challengeId: string; expiresAt: string }
 
 export function SettingsPage() {
@@ -16,12 +16,15 @@ export function SettingsPage() {
   });
 
   const generateChallenge = useMutation({
+    onError: (error: Error) => toast.error(error.message),
     mutationFn: () => api.post<ChallengeResponse>('/api/ohpp/generate-challenge'),
   });
 
   const disconnect = useMutation({
     mutationFn: () => api.delete<OhppStatus>('/api/ohpp/disconnect'),
+    onError: (error: Error) => toast.error(error.message),
     onSuccess: () => {
+      generateChallenge.reset();
       queryClient.invalidateQueries({ queryKey: ['ohpp-status'] });
       toast.success('OHPP disconnected');
     },
@@ -45,7 +48,7 @@ export function SettingsPage() {
           <div>
             <h2 className="font-semibold">OHPP Connection</h2>
             <p className="text-sm text-stone-500 dark:text-stone-400">
-              {isConnected ? 'Connected to your Resolver' : 'Not connected'}
+              {isConnected ? <span data-testid="ohpp.pizza.settings.origin">{ohppStatus?.resolverBaseUrl}</span> : 'Not connected'}
             </p>
           </div>
           <span
@@ -61,7 +64,7 @@ export function SettingsPage() {
         {!isConnected ? (
           <div>
             <p className="text-sm text-stone-600 dark:text-stone-400 mb-4">
-              Connect your OHPP provider to enable order confirmations and the OHPP Pizza experience.
+              Use the link with your chosen provider to require direct confirmation for standard orders.
             </p>
 
             {!generateChallenge.data ? (
@@ -76,13 +79,21 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-3" data-testid="challenge-display">
                 <p className="text-sm text-stone-600 dark:text-stone-400">
-                  Open this link on your device or scan the QR code:
+                  Open this link with the client for your chosen provider.
                 </p>
                 <div className="bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg p-3">
                   <code className="text-xs break-all" data-testid="challenge-uri">
                     {generateChallenge.data.uri}
                   </code>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => generateChallenge.mutate()}
+                  data-testid="ohpp.pizza.settings.new-link"
+                  className="text-sm font-medium text-red-600"
+                >
+                  Replace this link
+                </button>
                 <p className="text-xs text-stone-400">
                   Expires: {new Date(generateChallenge.data.expiresAt).toLocaleTimeString()}
                 </p>
@@ -99,14 +110,14 @@ export function SettingsPage() {
                 <li>Click "Connect OHPP" to generate a challenge</li>
                 <li>Open the link on your OHPP device</li>
                 <li>Approve the connection on your device</li>
-                <li>Future orders will require your confirmation</li>
+                <li>Check the connected provider here before ordering</li>
               </ol>
             </div>
           </div>
         ) : (
           <div>
             <p className="text-sm text-stone-600 dark:text-stone-400 mb-4">
-              Your orders require OHPP confirmation before processing. You can also use the OHPP Pizza feature.
+              Standard orders require a direct confirmation. To switch providers, finish or cancel pending orders, disconnect and create a new link. Your order history stays here.
             </p>
             <button
               onClick={() => disconnect.mutate()}

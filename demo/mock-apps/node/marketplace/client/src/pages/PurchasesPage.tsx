@@ -4,14 +4,7 @@ import { ShoppingBag } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 
-interface Purchase {
-  id: string;
-  items: { productName: string; quantity: number }[];
-  total: number;
-  status: string;
-  createdAt: string;
-  signatureAttestationId?: string;
-}
+import type { Purchase } from '../../../src/domain/types.ts';
 
 export function PurchasesPage() {
   const navigate = useNavigate();
@@ -59,6 +52,10 @@ export function PurchasesPage() {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{purchase.items.map((i) => `${i.productName}${i.quantity > 1 ? ` x${i.quantity}` : ''}`).join(', ')}</p>
+                {purchase.evidence && <p className="text-xs break-words">
+                  {purchase.evidence.resolverBaseUrl} {purchase.evidence.resolutionMethod}
+                  {purchase.evidence.resolutionMethod && purchase.evidence.grant && ` via ${purchase.evidence.grant.resolverUrl}`}
+                </p>}
                 <p className="text-sm text-slate-500 dark:text-slate-400">{new Date(purchase.createdAt).toLocaleDateString()}</p>
               </div>
               <p className="font-medium shrink-0">{'\u00A3'}{(purchase.total / 100).toFixed(2)}</p>

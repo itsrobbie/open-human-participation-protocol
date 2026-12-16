@@ -29,6 +29,8 @@ make urls
 
 Open **Portal** at the printed address and try **Protocol Lab**. You can inspect a request and its result with a browser alone. Use synthetic data.
 
+Run [OHPP World](demo/world.md) with `make world` to try one scripted agent across Pizza, Marketplace, Bank and Insurance. Change providers in the same command-line client and compare each company’s record of the outcome.
+
 ## What works today
 
 The repository contains a **1.0 protocol specification under development** and a working reference system. The version on a message identifies its format. It says nothing about a deployment's readiness.

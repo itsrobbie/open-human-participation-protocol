@@ -1,7 +1,11 @@
 import { execSync, spawn } from 'child_process'
 import { resolve } from 'path'
 import { test, expect } from '@playwright/test'
-import { BANK_URL, PORTAL_URL } from '../test-urls'
+import { PORTAL_URL } from '../test-urls'
+import { BankPage } from '../pages/bank'
+import { BankUiPage } from '../pages/bank-ui'
+import { PortalPage } from '../pages/portal'
+import { ensureConnected } from '../fixtures/whole-case-scenario'
 
 const composeFile = resolve(__dirname, '../../../docker-compose.apps.yml')
 const OHPP_PROJECT = process.env.OHPP_PROJECT ?? 'ohpp-0'
@@ -22,11 +26,6 @@ test.describe.serial('CLI attester simulator', () => {
     execSync(`${composeCmd} run --rm --entrypoint sh cli -c 'rm -f /root/.ohpp/cli-config.json'`, {
       cwd: resolve(__dirname, '../../..'), stdio: 'pipe', timeout: 30_000
     })
-
-    // Pending state is already cleared by global-setup's DB reset (P6
-    // isolation: every run starts from a truncated tenant). No per-spec DELETE
-    // is needed — and the old one targeted a non-existent `pending_requests`
-    // table, which failed the whole spec on the Linux CI runner.
 
     // --- Start the CLI as a long-running process with piped stdin ---
     // Use the SAME project + compose file as the build/reset above. A prior
@@ -56,8 +55,17 @@ test.describe.serial('CLI attester simulator', () => {
     // Wait for CLI to be ready (printed after key registration, before SSE)
     await waitForOutput(() => cliOutput, 'Listening for participation requests', 30_000)
 
-    // Small delay to ensure the SSE connection is established
-    await new Promise(r => setTimeout(r, 2000))
+    // The CLI prompts once per existing request before it starts SSE. Leave
+    // those requests unanswered (empty input), including spec 02's transfer.
+    const listening = 'Opening SSE connection...'
+    const backlog = /(\d+) pending request\(s\) found\./
+    await expect.poll(() => cliOutput.includes(listening) || backlog.test(cliOutput), {
+      timeout: 15_000,
+    }).toBe(true)
+    const pending = Number(cliOutput.match(backlog)?.[1] ?? 0)
+    if (pending) cli.stdin.write('\n'.repeat(pending))
+    await waitForOutput(() => cliOutput, listening, 15_000)
+    const events = () => cliOutput.slice(cliOutput.indexOf(listening) + listening.length)
 
     // --- Verify the CLI device appears in Portal ---
     await page.goto(`${PORTAL_URL}/login`)
@@ -71,25 +79,7 @@ test.describe.serial('CLI attester simulator', () => {
 
     // --- Make a transfer in the Bank to create a pending request ---
     const bank = await context.newPage()
-    await bank.goto(BANK_URL)
-    await expect(bank.locator('#balance')).not.toHaveText('Loading...', { timeout: 15_000 })
-
-    // Ensure the Bank is connected to OHPP (generate challenge + register via Portal)
-    await bank.getByTestId('nav-settings').click()
-    const challengeField = bank.locator('#challenge-uri')
-    if (!(await challengeField.isVisible())) {
-      await bank.click('#generate-challenge-btn')
-    } else {
-      // Challenge may already be visible from a prior test
-    }
-    await bank.click('#generate-challenge-btn')
-    await expect(challengeField).toHaveValue(/ohpp:\/\/register\?challenge=/, { timeout: 10_000 })
-    const challenge = await challengeField.inputValue()
-
-    await page.click('nav >> text=Connect App')
-    await page.fill('textarea', challenge)
-    await page.click('button:has-text("Connect app")')
-    await expect(page.locator('.bg-green-50')).toContainText('App registered', { timeout: 15_000 })
+    await ensureConnected(new PortalPage(page), new BankPage(bank))
 
     // Make the transfer
     await bank.getByTestId('nav-payments').click()
@@ -107,7 +97,7 @@ test.describe.serial('CLI attester simulator', () => {
     // --- The CLI should receive the request via SSE ---
     // The CLI is listening via SSE. The Bank just created a request.
     try {
-      await waitForOutput(() => cliOutput, 'Your choice', 60_000)
+      await waitForOutput(events, 'Your choice', 60_000)
     } catch (err) {
       // Grab resolver logs to diagnose SSE routing
       let resolverLogs = ''
@@ -118,14 +108,16 @@ test.describe.serial('CLI attester simulator', () => {
       } catch { /* ignore */ }
       throw new Error(`CLI did not receive the Bank request via SSE within 60s.\nFull CLI output:\n${cliOutput}\n\nResolver SSE debug:\n${resolverLogs}`)
     }
-    expect(cliOutput).toContain('bank.demo.test')
+    expect(events()).toContain('bank.demo.test')
+    expect(events()).toContain('Transfer £25.00')
 
     // Answer the request (select option 1 = Approve)
     cli.stdin.write('1\n')
-    await waitForOutput(() => cliOutput, 'Attestation submitted', 15_000)
+    await waitForOutput(events, 'Attestation submitted', 15_000)
 
     // --- Verify the Bank shows the transfer as completed ---
     await bank.getByTestId('nav-transactions').click()
+    await new BankUiPage(bank).searchTransactions('CLI E2E test')
     await expect(bank.locator('#transaction-list')).toContainText('Completed', { timeout: 15_000 })
     await expect(bank.locator('#transaction-list')).toContainText('CLI E2E test')
 

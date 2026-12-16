@@ -4,9 +4,11 @@ import { startTelemetry } from './telemetry.js';
 startTelemetry();
 
 import express from 'express';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
 import pg from 'pg';
-import { OhppRequesterClient, ChallengeGenerator } from '@ohpp/sdk';
-import { ohppCallbackMiddleware, ohppAppMetadataMiddleware } from '@ohpp/sdk/express';
+import { CallbackHandler, ChallengeGenerator } from '@ohpp/sdk';
+import { ohppAppMetadataMiddleware } from '@ohpp/sdk/express';
 import {
   SystemClock,
   PostgresProductStore,
@@ -18,6 +20,8 @@ import {
   type AuthConfig,
 } from './infrastructure/index.js';
 import { PurchaseService, ProductService, RefundService } from './services/index.js';
+import { configuredOrigins, transaction } from './infrastructure/postgres-registration-store.js';
+import { providerClient } from './infrastructure/provider-client.js';
 import { createApiRoutes } from './presentation/index.js';
 
 const PORT = parseInt(process.env.PORT ?? '5040', 10);
@@ -45,33 +49,11 @@ async function main() {
     await bootstrapDatabase(pool);
   }
 
-  // Infrastructure
+  const origins = configuredOrigins(process.env.MARKETPLACE_RESOLVER_ORIGINS, RESOLVER_URL);
+  const legacy = process.env.MARKETPLACE_RESOLVER_ORIGINS === undefined;
   const clock = new SystemClock();
-  const productStore = new PostgresProductStore(pool);
-  const purchaseStore = new PostgresPurchaseStore(pool);
-  const refundStore = new PostgresRefundStore(pool);
-  const registrationStore = new PostgresRegistrationStore(pool);
-
-  // OHPP SDK Client
-  const ohppClient = new OhppRequesterClient({
-    appId: APP_ID,
-    appName: APP_NAME,
-    baseUrl: BASE_URL,
-    callbackPath: CALLBACK_PATH,
-    resolverUrl: RESOLVER_URL,
-    credentialStore: registrationStore,
-  });
-
   const challengeGenerator = new ChallengeGenerator({ appId: APP_ID });
-
-  // Services
-  const productService = new ProductService(productStore);
-  const purchaseService = new PurchaseService(
-    purchaseStore, productStore, ohppClient, registrationStore, clock,
-  );
-  const refundService = new RefundService(
-    refundStore, purchaseStore, ohppClient, registrationStore, clock,
-  );
+  const requester = { appId: APP_ID, appName: APP_NAME, baseUrl: BASE_URL, callbackPath: CALLBACK_PATH };
 
   // Express app
   const app = express();
@@ -87,32 +69,37 @@ async function main() {
     res.json({ authority: authConfig.publicAuthority, clientId: authConfig.audience });
   });
 
-  // OHPP protocol endpoints (no auth required)
   app.use(ohppAppMetadataMiddleware({
-    appId: APP_ID,
-    appName: APP_NAME,
-    baseUrl: BASE_URL,
-    callbackPath: CALLBACK_PATH,
-    resolverUrl: RESOLVER_URL,
-    credentialStore: registrationStore,
+    ...requester, resolverUrl: origins[0], credentialStore: new PostgresRegistrationStore(pool, origins),
   }));
-  app.use(ohppCallbackMiddleware({
-    appId: APP_ID,
-    appName: APP_NAME,
-    baseUrl: BASE_URL,
-    callbackPath: CALLBACK_PATH,
-    resolverUrl: RESOLVER_URL,
-    credentialStore: registrationStore,
-  }));
-
-  // Protected API routes
-  const apiRouter = createApiRoutes({
-    productService,
-    purchaseService,
-    refundService,
-    registrationStore,
-    challengeGenerator,
+  app.post(CALLBACK_PATH, async (req, res) => {
+    try {
+      const accepted = await transaction(pool, null, db => {
+        const store = new PostgresRegistrationStore(db, origins, undefined, legacy);
+        return new CallbackHandler(store).handleCallback(JSON.stringify(req.body));
+      });
+      if (!accepted) throw new Error('Invalid registration');
+      res.json({ status: 'ok' });
+    } catch {
+      res.status(400).json({ error: 'Registration did not match an active challenge' });
+    }
   });
+
+  const apiRouter = createApiRoutes((buyer, run) => transaction(pool, buyer, async db => {
+    const registrationStore = new PostgresRegistrationStore(db, origins, buyer);
+    const link = await registrationStore.getForAppUser(buyer);
+    const client = providerClient(requester, registrationStore, link);
+    const forwardTo = link && link.resolverBaseUrl === origins[1] ? origins[0] : undefined;
+    const products = new PostgresProductStore(db);
+    const purchases = new PostgresPurchaseStore(db);
+    return run({
+      productService: new ProductService(products),
+      purchaseService: new PurchaseService(purchases, products, client, registrationStore, clock, forwardTo),
+      refundService: new RefundService(new PostgresRefundStore(db), purchases, client, registrationStore, clock),
+      registrationStore,
+      challengeGenerator,
+    });
+  }));
   app.use('/api', authMiddleware(authConfig), apiRouter);
 
   // Static files (React frontend) - served after API routes
@@ -121,10 +108,16 @@ async function main() {
     res.sendFile('index.html', { root: 'public' });
   });
 
+  const { OHPP_TLS_CERT_PATH: cert, OHPP_TLS_KEY_PATH: key } = process.env;
+  if (cert || key) {
+    if (!cert || !key) throw new Error('Both OHPP TLS paths are required');
+    createServer({ cert: readFileSync(cert), key: readFileSync(key) }, app).listen(8443);
+  }
+
   app.listen(PORT, () => {
     console.log(`${APP_NAME} running on port ${PORT}`);
     console.log(`  App ID: ${APP_ID}`);
-    console.log(`  Resolver: ${RESOLVER_URL}`);
+    console.log(`  Resolvers: ${origins.join(', ')}`);
   });
 }
 

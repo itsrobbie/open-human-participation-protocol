@@ -13,7 +13,8 @@ public sealed class PendingRequestRepositoryTests
         Guid? appRegId = null,
         string status = "Pending",
         DateTimeOffset? expiresAt = null,
-        Device? requiredDevice = null)
+        Device? requiredDevice = null,
+        string? requiredDeviceType = null)
     {
         return new PendingRequest
         {
@@ -29,6 +30,7 @@ public sealed class PendingRequestRepositoryTests
             ExpiresAt = expiresAt,
             RequiresDevice = requiredDevice is not null,
             RequiredDeviceId = requiredDevice?.Id,
+            RequiredDeviceType = requiredDeviceType,
             RequiredDevicePublicKey = requiredDevice?.PublicKey
         };
     }
@@ -237,20 +239,23 @@ public sealed class PendingRequestRepositoryTests
         (await sut.GetDelegatedPendingAsync(delegateUserId, now)).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task RequiredDevice_CommitChecksCurrentEnrollmentAndKeepsGrantUnavailable()
+    [Theory]
+    [InlineData(null)] // Existing iOS-only binding, before device type was stored.
+    [InlineData("ios")]
+    [InlineData("cli")]
+    public async Task RequiredDevice_CommitChecksCurrentEnrollmentAndKeepsGrantUnavailable(string? pinnedType)
     {
         using var ctx = TestDbContextFactory.Create();
         var sut = new PendingRequestRepository(ctx);
         var now = DateTimeOffset.UtcNow;
         var device = new Device
         {
-            Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "Test device", DeviceType = "ios",
+            Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "Test device", DeviceType = pinnedType ?? "ios",
             DeviceToken = "test-device-token", IsActive = true, KeyAlgorithm = "ES256", PublicKey = "current-key"
         };
         ctx.Devices.Add(device);
         var request = await sut.CreateAsync(CreateRequest(userId: device.UserId, expiresAt: now.AddMinutes(1),
-            requiredDevice: device));
+            requiredDevice: device, requiredDeviceType: pinnedType));
 
         var completion = new ParticipationRecord
         {
@@ -272,6 +277,11 @@ public sealed class PendingRequestRepositoryTests
         ctx.ParticipationRecords.Should().BeEmpty();
 
         device.PublicKey = request.RequiredDevicePublicKey;
+        device.DeviceType = pinnedType == "cli" ? "ios" : "cli";
+        await ctx.SaveChangesAsync();
+        (await sut.TryCompleteAsync(completion, null, now)).Should().BeFalse();
+
+        device.DeviceType = pinnedType ?? "ios";
         await ctx.SaveChangesAsync();
         (await sut.TryCompleteAsync(completion, null, now)).Should().BeTrue();
         ctx.ParticipationRecords.Should().ContainSingle();

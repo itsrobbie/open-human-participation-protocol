@@ -30,7 +30,7 @@ We changed the provider while keeping the client, then changed the client while 
 
 **Checked in both SDKs**
 
-The reference Resolver can report a direct reply, apply a saved rule or pass a single choice to another person on the same provider. Both SDKs check the [signed method and its evidence](04-specification/01-message-schemas.md#resolution-methods). In a local check, both SDKs accepted signed examples of rule and delegate replies and rejected them when a direct reply was required. Delegation between independent providers is future work.
+The reference Resolver can report a direct reply, apply a saved rule or pass a single choice to another person on the same provider. Both SDKs check the [signed method and its evidence](04-specification/01-message-schemas.md#resolution-methods). In a local check, both SDKs accepted signed examples of rule and delegate replies and rejected them when a direct reply was required. The separate [cross-provider demo](../demo/interop/README.md#delegate-across-providers) covers one forwarded choice with the Node.js SDK.
 
 ## Control over how requests are answered
 
@@ -73,3 +73,13 @@ You can also [change your own provider](../demo/interop/README.md#what-changes-w
 **Still open**
 
 The examples cover one forwarded choice with synthetic accounts and two implementations from this project. The next interoperability test is an independently built implementation using only the public specification and examples.
+
+## Milestone 3: One agent across four companies
+
+**Available to try locally**
+
+In [OHPP World](../demo/world.md), one scripted agent can order a pizza, start a purchase, request a transfer or submit an insurance claim. The agent can follow the outcome. It cannot answer the question or change your provider.
+
+Try switching providers in one command-line client. Pizza requires a direct choice for checkout. Marketplace also accepts saved rules and delegated answers, including a decision forwarded to a second provider. Bank and Insurance require signed device replies for these tasks. Each company keeps its own history.
+
+The local walkthrough uses synthetic accounts and software keys. It tests how the systems work together. A software signature alone cannot establish who was present.

@@ -67,9 +67,10 @@ function createMockOrderService() {
 
 function createMockStandardOrderService() {
   return {
+    cancel: createMockOrderService().cancel,
     checkout: vi.fn(async (params: any) => {
       if (!params.items || params.items.length === 0) return { success: false, error: 'Cart must have at least 1 item' };
-      return { success: true, order: { id: 'ord-new', status: 'confirmed', items: params.items, total: 1298 } };
+      return { success: true, order: { id: 'ord-new', status: 'confirmed', challengeId: 'ch', registrationId: 'r1', items: params.items, total: 1298 } };
     }),
     resolveOrder: vi.fn(async () => ({ success: true, order: { id: 'ord-1', status: 'confirmed' } })),
     reconcilePendingOhppOrders: vi.fn(async () => [
@@ -90,11 +91,12 @@ function createMockFlowController() {
 
 function createMockRegistrationStore() {
   return {
-    hasRegistration: vi.fn(async () => true), getForAppUser: vi.fn(async () => ({ challengeId: "ch", resolverBaseUrl: "http://resolver:8080", userId: "resolver-user-id", accessToken: "tok", registrationId: "r1", createdAt: "2026-07-01T10:00:00Z" })), recordPendingChallenge: vi.fn(async () => {}), deleteForAppUser: vi.fn(async () => {}),
-    store: vi.fn(async () => {}),
-    get: vi.fn(async () => null),
-    getAll: vi.fn(async () => []),
-    delete: vi.fn(async () => {}),
+    getForAppUser: vi.fn(async () => ({
+      challengeId: 'ch', resolverBaseUrl: 'https://resolver:8443', userId: 'resolver-user-id',
+      accessToken: 'tok', registrationId: 'r1', createdAt: '2026-07-01T10:00:00Z',
+    })),
+    recordPendingChallenge: vi.fn(async () => false),
+    deleteForAppUser: vi.fn(async () => true),
   } as any;
 }
 
@@ -262,7 +264,7 @@ describe('Pizza API Routes', () => {
     it('POST /api/ohpp/generate-challenge returns a URI when NOT connected', async () => {
       // Build an app whose registration store reports "not connected".
       const notConnectedStore = createMockRegistrationStore();
-      (notConnectedStore.hasRegistration as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+      (notConnectedStore.recordPendingChallenge as ReturnType<typeof vi.fn>).mockResolvedValue(true);
       const freshApp = express();
       freshApp.use(express.json());
       freshApp.use(
@@ -290,6 +292,7 @@ describe('Pizza API Routes', () => {
       expect(res.status).toBe(200);
       expect(res.body).toHaveProperty('connected');
       expect(typeof res.body.connected).toBe('boolean');
+      expect(res.body).toEqual({ connected: true, resolverBaseUrl: 'https://resolver:8443' });
     });
   });
 
@@ -325,7 +328,7 @@ describe('Pizza API Routes', () => {
 });
 
 describe('Order-agent client scope (azp=ohpp-order-agent)', () => {
-  function appWithPrincipal(azp?: string) {
+  function appWithPrincipal(azp?: string, registrationStore = createMockRegistrationStore()) {
     const agentApp = express();
     agentApp.use(express.json());
     const auth = (req: express.Request, _res: express.Response, next: express.NextFunction) => {
@@ -338,7 +341,7 @@ describe('Order-agent client scope (azp=ohpp-order-agent)', () => {
       orderService: createMockOrderService(),
       standardOrderService: createMockStandardOrderService(),
       flowController: createMockFlowController(),
-      registrationStore: createMockRegistrationStore(),
+      registrationStore,
       challengeGenerator: new ChallengeGenerator({ appId: 'pizza.demo.test' }),
     }));
     return agentApp;
@@ -354,6 +357,8 @@ describe('Order-agent client scope (azp=ohpp-order-agent)', () => {
       deliveryAddress: { line1: '1 Test St', city: 'London', postcode: 'E1 1AA' },
     });
     expect(created.status).toBe(200);
+    expect(created.body).not.toHaveProperty('challengeId');
+    expect(created.body).not.toHaveProperty('registrationId');
     expect((await request(agentApp).get('/api/orders/ord-1/status')).status).toBe(200);
   });
 
@@ -369,6 +374,14 @@ describe('Order-agent client scope (azp=ohpp-order-agent)', () => {
     expect((await request(agentApp).post('/api/orders/ohpp-pizza/flow-1/cancel')).status).toBe(403);
     expect((await request(agentApp).post('/api/ohpp/generate-challenge')).status).toBe(403);
     expect((await request(agentApp).delete('/api/ohpp/disconnect')).status).toBe(403);
+  });
+
+  it('reports an account with pending work as a disconnect conflict', async () => {
+    const store = createMockRegistrationStore();
+    store.deleteForAppUser.mockResolvedValue(false);
+    const response = await request(appWithPrincipal(undefined, store)).delete('/api/ohpp/disconnect');
+    expect(response.status).toBe(409);
+    expect(response.body.error).toMatch(/pending/);
   });
 
   it('leaves normal clients unrestricted', async () => {

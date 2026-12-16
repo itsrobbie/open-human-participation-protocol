@@ -7,34 +7,8 @@ import { api } from '../lib/api.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { SignatureBadge } from '../components/SignatureBadge.tsx';
 
-interface PurchaseItem {
-  productId: string;
-  productName: string;
-  quantity: number;
-  unitPrice: number;
-  totalPrice: number;
-}
-
-interface Purchase {
-  id: string;
-  items: PurchaseItem[];
-  subtotal: number;
-  shippingCost: number;
-  total: number;
-  status: string;
-  shippingAddress: { line1: string; city: string; postcode: string; country: string };
-  deliverySlot?: string;
-  participationRequestId?: string;
-  participationStatus?: string;
-  signatureAttestationId?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface RefundRequest {
-  id: string;
-  status: string;
-}
+import type { Purchase, RefundRequest } from '../../../src/domain/types.ts';
+import { PurchaseParticipation } from '../components/PurchaseParticipation.tsx';
 
 const STATUS_TIMELINE = [
   { status: 'pending_confirmation', icon: Clock, label: 'Pending' },
@@ -104,6 +78,8 @@ export function PurchaseDetailPage() {
         <StatusBadge status={purchase.status} />
         {purchase.signatureAttestationId && <SignatureBadge />}
       </div>
+
+      <PurchaseParticipation key={purchase.id} purchase={purchase} />
 
       {/* Status timeline */}
       {!isCancelled && (

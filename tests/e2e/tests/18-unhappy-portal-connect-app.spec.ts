@@ -1,6 +1,6 @@
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { PortalPage } from '../pages/portal'
-import { BankPage } from '../pages/bank'
+import { test } from '../fixtures/bank-challenge'
 
 /**
  * Unhappy-path Connect-App — converted to PortalPage (Phase 4.1). The connect
@@ -38,16 +38,11 @@ test.describe('Portal — Connect App error handling', () => {
     await portal.connectAppExpectingError(`ohpp://register?challenge=${expiredPayload}`)
   })
 
-  test('submitting the same challenge twice shows error on the second attempt', async ({ page, context }) => {
+  test('submitting the same challenge twice shows error on the second attempt', async ({ page, challengeUri }) => {
     const portal = new PortalPage(page)
 
-    // Generate a real challenge from the bank (its own page object).
-    const bankPage = await context.newPage()
-    const challengeUri = await new BankPage(bankPage).generateChallengeUri()
-    await bankPage.close()
-
-    // First submission resolves (success or error — either is a valid outcome).
-    await portal.connectAppExpectingResolution(challengeUri)
+    // A replay rejection is meaningful only after successful registration.
+    await portal.connectAppExpectingSuccess(challengeUri)
 
     // Second submission with the SAME challenge must show the keyed error.
     await portal.gotoNav('/') // reset the form via navigation

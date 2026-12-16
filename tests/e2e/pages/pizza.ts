@@ -15,8 +15,7 @@ import type { RequesterDriver } from '../fixtures/whole-case-scenario'
  * #kc-login -> back to the app). Connect is via the portal "Connect App" paste
  * (the scenario's PortalPage.connectApp handles the portal side); the challenge
  * is read from the pizza settings page. The OHPP connection persists in the
- * once-reset shared DB, so generateChallengeUri disconnects first for a clean
- * slate (mirrors Insurance + the device revoke-all pattern).
+ * shared tenant, so reuse the link made by the agent checkout scenario.
  */
 export class PizzaPage implements RequesterDriver {
   readonly name = 'Pizza'
@@ -48,59 +47,16 @@ export class PizzaPage implements RequesterDriver {
   }
 
   async isAlreadyConnected(): Promise<boolean> {
-    // Pizza's OHPP connection persists across the once-only reset (legacy specs
-    // 30/31/37 connect it), and a mid-suite disconnect+reconnect does not
-    // round-trip resolver-side. Sign in (so the later initiateAction has a
-    // session) and report whether pizza is already connected.
-    //
-    // isConnected is a react-query cache (['ohpp-status'] from /api/ohpp/status)
-    // that resolves AFTER first paint, so a one-shot check races it: on a slow
-    // settle disconnect-ohpp-button is not visible yet and we would wrongly
-    // report "not connected", then fall through to the connect path which hangs
-    // waiting for a connect-ohpp-button that never appears (pizza IS connected).
-    // Instead settle deterministically: the Settings page renders EXACTLY one of
-    // connect-ohpp-button (!isConnected) or disconnect-ohpp-button (isConnected).
-    // Poll reload-until one of them is visible, then return which.
     await this.signIn()
     await this.page.getByTestId('nav-settings').click()
-    const connectBtn = this.page.getByTestId('connect-ohpp-button')
-    const disconnectBtn = this.page.getByTestId('disconnect-ohpp-button')
-    const deadline = Date.now() + 20_000
-    for (;;) {
-      if (await disconnectBtn.isVisible().catch(() => false)) return true
-      if (await connectBtn.isVisible().catch(() => false)) return false
-      if (Date.now() > deadline) return false // treat an unsettled page as not-connected; connect path follows
-      await this.page.waitForTimeout(500)
-    }
+    const generate = this.page.getByTestId('connect-ohpp-button')
+    const disconnect = this.page.getByTestId('disconnect-ohpp-button')
+    await expect(generate.or(disconnect)).toBeVisible({ timeout: 20_000 })
+    return disconnect.isVisible()
   }
 
   async generateChallengeUri(): Promise<string> {
-    await this.signIn()
-    await this.page.getByTestId('nav-settings').click()
-    // Clean slate for the NOT-already-connected path: disconnect any stale
-    // connection, then generate a fresh challenge. connect-ohpp-button +
-    // challenge-uri render ONLY when !isConnected; isConnected is a react-query
-    // cache (['ohpp-status']) so after the disconnect mutation the UI flips only
-    // once that query refetches — poll reload-until the connect button appears
-    // (the status reads "Disconnected", which CONTAINS "Connected" as a
-    // substring, so a not.toContainText('Connected') wait can never settle).
-    const disconnect = this.page.getByTestId('disconnect-ohpp-button')
-    if (await disconnect.isVisible().catch(() => false)) {
-      await disconnect.click()
-    }
-    const connectBtn = this.page.getByTestId('connect-ohpp-button')
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      if (await connectBtn.isVisible().catch(() => false)) break
-      if (Date.now() > deadline) {
-        await expect(connectBtn).toBeVisible({ timeout: 5_000 })
-        break
-      }
-      await this.page.reload()
-      await this.page.getByTestId('nav-settings').click()
-      await this.page.waitForTimeout(1_000) // between polls only; disconnect is async server-side
-    }
-    await connectBtn.click()
+    await this.page.getByTestId('connect-ohpp-button').click()
     const uri = this.page.getByTestId('challenge-uri')
     await expect(uri).toBeVisible({ timeout: 10_000 })
     const value = (await uri.textContent())?.trim() ?? ''
@@ -109,24 +65,8 @@ export class PizzaPage implements RequesterDriver {
   }
 
   async confirmConnected(): Promise<void> {
-    // The pizza app reflects the async resolver->app callback on the settings
-    // page; poll reload-then-check until connected, bounded, no fixed sleep.
-    // Connected is signalled unambiguously by disconnect-ohpp-button rendering
-    // (it renders only when isConnected) — the status text "Disconnected"
-    // contains the substring "Connected", so a hasText:'Connected' filter is
-    // not a reliable connected signal.
-    const connectedSignal = this.page.getByTestId('disconnect-ohpp-button')
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      await this.page.getByTestId('nav-settings').click()
-      if (await connectedSignal.isVisible().catch(() => false)) return
-      if (Date.now() > deadline) {
-        await expect(connectedSignal).toBeVisible({ timeout: 5_000 })
-        return
-      }
-      await this.page.reload()
-      await this.page.waitForTimeout(1_000) // between polls only; connect is async server-side
-    }
+    // Settings polls for the registration callback.
+    await expect(this.page.getByTestId('disconnect-ohpp-button')).toBeVisible({ timeout: 35_000 })
   }
 
   async initiateAction(): Promise<void> {

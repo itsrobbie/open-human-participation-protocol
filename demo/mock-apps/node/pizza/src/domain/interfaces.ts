@@ -26,6 +26,7 @@ export interface IOrderStore {
     newStatus: Order['status'],
     participationStatus: Order['participationStatus'],
     updatedAt: string,
+    resolutionMethod?: string,
   ): Promise<Order | null>;
 }
 

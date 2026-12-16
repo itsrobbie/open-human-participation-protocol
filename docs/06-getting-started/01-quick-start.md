@@ -16,7 +16,7 @@ make urls
 
 Already have a checkout? Start at `make check` in its root. Fix any missing prerequisites it reports before building. The first run downloads images, builds the applications and initializes databases. Allow time for the services to start.
 
-**Use the addresses from `make urls`.** The setup check prints a default address before the stack is running. Stack 0 uses `http://localhost:8888` for OHPP World and `http://localhost:3000` for Portal. Other stacks have different ports. The local OHPP World page links to default ports, so use the terminal list if your stack number is different.
+**Use the addresses from `make urls`.** The setup check prints a default address before the stack is running. Stack 0 uses `http://localhost:8888` for OHPP World and `http://localhost:3000` for Portal. Other stacks have different ports. For the separate [four-company World walkthrough](../../demo/world.md), use `make world` instead of `make dev`. World uses its own local sign-in service on port 8180.
 
 ## Send a question to yourself
 
@@ -28,7 +28,7 @@ Use a fresh local account or isolated demo stack for this walkthrough. If the ac
 4. Open **Pending**, select an answer and submit it. Return to **Protocol Lab**.
 5. Once the status is resolved, open **Signed attestation envelope**. Compare `innerAttestation.requestId` with the ID you noted and `innerAttestation.decision.selectedOption` with the key you chose. The separate status fields above the envelope are unsigned.
 
-This walkthrough lets you inspect a Resolver-signed answer. The Lab displays the envelope without verifying it. See [how to verify the signature](02-integrate-requester.md#always-verify-the-resolver-signature). The browser supplies no device signature. To try the same client with unrelated services, continue below. To inspect a response without running the stack, open the [signed example](../04-specification/examples/device-attestation.json).
+This walkthrough lets you inspect a Resolver-signed answer. The Lab displays the envelope without verifying it. See [how to verify the signature](02-integrate-requester.md#verify-the-answer-for-your-request). The browser supplies no device signature. To try the same client with unrelated services, continue below. To inspect a response without running the stack, open the [signed example](../04-specification/examples/device-attestation.json).
 
 ## Stop or troubleshoot
 
@@ -42,7 +42,7 @@ Use the same account and task twice. The [scripted order agent](../../demo/agent
 
 If you reuse an older Keycloak realm, check the `ohpp-order-agent` client in the [Pizza realm configuration](../../platform/resolver/keycloak/realm-pizza-export.json). Stack 0 needs the web origin `http://localhost:5070` and redirect URI `http://localhost:5070/callback`. Update the local client to match the file or use a fresh demo stack. Restarting Keycloak alone can leave the old settings in place.
 
-1. Start with Pizza unlinked and browser approvals enabled in Portal. Use the addresses from `make urls`. Sign in to **Agent** with the local Pizza account `demo` / `demo`.
+1. Start with Pizza unlinked and browser approvals enabled in Portal. Use the addresses from `make urls`. In **Agent**, sign in with the local Pizza account `demo` / `demo`.
 2. Select **Start agent run**. Pizza confirms the order immediately. Note the order ID.
 3. Sign in to **Pizza** with the same account. In **Settings**, choose **Connect OHPP** and copy the `ohpp://` link. In **Portal**, open **Connect an app**, paste the link and choose **Connect app**. Wait for Pizza to show **Connected**.
 4. In **Agent**, select **Reset**, then **Start agent run**. Leave it waiting. Open **Pending** in Portal, read the order and choose **Confirm Order**. The agent sees the order change to confirmed. Check both order IDs in Pizza’s **My Orders** and find the second decision in Portal’s **History**.

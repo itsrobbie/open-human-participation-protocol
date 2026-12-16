@@ -135,8 +135,10 @@ export class BankUiPage {
   /** On Settings, generate the challenge and return the ohpp:// URI. */
   async generateChallenge(): Promise<string> {
     await this.gotoNav('settings')
+    await expect(this.tid('generate-challenge')).toBeVisible({ timeout: 10_000 })
     await this.tid('generate-challenge').click()
     const uri = this.tid('challenge-uri')
+    await expect(uri).toBeVisible({ timeout: 10_000 })
     await expect(uri).toHaveValue(/ohpp:\/\/register\?challenge=/, { timeout: 10_000 })
     return uri.inputValue()
   }

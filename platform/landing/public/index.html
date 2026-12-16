@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/ohpp-logo.svg" />
   <link rel="stylesheet" href="/assets/styles.css" />
 </head>
-<body>
+<body data-world="$OHPP_WORLD">
   <div class="bg-grid" aria-hidden="true"></div>
 
   <header class="hero">
@@ -23,9 +23,9 @@
       </div>
 
       <p class="lede">
-        Try asking a question in one application and answering it in another.
-        These links use the default local ports. Run <code>make urls</code>
-        for the addresses assigned to your stack.
+        Give a scripted agent a task, then decide when it should wait for you.
+        Use the same participation client across four independent services.
+        All accounts and transactions are simulated.
       </p>
     </div>
   </header>
@@ -35,31 +35,22 @@
     <!-- Start here -->
     <section class="starthere" aria-labelledby="start-title">
       <h2 id="start-title"><span class="dot"></span> Start here</h2>
-      <p class="section-sub">New to OHPP? Follow a synthetic payment request through the local demo.</p>
       <ol class="steps">
         <li>
           <span class="step-n">1</span>
-          <div>
-            <strong>Open a demo app</strong> — sign in to the <a href="http://localhost:5010" target="_blank" rel="noopener">Bank</a> with <code>demo</code> / <code>demo</code> and make a transfer. It completes instantly, no OHPP.
-          </div>
+          <div><strong>Choose a service</strong> — Start with <a href="http://localhost:$OHPP_PORT_PIZZA" target="_blank" rel="noopener">Pizza</a>. Sign in with <code>demo</code> / <code>demo</code>.</div>
         </li>
         <li>
           <span class="step-n">2</span>
-          <div>
-            <strong>Connect it to OHPP</strong> — from the Bank's Settings, connect to OHPP, then manage the connection in the <a href="http://localhost:3000" target="_blank" rel="noopener">Portal</a>.
-          </div>
+          <div><strong>Link your provider</strong> — Open OHPP settings and register the link in your client. <span class="world-only">For a terminal client, run <code>make world-cli</code> and choose a provider.</span></div>
         </li>
         <li>
           <span class="step-n">3</span>
-          <div>
-            <strong>Answer the request</strong> — make another transfer. This time it waits for approval. Approve it from the Portal's Pending page (or run the CLI attester: <code>make cli</code>).
-          </div>
+          <div><strong>Give the agent a task</strong> — Open the <a href="http://localhost:$OHPP_PORT_AGENT" target="_blank" rel="noopener">agent</a><span class="world-only">, choose the same service</span> and sign in separately. <span class="dev-only">Review the pizza menu. </span>Start one action.</div>
         </li>
         <li>
           <span class="step-n">4</span>
-          <div>
-            <strong>Watch it flow</strong> — open <a href="http://localhost:3001" target="_blank" rel="noopener">Grafana</a> and follow the ceremony as a single trace across every service.
-          </div>
+          <div><strong>Follow the decision</strong> — Review the question in your client. Check the result in the original service. <span class="world-only">Try another company to see how its rules differ.</span></div>
         </li>
       </ol>
     </section>
@@ -71,30 +62,31 @@
         <p class="section-sub">Example services built with OHPP. Sign in to any with <code>demo</code> / <code>demo</code>.</p>
       </div>
       <div class="grid">
-        <a class="card" href="http://localhost:5010" target="_blank" rel="noopener">
+        <a class="card" href="http://localhost:$OHPP_PORT_BANK" target="_blank" rel="noopener">
           <h3>Bank <span class="ext">↗</span></h3>
-          <p>A demo bank. Make transfers that require human approval for high-value or risky actions.</p>
-          <span class="link">localhost:5010</span>
+          <p>Try a transfer. <span class="world-only">Agent transfers require a linked account and a direct device response.</span></p>
+          <span class="link">localhost:$OHPP_PORT_BANK</span>
         </a>
-        <a class="card" href="http://localhost:5020" target="_blank" rel="noopener">
+        <a class="card" href="http://localhost:$OHPP_PORT_INSURANCE" target="_blank" rel="noopener">
           <h3>Insurance Claims <span class="ext">↗</span></h3>
           <p>Submit and decide insurance claims, with OHPP participation on claim decisions.</p>
-          <span class="link">localhost:5020</span>
+          <span class="link">localhost:$OHPP_PORT_INSURANCE</span>
         </a>
-        <a class="card" href="http://localhost:5030" target="_blank" rel="noopener">
+        <a class="card" href="http://localhost:$OHPP_PORT_PIZZA" target="_blank" rel="noopener">
           <h3>Pizza <span class="ext">↗</span></h3>
-          <p>Order a pizza. Try the sequential OHPP flow where each step needs a human nod.</p>
-          <span class="link">localhost:5030</span>
+          <p>Order a pizza or let the agent prepare one and wait for your decision.</p>
+          <span class="link">localhost:$OHPP_PORT_PIZZA</span>
         </a>
-        <a class="card" href="http://localhost:5070" target="_blank" rel="noopener">
-          <h3>Pizza order agent <span class="ext">↗</span></h3>
-          <p>Run the same scripted order before and after connecting Pizza to OHPP.</p>
-          <span class="link">localhost:5070</span>
+        <a class="card" href="http://localhost:$OHPP_PORT_AGENT" target="_blank" rel="noopener">
+          <h3>Scripted agent <span class="ext">↗</span></h3>
+          <p class="world-only">Order food, make a purchase, request a transfer or submit an insurance claim.</p>
+          <p class="dev-only">Compare a pizza order before and after linking your provider.</p>
+          <span class="link">localhost:$OHPP_PORT_AGENT</span>
         </a>
-        <a class="card" href="http://localhost:5040" target="_blank" rel="noopener">
+        <a class="card" href="http://localhost:$OHPP_PORT_MARKETPLACE" target="_blank" rel="noopener">
           <h3>Marketplace <span class="ext">↗</span></h3>
-          <p>See how the marketplace checks a signed response for a high-value purchase.</p>
-          <span class="link">localhost:5040</span>
+          <p>Try a purchase and see how your participation settings affect the result.</p>
+          <span class="link">localhost:$OHPP_PORT_MARKETPLACE</span>
         </a>
       </div>
     </section>
@@ -106,21 +98,21 @@
         <p class="section-sub">The core OHPP services that route requests and let humans respond.</p>
       </div>
       <div class="grid">
-        <a class="card" href="http://localhost:3000" target="_blank" rel="noopener">
+        <a class="card" href="http://localhost:$OHPP_PORT_PORTAL" target="_blank" rel="noopener">
           <h3>Portal <span class="ext">↗</span></h3>
           <p>Manage devices and connected apps, review history, and approve pending requests in the browser.</p>
-          <span class="link">localhost:3000</span>
+          <span class="link">localhost:$OHPP_PORT_PORTAL</span>
         </a>
-        <a class="card" href="http://localhost:5050/swagger" target="_blank" rel="noopener">
+        <a class="card" href="http://localhost:$OHPP_PORT_RESOLVER_HTTP/swagger" target="_blank" rel="noopener">
           <h3>Resolver API <span class="ext">↗</span></h3>
           <p>The Participation Service — routes requests, manages devices, issues attestations. Explore via Swagger.</p>
-          <span class="link">localhost:5050/swagger</span>
+          <span class="link">localhost:$OHPP_PORT_RESOLVER_HTTP/swagger</span>
         </a>
       </div>
     </section>
 
     <!-- Observability -->
-    <section aria-labelledby="obs-title">
+    <section class="dev-only" aria-labelledby="obs-title">
       <div class="group-head">
         <h2 id="obs-title">Observability <span class="pill pill-slate">the single pane</span></h2>
         <p class="section-sub">Every service streams telemetry here. Grafana is the one dashboard for logs, traces and metrics.</p>
@@ -150,7 +142,7 @@
     </section>
 
     <!-- Dev tools -->
-    <section aria-labelledby="tools-title">
+    <section class="dev-only" aria-labelledby="tools-title">
       <div class="group-head">
         <h2 id="tools-title">Dev tools</h2>
         <p class="section-sub">Run from your terminal at the repo root. See <code>make help</code> for everything.</p>
@@ -182,8 +174,7 @@
 
   <footer class="footer">
     <p>
-      Everything here runs locally over HTTPS with a local certificate authority, and needs no
-      vendor accounts. This page is the front door — <code>make help</code> lists every command.
+      The browser demos run locally. <span class="world-only">Run <code>make world-stop</code> to remove the isolated demo and its data.</span> See <code>make help</code> for all commands.
     </p>
     <p class="muted">Open Human Participation Protocol · dev environment</p>
   </footer>

@@ -83,6 +83,7 @@ public sealed class BankRepositoryTests : IClassFixture<BankRepositoryFixture>
         account.OhppRegistration = new OhppRegistration
         {
             ResolverUrl = "https://resolver.test",
+            ChallengeId = "account-link",
             AccessToken = "account-access-token",
             UserId = "resolver-user"
         };
@@ -93,6 +94,7 @@ public sealed class BankRepositoryTests : IClassFixture<BankRepositoryFixture>
         Assert.NotNull(loaded);
         Assert.Equal(4321.50m, loaded.Balance);
         Assert.Contains(loaded.Payees, payee => payee.Id == "payee-repository");
+        Assert.Equal("account-link", loaded.OhppRegistration?.ChallengeId);
         Assert.Equal("account-access-token", loaded.OhppRegistration?.AccessToken);
     }
 
@@ -102,6 +104,8 @@ public sealed class BankRepositoryTests : IClassFixture<BankRepositoryFixture>
         var transactionId = Guid.NewGuid().ToString();
         var createdAt = new DateTimeOffset(2026, 7, 31, 8, 0, 0, TimeSpan.Zero);
         var store = new PostgresTransactionStore(_dataSource);
+        var accounts = new PostgresAccountStore(_dataSource);
+        var before = (await accounts.GetByIdAsync("demo-account"))!.Balance;
         await store.RecordAsync(new TransactionRecord
         {
             Id = transactionId,
@@ -111,10 +115,13 @@ public sealed class BankRepositoryTests : IClassFixture<BankRepositoryFixture>
             Reference = "repository-test",
             Status = TransferStatus.PendingApproval,
             ParticipationRequestId = "participation-repository",
+            ResolverUrl = "https://alternate.test",
+            ChallengeId = "transfer-link",
+            RequiresDevice = true,
             CreatedAt = createdAt
         });
 
-        Assert.True(await store.TryResolveAsync(transactionId, TransferStatus.Completed, createdAt.AddMinutes(1)));
+        Assert.True(await store.TryResolveAsync(transactionId, TransferStatus.Completed, createdAt.AddMinutes(1), "direct"));
         Assert.False(await store.TryResolveAsync(transactionId, TransferStatus.Completed, createdAt.AddMinutes(2)));
         var loaded = await new PostgresTransactionStore(_dataSource)
             .GetByParticipationRequestIdAsync("participation-repository");
@@ -122,6 +129,11 @@ public sealed class BankRepositoryTests : IClassFixture<BankRepositoryFixture>
         Assert.NotNull(loaded);
         Assert.Equal(TransferStatus.Completed, loaded.Status);
         Assert.Equal("participation-repository", loaded.ParticipationRequestId);
+        Assert.Equal("https://alternate.test", loaded.ResolverUrl);
+        Assert.Equal("transfer-link", loaded.ChallengeId);
+        Assert.True(loaded.RequiresDevice);
+        Assert.Equal("direct", loaded.VerifiedMethod);
+        Assert.Equal(before - 25m, (await accounts.GetByIdAsync("demo-account"))!.Balance);
         Assert.Equal(createdAt.AddMinutes(1), loaded.ResolvedAt);
     }
 

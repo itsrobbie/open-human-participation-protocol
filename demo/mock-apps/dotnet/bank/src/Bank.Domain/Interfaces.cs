@@ -23,14 +23,16 @@ public interface IParticipationClient
         string description,
         decimal amount,
         string payeeName,
+        bool requireDevice = false,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Checks the status of a participation request.
     /// </summary>
-    Task<TransferStatus> CheckStatusAsync(
+    Task<TransferDecision> CheckStatusAsync(
         OhppRegistration registration,
         string requestId,
+        bool requireDevice = false,
         CancellationToken cancellationToken = default);
 }
 
@@ -42,6 +44,7 @@ public interface ITransactionStore
         string id,
         TransferStatus status,
         DateTimeOffset resolvedAt,
+        string? verifiedMethod = null,
         CancellationToken cancellationToken = default);
     Task<TransactionRecord?> GetByParticipationRequestIdAsync(string requestId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TransactionRecord>> GetByAccountIdAsync(string accountId, CancellationToken cancellationToken = default);

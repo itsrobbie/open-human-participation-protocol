@@ -69,14 +69,33 @@ function validAnswer(request, answer) {
     new Set(answer).size === answer.length && answer.every((key) => offered(request, key))
 }
 
+function configuredOrigins(requesterOrigins, requesterId, requesterOrigin) {
+  if (requesterOrigins === undefined) {
+    if (!requesterId || !requesterOrigin) throw new Error('requesterId and requesterOrigin are required')
+    resolveCallback(requesterOrigin, '/')
+    return new Map([[requesterId, requesterOrigin]])
+  }
+  if (!requesterOrigins || typeof requesterOrigins !== 'object' || Array.isArray(requesterOrigins))
+    throw new Error('requesterOrigins must be an object')
+  const origins = new Map(Object.entries(requesterOrigins))
+  if (!origins.size || new Set(origins.values()).size !== origins.size)
+    throw new Error('distinct requester origins required')
+  for (const [appId, value] of origins) {
+    if (!appId || /\s/.test(appId) || typeof value !== 'string' ||
+        !value.startsWith('https://') || new URL(value).origin !== value)
+      throw new Error('expected app ID and exact HTTPS origin')
+  }
+  return origins
+}
+
 export function createAlternate(
-  { origin, requesterId, requesterOrigin, username, password, participationChoice, forwarding },
+  { origin, requesterId, requesterOrigin, requesterOrigins, username, password, participationChoice, forwarding },
   request = fetch,
 ) {
-  if (!origin || !requesterId || !requesterOrigin || !username || !password)
-    throw new Error('origin, requesterId, requesterOrigin, username and password are required')
+  if (!origin || !username || !password)
+    throw new Error('origin, username and password are required')
   if (new URL(origin).protocol !== 'https:') throw new Error('origin must be HTTPS')
-  resolveCallback(requesterOrigin, '/') // validates HTTPS origin
+  const origins = configuredOrigins(requesterOrigins, requesterId, requesterOrigin)
   const delegate = participationChoice?.delegate
   if (delegate && (!delegate.username || !delegate.password || delegate.username === username))
     throw new Error('participationChoice requires separate delegate credentials')
@@ -96,7 +115,7 @@ export function createAlternate(
     delegateId = delegate && crypto.randomUUID(),
     delegateToken = delegate && freshToken()
   let rule
-  const registrations = new Map() // normalizeId(challengeId) -> {id, accessToken}; published only after callback 2xx
+  const registrations = new Map() // app and normalized challenge ID; published only after callback 2xx
   const devices = new Map(),
     requests = new Map() // deviceToken -> device; canonical requestId -> record (+registrationId)
   const secretEq = (a, b) => {
@@ -221,7 +240,7 @@ export function createAlternate(
     const { type, options, action, transaction, placeholder, masked, keyboard, inputValidation } = rec.request
     const { summary, description, rationale, category } = action
     return {
-      requestId: rec.id, appId: requesterId, summary, description, rationale, category, type, options,
+      requestId: rec.id, appId: rec.appId, summary, description, rationale, category, type, options,
       expiry: rec.expiry, receivedAt: rec.receivedAt, transaction, placeholder, masked, keyboard, inputValidation,
     }
   }
@@ -329,13 +348,15 @@ export function createAlternate(
         }
         if (!isChallengeId(challenge.challengeId))
           return reply(400, { error: 'challengeId must be a UUID or 32 hex digits' })
-        if (challenge.requesterAppId !== requesterId)
+        const appId = challenge.requesterAppId
+        const requesterOrigin = origins.get(appId)
+        if (!requesterOrigin)
           return reply(400, { error: 'unexpected requesterAppId' })
         const exp = Date.parse(challenge.expiresAt || '')
         if (!Number.isFinite(exp) || exp <= Date.now()) return reply(400, { error: 'challenge expired' })
         if (!Number.isFinite(Date.parse(challenge.createdAt || '')))
           return reply(400, { error: 'createdAt required' })
-        const key = normalizeId(challenge.challengeId)
+        const key = appId + ':' + normalizeId(challenge.challengeId)
         if (registrations.has(key)) return reply(409, { error: 'already registered' })
         let meta, callbackUrl
         try {
@@ -346,9 +367,9 @@ export function createAlternate(
         } catch {
           return reply(400, { error: 'requester app-metadata unavailable or callback invalid' })
         }
-        if (meta.appId !== requesterId || meta.appId !== challenge.requesterAppId)
+        if (meta.appId !== appId)
           return reply(400, { error: 'app-metadata appId mismatch' })
-        const record = { id: crypto.randomUUID(), accessToken: freshToken() }
+        const record = { appId, id: crypto.randomUUID(), accessToken: freshToken() }
         const callbackBody = {
           challengeId: challenge.challengeId,
           resolverBaseUrl: origin,
@@ -403,10 +424,10 @@ export function createAlternate(
           rule = undefined
         } else {
           const { appId, category, selectedOption } = input
-          if (appId !== requesterId || typeof category !== 'string' || !category.trim() ||
+          if (!origins.has(appId) || typeof category !== 'string' || !category.trim() ||
               category.length > 50 || typeof selectedOption !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(selectedOption))
             return reply(400, { error: 'requester, category and choice key required' })
-          rule = { id: crypto.randomUUID(), category, selectedOption }
+          rule = { appId, id: crypto.randomUUID(), category, selectedOption }
         }
         return reply(200, { ok: true })
       }
@@ -459,7 +480,7 @@ export function createAlternate(
         const reg = byRegistration(token)
         if (!reg) return reply(401, { error: 'unauthorized' })
         const rec = requests.get(decodeURIComponent(statusMatch[1]).toLowerCase())
-        if (!rec || rec.registrationId !== reg.id) return reply(404, { error: 'not found' })
+        if (!rec || rec.registrationId !== reg.id || rec.appId !== reg.appId) return reply(404, { error: 'not found' })
         expire(rec)
         if (statusMatch[2] === 'cancel') {
           if (rec.status !== 'pending') return reply(409, { error: 'request is not pending' })
@@ -492,13 +513,13 @@ export function createAlternate(
         }
         const fail = (m) => reply(400, { error: m })
         if (!body.id || !DASHED.test(body.id)) return fail('id must be a UUID')
-        if (requests.has(body.id.toLowerCase())) return reply(409, { error: 'duplicate id' })
         if (
           body.version !== version ||
-          body.requester?.appId !== requesterId ||
+          body.requester?.appId !== reg.appId ||
           body.validation?.userId !== userId
         )
           return fail('unexpected requester or user')
+        if (requests.has(body.id.toLowerCase())) return reply(409, { error: 'duplicate id' })
         if (typeof body.type !== 'string' || !Object.hasOwn(decisionFields, body.type))
           return fail('unsupported request type')
         if (
@@ -533,19 +554,20 @@ export function createAlternate(
         const id = body.id.toLowerCase()
         const rec = {
           id,
+          appId: reg.appId,
           registrationId: reg.id,
           request: structuredClone(body),
           status: 'pending',
           expiry: body.expiry || null,
           receivedAt: canonicalUtc(now),
         }
-        if (rule && body.type === 'select' && body.action.category === rule.category &&
+        if (rule?.appId === reg.appId && body.type === 'select' && body.action.category === rule.category &&
             offered(body, rule.selectedOption) && now.getTime() >= Date.parse(body.createdAt)) {
           const decision = { selectedOption: rule.selectedOption, timestamp: rec.receivedAt }
           resolve(rec, attestation(rec, decision, {
             method: 'auto-approved',
             endpoint: { type: 'rule', id: rule.id },
-            autoApproveRule: `Select ${rule.selectedOption} for ${requesterId} category ${rule.category}`,
+            autoApproveRule: `Select ${rule.selectedOption} for ${rule.appId} category ${rule.category}`,
           }))
         }
         requests.set(id, rec)
@@ -657,7 +679,7 @@ async function readBody(req) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const {
-    ORIGIN, REQUESTER_ID, REQUESTER_ORIGIN, DEMO_USERNAME, DEMO_PASSWORD, TLS_CERT, TLS_KEY,
+    ORIGIN, REQUESTER_ID, REQUESTER_ORIGIN, REQUESTER_ORIGINS, DEMO_USERNAME, DEMO_PASSWORD, TLS_CERT, TLS_KEY,
     FORWARD_RESOLVER, FORWARD_APP_ID, OHPP_SDK_URL,
   } = process.env
   let forwarding
@@ -670,6 +692,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     origin: ORIGIN,
     requesterId: REQUESTER_ID,
     requesterOrigin: REQUESTER_ORIGIN,
+    requesterOrigins: REQUESTER_ORIGINS === undefined ? undefined : JSON.parse(REQUESTER_ORIGINS),
     username: DEMO_USERNAME,
     password: DEMO_PASSWORD,
     forwarding,
