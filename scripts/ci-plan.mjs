@@ -2,14 +2,15 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { siteInput } from '../site/inputs.mjs'
 import { plan } from './verify.mjs'
 
 const jobFlags = new Map([
   ['contracts', null], ['coverage-floors', 'coverage'], ['e2e', 'e2e'], ['dotnet', 'dotnet'],
   ['bank-ui', 'bank_ui'], ['portal', 'portal'], ['native', 'native'], ['flutter', 'flutter'],
-  ['strict', 'strict'],
+  ['strict', 'strict'], ['site', 'site'], ['pages-deploy', 'site'],
 ])
-const flags = [...jobFlags.values()].filter(Boolean)
+const flags = [...new Set(jobFlags.values())].filter(Boolean)
 const workflowPath = /^\.github\/workflows\/[^/]+\.ya?ml$/
 const laneSuites = {
   host: ['test-unit-sdk', 'test-unit-lab', 'test-unit-bank', 'test-unit-bank-offline', 'test-unit-resolver'],
@@ -42,6 +43,7 @@ export function selectJobs(paths, changedWorkloads) {
     if (id === 'dotnet') for (const lane of dotnetLanes) lanes.add(lane)
   }
   for (const file of paths) {
+    jobs.site ||= siteInput(file)
     if ((/\.md$/i.test(file) && !file.startsWith('docs/')) || file.startsWith('.github/workflows/') ||
         ['scripts/verify.mjs', 'scripts/ci-plan.mjs'].includes(file)) continue
     if (file === 'scripts/check-coverage-floors.mjs') {
@@ -141,7 +143,9 @@ export function planEvent(env, runGit = git, parseWorkflows = parseYAML) {
   try {
     const before = workflowJobs(baseline, runGit, parseWorkflows)
     const after = workflowJobs(checkout, runGit, parseWorkflows)
-    if (before.size !== after.size || [...before.keys()].some(id => !after.has(id)))
+    // New publication jobs own no application runners. Removals still fail wide.
+    if ([...after.keys()].some(id => !before.has(id) && jobFlags.get(id) !== 'site') ||
+        [...before.keys()].some(id => !after.has(id)))
       return fallback('workflow job IDs changed')
     const changed = [...after.keys()].filter(id => !isDeepStrictEqual(before.get(id), after.get(id)))
     return selectJobs(paths, changed)

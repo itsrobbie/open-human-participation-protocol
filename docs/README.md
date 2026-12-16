@@ -11,6 +11,8 @@ The Open Human Participation Protocol lets a service ask someone for input throu
 | Where it might be useful | [Finance](05-use-cases/01-financial-services.md) · [Commerce](05-use-cases/02-ecommerce.md) · [Healthcare](05-use-cases/03-healthcare.md) · [Enterprise](05-use-cases/04-enterprise.md) · [Home](05-use-cases/05-smart-home.md) |
 | How to try or build it | [Quick start](06-getting-started/01-quick-start.md) · [Requester](06-getting-started/02-integrate-requester.md) · [Resolver](06-getting-started/03-run-resolver.md) · [FAQ](06-getting-started/04-faq.md) · [Development](06-getting-started/05-development.md) |
 
+See the [roadmap](roadmap.md) for demonstrated milestones and open questions.
+
 ## Which document decides?
 
 Use the [specification index](04-specification/README.md) for the baseline exchange. Use [proposals](04-specification/05-proposals.md) to see what may change. Illustrations explain an idea. The reference code and its tests describe what this revision implements.

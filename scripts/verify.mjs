@@ -3,7 +3,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
-const fast = ['test-contracts', ...[
+import { siteInput } from '../site/inputs.mjs'
+
+const fast = ['test-contracts', 'test-unit-site', ...[
   'sdk','lab','bank-ui','bank','bank-offline','resolver','insurance',
   'cli','portal','node-sdk','pizza','marketplace',
 ].map(name => 'test-unit-' + name), 'flutter-test-unit', 'test-ios-strict-native-host']
@@ -80,6 +82,8 @@ export function plan(paths) {
   const selected = new Set()
   const unknown = []
   for (const file of paths) {
+    if (siteInput(file)) selected.add('test-unit-site')
+    if (file.startsWith('site/')) continue
     if (/^platform\/portal\/src\/.*\.test\.tsx?$/.test(file)) {
       selected.add('test-unit-portal')
       continue
@@ -149,7 +153,7 @@ export function run(selection, execute = invoke) {
   while (remaining.length) {
     const target = remaining.shift()
     const start = performance.now()
-    const goals = [target === 'test-unit-node-sdk' ? 'coverage-floors' : target]
+    const goals = target === 'test-unit-site' ? ['-C', 'site', target] : [target === 'test-unit-node-sdk' ? 'coverage-floors' : target]
     if (buildSdk && nodeApps.includes(target)) {
       goals.unshift('build-node-sdk')
       buildSdk = false

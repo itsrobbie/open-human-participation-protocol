@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { planEvent, selectJobs } from '../../scripts/ci-plan.mjs'
 
 const names = ({ jobs }) => Object.keys(jobs).filter(name => jobs[name])
-const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict']
+const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'site']
 
 test('the SDK, landing and CI policy union selects only its workload', () => {
   assert.deepEqual(names(selectJobs([
@@ -14,7 +14,7 @@ test('the SDK, landing and CI policy union selects only its workload', () => {
     '.github/workflows/playwright-e2e.yml',
     'scripts/ci-plan.mjs',
   ], [])), ['coverage', 'e2e', 'dotnet'])
-  assert.deepEqual(names(selectJobs(['platform/client-app/README.md', 'README.md'])), [])
+  assert.deepEqual(names(selectJobs(['platform/client-app/README.md', 'README.md'])), ['site'])
 })
 
 test('component tests and platform inputs keep their distinct owners', () => {
@@ -25,7 +25,7 @@ test('component tests and platform inputs keep their distinct owners', () => {
 })
 
 test('shared fixtures select each actual consumer', () => {
-  assert.deepEqual(names(selectJobs(['docs/04-specification/examples/device-attestation.json'])), ['coverage', 'dotnet'])
+  assert.deepEqual(names(selectJobs(['docs/04-specification/examples/device-attestation.json'])), ['coverage', 'dotnet', 'site'])
   assert.deepEqual(names(selectJobs([
     'demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/FrozenAppendix.json',
   ])), ['dotnet', 'native'])
@@ -146,4 +146,13 @@ test('empty or malformed verified comparison output keeps every workload', () =>
     assert.deepEqual(names(result), all)
     assert.deepEqual(result.dotnetLanes, ['host', 'storage', 'transport'])
   }
+})
+
+test('public site inputs rebuild Pages without selecting application runners', () => {
+  for (const file of ['site/assets/site.css', 'site/build.mjs', 'docs/roadmap.md',
+    'docs/04-specification/02-ceremonies.md', 'docs/06-getting-started/01-quick-start.md', 'LICENSE']) {
+    assert.deepEqual(names(selectJobs([file])), ['site'], file)
+  }
+  assert.deepEqual(names(selectJobs(['docs/05-use-cases/04-enterprise.md'])), [])
+  assert.deepEqual(names(selectJobs(['.github/workflows/playwright-e2e.yml'], ['site','pages-deploy'])), ['site'])
 })
