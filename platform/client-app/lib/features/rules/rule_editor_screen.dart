@@ -249,7 +249,7 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
               border: Border.all(color: AppColors.emerald.withValues(alpha: 0.2)),
             ),
             child: const Text(
-              'An automatic answer needs a matching app and option. Set up saved choices in Portal → Pending.',
+              'Automatic answers need a matching app and option. In Portal, open Pending to set up saved choices.',
               style: TextStyle(fontSize: 13, color: AppColors.slate600),
             ),
           ),
