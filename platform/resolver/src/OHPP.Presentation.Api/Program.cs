@@ -145,6 +145,11 @@ builder.Services.AddOhppProtocolValidation();
 // --- Services ---
 builder.Services.AddOhppAuthServices();
 builder.Services.AddOhppRegistrationServices();
+var deviceRequiredScopes = builder.Configuration.GetSection("Participation:DeviceRequired")
+    .Get<DeviceRequiredScope[]>() ?? [];
+if (deviceRequiredScopes.Any(scope => string.IsNullOrWhiteSpace(scope.AppId) || string.IsNullOrWhiteSpace(scope.Category)))
+    throw new InvalidOperationException("Participation:DeviceRequired entries need an exact AppId and Category.");
+builder.Services.AddSingleton<IReadOnlyList<DeviceRequiredScope>>(deviceRequiredScopes);
 builder.Services.AddOhppParticipationServices();
 builder.Services.AddOhppAttestationServices();
 

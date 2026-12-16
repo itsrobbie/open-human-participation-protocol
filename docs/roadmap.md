@@ -1,6 +1,6 @@
 # OHPP roadmap
 
-Our goal is for anyone to choose a participation app and use it across services, even when an AI agent does most of the work. Here’s what you can try, what we’ve demonstrated and what we still need to prove.
+Our goal is for anyone to choose a participation provider and compatible app, use them across services and decide when to answer personally, use a rule or delegate. Services check the signed reply and decide which methods and evidence they accept.
 
 ## An open way to ask for a decision
 
@@ -28,9 +28,23 @@ We changed the provider while keeping the client, then changed the client while 
 
 ## Knowing how a question was answered
 
-**Implemented and tested in components**
+**Checked in both SDKs**
 
-The reference Resolver can report a direct reply, apply a saved rule or pass a single choice to another person on the same provider. Both SDKs check the [signed method and its evidence](04-specification/01-message-schemas.md#resolution-methods). In a local check, both SDKs accepted signed examples of rule and delegate replies and rejected them when a direct reply was required. We still need to demonstrate those two methods across the full stack. Delegation between independent providers is also ahead.
+The reference Resolver can report a direct reply, apply a saved rule or pass a single choice to another person on the same provider. Both SDKs check the [signed method and its evidence](04-specification/01-message-schemas.md#resolution-methods). In a local check, both SDKs accepted signed examples of rule and delegate replies and rejected them when a direct reply was required. Delegation between independent providers is future work.
+
+## Control over how requests are answered
+
+**Demonstrated locally**
+
+In [one Marketplace session](06-getting-started/01-quick-start.md#try-participation-choices-with-marketplace), a browser test answered a purchase request directly and assigned another to a second user on the same provider. A saved rule confirmed the next purchase automatically. After the owner disabled the rule, the next purchase waited for a reply and the owner cancelled it. Portal history showed which method returned each answer.
+
+## Keeping selected decisions on your phone
+
+**Demonstrated on an iPhone**
+
+The reference provider can [reserve selected questions for an enrolled device](06-getting-started/03-run-resolver.md#participation-controls), even when a saved rule matches. Portal cannot answer or delegate those questions.
+
+In a separate synthetic Insurance run, the reference iPhone client used its local Face ID path. Insurance checked a direct device signature for the expected request before accepting the choice to request more information. The signed evidence identifies the enrolled key. It cannot tell Insurance which biometric was used or who answered.
 
 ## Stronger evidence for decisions that need it
 

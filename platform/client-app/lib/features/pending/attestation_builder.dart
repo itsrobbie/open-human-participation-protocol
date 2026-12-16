@@ -18,6 +18,11 @@ abstract class CryptoServiceInterface {
   Future<DevicePublicKey> ensurePublicKey();
 }
 
+/// Capability for signing with the existing iPhone key after local Face ID.
+abstract interface class FaceIdSigner implements CryptoServiceInterface {
+  Future<String> signWithFaceId(String payload);
+}
+
 /// A device's registrable public key: SPKI PEM plus its signature algorithm id.
 class DevicePublicKey {
   final String publicKeyPem;
@@ -65,6 +70,7 @@ class AttestationBuilder {
     required String deviceId,
     required AttestationDecision decision,
     required RequestType type,
+    bool requiresDevice = false,
   }) async {
     if (requestId.isEmpty) {
       throw AttestationValidationError('requestId is required');
@@ -90,7 +96,17 @@ class AttestationBuilder {
     // Sign the exact payload bytes
     final String signature;
     try {
-      signature = await cryptoService.sign(payload);
+      final signer = cryptoService;
+      if (requiresDevice) {
+        if (signer is! FaceIdSigner) {
+          throw CryptoSigningError(
+            'This request requires an enrolled iPhone with Face ID.',
+          );
+        }
+        signature = await signer.signWithFaceId(payload);
+      } else {
+        signature = await signer.sign(payload);
+      }
     } catch (e) {
       if (e is CryptoSigningError) rethrow;
       throw CryptoSigningError(e.toString());

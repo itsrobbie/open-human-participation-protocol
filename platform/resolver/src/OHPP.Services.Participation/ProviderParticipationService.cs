@@ -25,11 +25,36 @@ public sealed class ProviderParticipationService(
     IUserRepository users,
     ICounterSigningService signer,
     IClock clock,
-    IDeviceTokenRepository devices)
+    IDeviceTokenRepository devices,
+    IReadOnlyList<DeviceRequiredScope>? deviceRequiredScopes = null)
 {
+    public async Task<(bool Required, Device? EligibleDevice)> GetDeviceRequirementAsync(
+        Guid userId, string appId, string? category, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(category))
+            return (false, null);
+
+        var required = deviceRequiredScopes?.Any(scope => scope.AppId == appId && scope.Category == category) == true
+            || (await rules.GetByUserIdAsync(userId, cancellationToken)).Any(rule =>
+                rule.UserId == userId && rule.Enabled && rule.AuthLevel == ParticipationRule.RequiredDeviceAuthLevel
+                && rule.AppId == appId && !rule.AutoRespondEnabled
+                && rule.Conditions.Count == 1 && rule.Conditions.Any(condition =>
+                    condition.Field == "category" && condition.Operator == "equals" && condition.Value == category));
+        if (!required)
+            return (false, null);
+
+        var enrollments = await devices.GetActiveByUserIdAsync(userId, cancellationToken);
+        var eligible = enrollments.Where(device => device.UserId == userId && device.IsActive
+            && device.DeviceType == "ios" && device.KeyAlgorithm == "ES256"
+            && !string.IsNullOrWhiteSpace(device.PublicKey)).Take(2).ToArray();
+
+        // A scoped rule cannot silently choose between multiple enrollments.
+        return (true, eligible.Length == 1 ? eligible[0] : null);
+    }
+
     public async Task<bool> TryApplyRuleAsync(PendingRequest pending, CancellationToken cancellationToken = default)
     {
-        if (!IsLive(pending, clock.UtcNow) || pending.DelegatedToUserId is not null)
+        if (pending.RequiresDevice || !IsLive(pending, clock.UtcNow) || pending.DelegatedToUserId is not null)
             return false;
 
         var request = ReadSelect(pending);
@@ -62,6 +87,8 @@ public sealed class ProviderParticipationService(
         var pending = await requests.GetByIdAsync(requestId, cancellationToken);
         if (pending is null || pending.UserId != ownerId)
             return Error.NotFound("Request not found");
+        if (pending.RequiresDevice)
+            return Error.Forbidden("This request requires the enrolled device");
         if (!IsLive(pending, clock.UtcNow) || pending.DelegatedToUserId is not null)
             return Error.Conflict("The request is no longer available for delegation");
         if (ReadSelect(pending) is null)
@@ -89,6 +116,9 @@ public sealed class ProviderParticipationService(
     {
         if (actorId == pending.UserId || pending.DelegatedToUserId != actorId)
             return Error.NotFound("Request not found");
+
+        if (pending.RequiresDevice)
+            return Error.Forbidden("This request requires the enrolled device");
 
         var now = clock.UtcNow;
         if (!IsLive(pending, now))
@@ -164,6 +194,7 @@ public sealed class ProviderParticipationService(
         IReadOnlyList<ParticipationRule> rules, PendingRequest pending, ParticipationRequest request)
     {
         var relevant = rules.Where(rule => rule.Enabled && rule.UserId == pending.UserId
+            && rule.AuthLevel != ParticipationRule.RequiredDeviceAuthLevel
             && (rule.AppId is null || rule.AppId == pending.AppId));
 
         foreach (var priority in relevant.OrderBy(rule => rule.Priority).GroupBy(rule => rule.Priority))

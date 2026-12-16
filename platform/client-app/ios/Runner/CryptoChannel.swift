@@ -1,6 +1,7 @@
 import Flutter
 import Security
 import LocalAuthentication
+import UIKit
 
 /// Platform channel handler for cryptographic operations using iOS Secure Enclave.
 class CryptoChannel {
@@ -28,13 +29,17 @@ class CryptoChannel {
         switch call.method {
         case "generateKeyPair":
             generateKeyPair(result: result)
-        case "sign":
+        case "sign", "signWithFaceId":
             guard let args = call.arguments as? [String: Any],
                   let payload = args["payload"] as? String else {
                 result(FlutterError(code: "INVALID_ARGS", message: "Missing payload", details: nil))
                 return
             }
-            sign(payload: payload, result: result)
+            if call.method == "signWithFaceId" {
+                signWithFaceId(payload: payload, result: result)
+            } else {
+                sign(payload: payload, result: result)
+            }
         case "getStorageLevel":
             getStorageLevel(result: result)
         case "deleteKey":
@@ -137,6 +142,49 @@ class CryptoChannel {
             return
         }
 
+        sign(payload: payload, with: privateKey, result: result)
+    }
+
+    private func signWithFaceId(payload: String, result: @escaping FlutterResult) {
+        let context = LAContext()
+        let policy = LAPolicy.deviceOwnerAuthenticationWithBiometrics
+        context.localizedFallbackTitle = ""
+        guard UIDevice.current.userInterfaceIdiom == .phone,
+              context.canEvaluatePolicy(policy, error: nil),
+              context.biometryType == .faceID else {
+            result(FlutterError(code: "FACE_ID_UNAVAILABLE",
+                                message: "This request requires an enrolled iPhone with Face ID.",
+                                details: nil))
+            return
+        }
+
+        context.evaluatePolicy(policy, localizedReason: "Confirm your response with Face ID") { success, error in
+            DispatchQueue.main.async {
+                defer { context.invalidate() }
+                guard success else {
+                    let code = (error as? LAError)?.code
+                    let cancelled = code == .userCancel || code == .appCancel || code == .systemCancel
+                    result(FlutterError(code: cancelled ? "USER_CANCELLED" : "FACE_ID_UNAVAILABLE",
+                                        message: cancelled ? "Face ID cancelled." : "Face ID is unavailable.",
+                                        details: nil))
+                    return
+                }
+
+                // Use this authentication for the tagged key. If Keychain needs
+                // any additional authentication, fail without another prompt.
+                context.interactionNotAllowed = true
+                guard let privateKey = self.getPrivateKey(faceIdContext: context) else {
+                    result(FlutterError(code: "KEY_NOT_FOUND",
+                                        message: "The enrolled iPhone signing key is unavailable.",
+                                        details: nil))
+                    return
+                }
+                self.sign(payload: payload, with: privateKey, result: result)
+            }
+        }
+    }
+
+    private func sign(payload: String, with privateKey: SecKey, result: @escaping FlutterResult) {
         guard let payloadData = payload.data(using: .utf8) else {
             result(FlutterError(code: "INVALID_PAYLOAD", message: "Could not encode payload", details: nil))
             return
@@ -221,17 +269,26 @@ class CryptoChannel {
         return CryptoChannel.spkiPem(fromRawEcPoint: publicKeyData)
     }
 
-    private func getPrivateKey() -> SecKey? {
-        let query: [String: Any] = [
+    private func getPrivateKey(faceIdContext: LAContext? = nil) -> SecKey? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassKey,
             kSecAttrApplicationTag as String: CryptoChannel.keyTag,
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
             kSecReturnRef as String: true
         ]
 
+        if let faceIdContext {
+            // This app's only generator for the tagged enclave key uses
+            // .privateKeyUsage and .biometryCurrentSet. Exclude software keys
+            // created with the same tag by the ordinary fallback path.
+            query[kSecAttrTokenID as String] = kSecAttrTokenIDSecureEnclave
+            query[kSecAttrKeyClass as String] = kSecAttrKeyClassPrivate
+            query[kSecUseAuthenticationContext as String] = faceIdContext
+        }
+
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess else { return nil }
+        guard status == errSecSuccess, let item else { return nil }
         return (item as! SecKey)
     }
 

@@ -50,6 +50,17 @@ If you reuse an older Keycloak realm, check the `ohpp-order-agent` client in the
 
 Pizza checks the Resolver’s signature, the request ID, the reported method and the signed choice. A browser reply satisfies this example’s policy. It cannot prove who was at the keyboard. The agent can submit orders and check their status. Only Pizza decides when an answer is required.
 
+## Try participation choices with Marketplace
+
+Use the clean local stack above and a Portal account without an active keyed device. Keep this walkthrough to synthetic purchases. A saved answer matches an app, category and option key. Prices, descriptions and labels can change without changing the key. This rule sets no spending limit.
+
+1. Sign in to **Marketplace** and **Portal** using the local demo accounts. In Portal, open **Devices** and choose **Enable web approvals**. In Marketplace, open **Settings**, choose **Generate Connection Challenge** and copy the challenge URI. In Portal, paste it under **Connect an app** and choose **Connect app**. Wait for Marketplace to show **Connected**.
+2. In Marketplace, open **Organic Cotton T-Shirt Pack (3)** and choose **Buy Now**. Open the purchase request in Portal’s **Pending** inbox. Choose **Save a choice for next time**, select **Answer automatically**, and pick the offered **Confirm Purchase** option. Check the displayed app ID and category, acknowledge the scope and choose **Save choice**. Answer the current request separately.
+3. Buy the same item again. Check that Marketplace shows the purchase as confirmed without a reply from you. In **Pending**, open **Saved choices** and choose **Disable**. Buy the item again, then choose **Cancel** on the new pending request. You can re-enable or remove the rule in **Saved choices**.
+4. To delegate a fresh pending purchase, create a second Portal account in a separate browser session and enable web approvals there. Copy its Resolver user ID from **Pending**. On the owner’s purchase card, choose **Assign to a delegate instead**, enter that ID, review and confirm. The delegate answers from their own **Pending** inbox. Check the purchase status in Marketplace and look for the resolved request in the owner’s **History**.
+
+On an eligible single-select request with a category, **Require my enrolled device** is also available under **Save a choice for next time**. It applies to future requests with the exact app ID and category shown. Device-required requests stay unanswered if no eligible enrollment is available. Use **Saved choices** to review, disable, re-enable or remove the choice. Check **History** for the method used on each resolved request. See how the provider applies these controls in the [Resolver guide](03-run-resolver.md#participation-controls).
+
 ## Try one Flutter client with Pizza and Insurance
 
 The two services run independently. Keep one Flutter installation, one provider account and one enrollment across both registrations. Choose a simulator or the physical iPhone path below.

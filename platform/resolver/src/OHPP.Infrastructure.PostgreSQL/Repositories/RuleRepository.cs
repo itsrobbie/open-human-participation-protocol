@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using OHPP.Domain.Participation;
 
 namespace OHPP.Infrastructure.PostgreSQL.Repositories;
@@ -31,32 +32,34 @@ public sealed class RuleRepository : IRuleRepository
     public async Task<ParticipationRule> CreateAsync(ParticipationRule rule, CancellationToken cancellationToken = default)
     {
         _db.ParticipationRules.Add(rule);
-        await _db.SaveChangesAsync(cancellationToken);
-        return rule;
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            return rule;
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+               { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_participation_rules" })
+        {
+            // An overlapping retry may have committed after the initial rules read.
+            _db.ChangeTracker.Clear();
+            var winner = await GetByIdAsync(rule.Id, cancellationToken);
+            if (winner is null || winner.UserId != rule.UserId)
+                throw;
+            return winner;
+        }
     }
 
     public async Task UpdateAsync(ParticipationRule rule, CancellationToken cancellationToken = default)
     {
-        // Clear the change tracker to avoid conflicts
+        // Replace the conditions and rule in one commit. An intermediate
+        // enabled rule with no conditions would match every category.
         _db.ChangeTracker.Clear();
-
-        // Remove existing conditions directly
         var existingConditions = await _db.RuleConditions
             .Where(c => c.RuleId == rule.Id)
             .ToListAsync(cancellationToken);
         _db.RuleConditions.RemoveRange(existingConditions);
-        await _db.SaveChangesAsync(cancellationToken);
-
-        // Now update the rule itself (detached state, re-attach as modified)
-        _db.ChangeTracker.Clear();
-        _db.ParticipationRules.Attach(rule);
         _db.Entry(rule).State = EntityState.Modified;
-
-        // Add new conditions
-        foreach (var condition in rule.Conditions)
-        {
-            _db.RuleConditions.Add(condition);
-        }
+        _db.RuleConditions.AddRange(rule.Conditions);
 
         await _db.SaveChangesAsync(cancellationToken);
     }

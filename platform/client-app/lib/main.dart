@@ -317,8 +317,7 @@ Future<void> main() async {
             biometricService: BiometricService(provider: biometricProvider),
             attestationBuilder: AttestationBuilder(cryptoService: cryptoService),
             api: typedApi,
-            getDeviceId: () async =>
-                await deviceService.getDeviceId() ?? 'unregistered',
+            getDeviceId: deviceService.getDeviceId,
             getRules: () => [],
             analytics: analytics,
           ),

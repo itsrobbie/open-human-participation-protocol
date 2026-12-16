@@ -131,7 +131,17 @@ export function History() {
   )
 }
 
+const methodLabels = new Map([
+  ['AutoApproved', 'Automatic rule'],
+  ['Delegated', 'Delegated'],
+  ['WebApproval', 'Direct (browser)'],
+  ['Device', 'Direct (device)'],
+])
+
 function HistoryCard({ entry }: { entry: HistoryEntry }) {
+  const method = entry.status === 'Resolved' && entry.resolutionMethod
+    ? methodLabels.get(entry.resolutionMethod)
+    : undefined
   const statusColor = {
     Resolved: 'bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-200',
     Pending: 'bg-yellow-100 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-200',
@@ -146,6 +156,7 @@ function HistoryCard({ entry }: { entry: HistoryEntry }) {
         <p className="text-sm text-gray-500 dark:text-slate-400 mt-1">
           {entry.appName} ({entry.appId}) · {entry.type}
           {entry.category && ` · ${entry.category}`}
+          {method && <> · <span data-testid={`ohpp.history.method.${entry.requestId}`}>{method}</span></>}
         </p>
         <p className="text-xs text-gray-600 dark:text-slate-300 mt-1">
           {formatRelativeTime(entry.createdAt)}

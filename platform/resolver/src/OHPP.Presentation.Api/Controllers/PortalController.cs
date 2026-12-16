@@ -239,6 +239,8 @@ public sealed class PortalController : OhppControllerBase
                 actionSummary = p.ActionSummary,
                 description = payload?.Description,
                 rationale = payload?.Rationale,
+                category = payload?.Action?.Category,
+                requiresDevice = p.RequiresDevice,
                 type = p.Type.ToLowerInvariant(),
                 options = payload?.Options,
                 placeholder = payload?.Placeholder,
@@ -276,6 +278,9 @@ public sealed class PortalController : OhppControllerBase
         var pending = await _pendingRepo.GetByIdAsync(requestId);
         if (pending is null || (pending.UserId != UserId && pending.DelegatedToUserId != UserId))
             return NotFound();
+
+        if (pending.RequiresDevice)
+            return StatusCode(403, new { error = "This request requires the enrolled device" });
 
         if (pending.UserId != UserId)
         {
@@ -348,6 +353,7 @@ public sealed class PortalController : OhppControllerBase
     {
         "VALIDATION_ERROR" => BadRequest(new { error = error.Message }),
         "NOT_FOUND" => NotFound(),
+        "FORBIDDEN" => StatusCode(403, new { error = error.Message }),
         "CONFLICT" => Conflict(new { error = error.Message }),
         _ => StatusCode(503, new { error = "Could not create the participation attestation" })
     };

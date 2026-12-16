@@ -57,9 +57,22 @@ class CryptoService {
 
   /// Sign a payload with the device's private key.
   /// May trigger biometric prompt depending on key access control.
-  Future<String> sign(String payload) async {
+  Future<String> sign(String payload) => _sign('sign', payload);
+
+  Future<String> signWithFaceId(String payload) async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>('sign', {
+      return await _sign('signWithFaceId', payload);
+    } on MissingPluginException {
+      throw CryptoException(
+        code: 'FACE_ID_UNAVAILABLE',
+        message: 'This request requires an enrolled iPhone with Face ID.',
+      );
+    }
+  }
+
+  Future<String> _sign(String method, String payload) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(method, {
         'payload': payload,
       });
 

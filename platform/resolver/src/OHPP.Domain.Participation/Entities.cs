@@ -14,6 +14,9 @@ public sealed class PendingRequest
     public DateTimeOffset? ExpiresAt { get; set; }
     public DateTimeOffset? ResolvedAt { get; set; }
     public Guid? DelegatedToUserId { get; set; }
+    public bool RequiresDevice { get; init; }
+    public Guid? RequiredDeviceId { get; init; }
+    public string? RequiredDevicePublicKey { get; init; }
 }
 
 public sealed class DeviceParticipationRequest
@@ -28,6 +31,7 @@ public sealed class DeviceParticipationRequest
     public IReadOnlyList<DeviceRequestOption>? Options { get; init; }
     public DateTimeOffset? Expiry { get; init; }
     public DateTimeOffset ReceivedAt { get; init; }
+    public bool RequiresDevice { get; init; }
 }
 
 public sealed class DeviceRequestOption
@@ -60,6 +64,8 @@ public sealed class ParticipationRecord
 
 public sealed class ParticipationRule
 {
+    public const string RequiredDeviceAuthLevel = "requiredDevice";
+
     public Guid Id { get; set; }
     public Guid UserId { get; set; }
     public required string Name { get; set; }

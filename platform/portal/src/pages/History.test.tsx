@@ -85,6 +85,19 @@ describe('History', () => {
     expect(screen.getByText('Bank (bank.test) · Select · test')).toBeInTheDocument()
   })
 
+  it('shows how each resolved request was answered without guessing unknown methods', async () => {
+    const methods = ['AutoApproved', 'Delegated', 'WebApproval', 'Device', 'Unknown', null]
+    const items = methods.map((resolutionMethod, index) => ({ ...entry(String(index)), resolutionMethod }))
+    getHistory.mockResolvedValue({ items, totalCount: items.length, page: 1, pageSize: 20 })
+    renderHistory()
+
+    await screen.findByText('Action 0')
+    const badges = screen.getAllByTestId(/^ohpp\.history\.method\./)
+    expect(badges.map(badge => badge.textContent)).toEqual([
+      'Automatic rule', 'Delegated', 'Direct (browser)', 'Direct (device)',
+    ])
+  })
+
   it('History_PaginatesAndRefetchesTheSelectedPage', async () => {
     getHistory.mockImplementation(async (page) => ({
       items: [entry(page === 1 ? 'first' : 'second')],

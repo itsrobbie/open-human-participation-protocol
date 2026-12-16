@@ -18,11 +18,12 @@ public static class DeviceParticipationRequestMapper
             Summary = ReadString(action, "summary") ?? request.ActionSummary,
             Description = ReadString(action, "description"),
             Rationale = ReadString(root, "rationale"),
-            Category = ReadString(root, "category"),
+            Category = ReadString(action, "category"),
             Type = request.Type,
             Options = ReadOptions(root),
             Expiry = request.ExpiresAt,
-            ReceivedAt = request.CreatedAt
+            ReceivedAt = request.CreatedAt,
+            RequiresDevice = request.RequiresDevice
         };
     }
 

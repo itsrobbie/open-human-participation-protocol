@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,15 +12,18 @@ void main() {
     List<Map<String, dynamic>> rules = const [],
     ThemeData? theme,
     VoidCallback? onFabTap,
+    ValueChanged<Map<String, dynamic>>? onEditTap,
+    _TestRulesSource? source,
+    List<Map<String, dynamic>> cachedRules = const [],
   }) {
-    final notifier = _TestRulesNotifier(rules: rules);
+    final notifier = RulesNotifier(
+      dataSource: source ?? _TestRulesSource(fetch: () async => rules),
+    )..setRules(source == null ? rules : cachedRules);
     return ProviderScope(
-      overrides: [
-        rulesProvider.overrideWith((ref) => notifier),
-      ],
+      overrides: [rulesProvider.overrideWith((ref) => notifier)],
       child: MaterialApp(
         theme: theme ?? AppTheme.light(),
-        home: RulesScreen(onCreateTap: onFabTap),
+        home: RulesScreen(onCreateTap: onFabTap, onEditTap: onEditTap),
       ),
     );
   }
@@ -40,11 +45,15 @@ void main() {
   }
 
   group('RulesScreen', () {
-    testWidgets('Rules_WithRules_ShowsReorderableList', (tester) async {
-      await tester.pumpWidget(buildRules(rules: [
-        makeRule(id: 'r1', name: 'Low value', priority: 1),
-        makeRule(id: 'r2', name: 'High value', priority: 2),
-      ]));
+    testWidgets('Rules_WithRules_ShowsList', (tester) async {
+      await tester.pumpWidget(
+        buildRules(
+          rules: [
+            makeRule(id: 'r1', name: 'Low value', priority: 1),
+            makeRule(id: 'r2', name: 'High value', priority: 2),
+          ],
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('rule-card-0')), findsOneWidget);
@@ -61,29 +70,155 @@ void main() {
       expect(find.text('No rules yet'), findsOneWidget);
     });
 
-    testWidgets('Rules_ToggleEnabled_UpdatesRule', (tester) async {
-      await tester.pumpWidget(buildRules(rules: [makeRule(enabled: true)]));
+    testWidgets('Loads provider choices instead of showing cached rules', (
+      tester,
+    ) async {
+      final fetched = Completer<List<Map<String, dynamic>>>();
+      final source = _TestRulesSource(fetch: () => fetched.future);
+      final edited = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        buildRules(
+          cachedRules: [makeRule(name: 'Stale rule')],
+          source: source,
+          onEditTap: edited.add,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Stale rule'), findsNothing);
+      expect(find.byKey(const Key('rules-empty')), findsNothing);
+
+      final scopedRule = {
+        ...makeRule(appId: 'shop.example'),
+        'conditions': [
+          {'field': 'category', 'operator': 'equals', 'value': 'orders'},
+        ],
+      };
+      fetched.complete([
+        {
+          ...scopedRule,
+          'name': 'Saved auto-answer',
+          'authLevel': 'none',
+          'autoRespondEnabled': true,
+          'autoRespondOption': 'approve',
+          'enabled': false,
+        },
+        {
+          ...scopedRule,
+          'id': 'rule-2',
+          'name': 'Require this device',
+          'authLevel': 'requiredDevice',
+          'autoRespondEnabled': false,
+        },
+        {...makeRule(id: 'rule-3', name: 'Ordinary rule'), 'authLevel': 'none'},
+      ]);
       await tester.pumpAndSettle();
 
-      final toggle = find.byKey(const Key('rule-toggle-0'));
-      expect(toggle, findsOneWidget);
-
-      await tester.tap(toggle);
-      await tester.pumpAndSettle();
-
-      final sw = tester.widget<Switch>(toggle);
-      expect(sw.value, isFalse);
+      expect(
+        find.textContaining('Portal → Pending → Saved choices'),
+        findsWidgets,
+      );
+      expect(find.text('Stale rule'), findsNothing);
+      expect(find.byType(Switch), findsOneWidget);
+      expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+      expect(find.byType(Dismissible), findsOneWidget);
+      expect(find.byIcon(Icons.drag_handle), findsNothing);
+      await tester.tap(find.text('Saved auto-answer'));
+      await tester.tap(find.text('Require this device'));
+      expect(edited, isEmpty);
+      await tester.tap(find.text('Ordinary rule'));
+      expect(edited.single['id'], 'rule-3');
     });
 
-    testWidgets('Rules_SwipeDelete_ShowsConfirmation', (tester) async {
-      await tester.pumpWidget(buildRules(rules: [makeRule()]));
+    testWidgets('Failed fetch gives Portal guidance and can retry', (
+      tester,
+    ) async {
+      final failed = Completer<List<Map<String, dynamic>>>();
+      final source = _TestRulesSource(fetch: () => failed.future);
+      await tester.pumpWidget(
+        buildRules(
+          cachedRules: [makeRule(name: 'Stale rule')],
+          source: source,
+          onFabTap: () {},
+        ),
+      );
+      await tester.pump();
+      failed.future.ignore();
+      failed.completeError(StateError('unavailable'));
       await tester.pumpAndSettle();
 
-      // Tap delete button
+      expect(
+        find.textContaining('Portal → Pending → Saved choices'),
+        findsOneWidget,
+      );
+      expect(find.text('Stale rule'), findsNothing);
+      expect(find.byKey(const Key('rules-empty')), findsNothing);
+      expect(find.byType(FloatingActionButton), findsNothing);
+
+      source.fetch = () async => [];
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rules-empty')), findsOneWidget);
+    });
+
+    testWidgets(
+      'Toggles an ordinary rule through the notifier and rolls back on failure',
+      (tester) async {
+        final rule = {
+          ...makeRule(appId: 'shop.example'),
+          'authLevel': 'biometric',
+          'autoRespondEnabled': false,
+          'conditions': [
+            {'field': 'summary', 'operator': 'contains', 'value': 'order'},
+          ],
+        };
+        final source = _TestRulesSource(fetch: () async => [rule]);
+        await tester.pumpWidget(
+          buildRules(source: source, cachedRules: [rule]),
+        );
+        await tester.pumpAndSettle();
+
+        final toggle = find.byKey(const Key('rule-toggle-0'));
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+
+        expect(source.updatedId, rule['id']);
+        expect(source.updatedRule, {...rule, 'enabled': false});
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+
+        source.failUpdate = true;
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<Switch>(toggle).value, isFalse);
+        await tester.tap(find.text('Reload'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Switch>(toggle).value, isTrue);
+      },
+    );
+
+    testWidgets('Confirms deletion before showing an empty rules list', (
+      tester,
+    ) async {
+      final deleted = Completer<void>();
+      final source = _TestRulesSource(fetch: () async => [makeRule()])
+        ..delete = (_) => deleted.future;
+      await tester.pumpWidget(buildRules(source: source));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const Key('rule-delete-0')));
       await tester.pumpAndSettle();
-
       expect(find.byKey(const Key('rule-delete-confirm')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('ohpp.rules.dialog-delete')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const Key('rules-empty')), findsNothing);
+
+      deleted.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('rules-empty')), findsOneWidget);
     });
 
     testWidgets('Rules_FAB_NavigatesToEditor', (tester) async {
@@ -100,11 +235,20 @@ void main() {
 
   group('Golden tests - rules', () {
     testWidgets('rules_populated_light', (tester) async {
-      await tester.pumpWidget(buildRules(rules: [
-        makeRule(id: 'r1', name: 'Low value orders', priority: 1),
-        makeRule(id: 'r2', name: 'Internal transfers', priority: 2, enabled: false),
-        makeRule(id: 'r3', name: 'Document signing', priority: 3),
-      ]));
+      await tester.pumpWidget(
+        buildRules(
+          rules: [
+            makeRule(id: 'r1', name: 'Low value orders', priority: 1),
+            makeRule(
+              id: 'r2',
+              name: 'Internal transfers',
+              priority: 2,
+              enabled: false,
+            ),
+            makeRule(id: 'r3', name: 'Document signing', priority: 3),
+          ],
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -114,13 +258,15 @@ void main() {
     });
 
     testWidgets('rules_populated_dark', (tester) async {
-      await tester.pumpWidget(buildRules(
-        rules: [
-          makeRule(id: 'r1', name: 'Low value orders', priority: 1),
-          makeRule(id: 'r2', name: 'Internal transfers', priority: 2),
-        ],
-        theme: AppTheme.dark(),
-      ));
+      await tester.pumpWidget(
+        buildRules(
+          rules: [
+            makeRule(id: 'r1', name: 'Low value orders', priority: 1),
+            makeRule(id: 'r2', name: 'Internal transfers', priority: 2),
+          ],
+          theme: AppTheme.dark(),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -151,32 +297,33 @@ void main() {
   });
 }
 
-class _TestRulesNotifier extends RulesNotifier {
-  _TestRulesNotifier({List<Map<String, dynamic>> rules = const []})
-      : super(dataSource: _StaticRulesSource()) {
-    state = RulesState(rules: rules);
+class _TestRulesSource implements RulesDataSource {
+  _TestRulesSource({required this.fetch});
+
+  Future<List<Map<String, dynamic>>> Function() fetch;
+  String? updatedId;
+  Map<String, dynamic>? updatedRule;
+  bool failUpdate = false;
+  Future<void> Function(String)? delete;
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchRules() => fetch();
+
+  @override
+  Future<Map<String, dynamic>> createRule(Map<String, dynamic> data) async =>
+      data;
+
+  @override
+  Future<Map<String, dynamic>> updateRule(
+    String id,
+    Map<String, dynamic> data,
+  ) async {
+    updatedId = id;
+    updatedRule = data;
+    if (failUpdate) throw StateError('update failed');
+    return {...data, 'id': id};
   }
 
   @override
-  Future<void> fetch() async {}
-
-  @override
-  Future<bool> delete(String id) async {
-    state = state.copyWith(
-      rules: state.rules.where((r) => r['id'] != id).toList(),
-    );
-    return true;
-  }
-}
-
-class _StaticRulesSource implements RulesDataSource {
-  @override
-  Future<List<Map<String, dynamic>>> fetchRules() async => [];
-  @override
-  Future<Map<String, dynamic>> createRule(Map<String, dynamic> data) async => data;
-  @override
-  Future<Map<String, dynamic>> updateRule(String id, Map<String, dynamic> data) async =>
-      {...data, 'id': id};
-  @override
-  Future<void> deleteRule(String id) async {}
+  Future<void> deleteRule(String id) async => delete?.call(id);
 }

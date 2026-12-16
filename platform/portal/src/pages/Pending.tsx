@@ -4,6 +4,7 @@ import { ensureFreshToken } from '../auth/token'
 import { useToast } from '../components/Toast'
 import { ErrorState } from '../components/ErrorState'
 import { PendingSkeleton } from '../components/Skeleton'
+import { SaveChoiceForm, SavedChoices } from '../components/SavedChoices'
 import { formatRelativeTime, formatDateTime } from '../utils/time'
 import { EmptyState } from '../components/EmptyState'
 import { client } from '../api/client'
@@ -18,11 +19,14 @@ interface WebApprovalsStatus {
 interface RequestOption {
   key: string
   label: string
+  freeText?: boolean
 }
 
 interface PendingRequest {
   id: string
   appId: string
+  category?: string | null
+  requiresDevice?: boolean
   actionSummary: string
   description: string | null
   rationale: string | null
@@ -110,6 +114,21 @@ async function delegateRequest(requestId: string, delegateUserId: string): Promi
 // --- Page component ---
 
 export function Pending() {
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-2xl font-bold" data-testid="ohpp.pending.heading">Pending Requests</h1>
+        <a href="#saved-choices" className="text-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300">
+          Saved choices
+        </a>
+      </div>
+      <BrowserPending />
+      <SavedChoices />
+    </div>
+  )
+}
+
+function BrowserPending() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
 
@@ -177,25 +196,21 @@ export function Pending() {
 
   if (!status?.enabled) {
     return (
-      <div>
-        <h1 className="text-2xl font-bold mb-6" data-testid="ohpp.pending.heading">Pending Requests</h1>
-        <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg p-6" data-testid="ohpp.pending.disabled-notice">
-          <h2 className="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">Web approvals disabled</h2>
-          <p className="text-yellow-700 dark:text-yellow-300 text-sm">
-            You have a registered device with a key. Respond to requests from your device instead.
-          </p>
-          <p className="text-yellow-600 dark:text-yellow-400 text-xs mt-2">
-            Web responses are only available when no devices with keys are connected — this prevents
-            agents from responding through the browser.
-          </p>
-        </div>
+      <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg p-6" data-testid="ohpp.pending.disabled-notice">
+        <h2 className="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">Web approvals disabled</h2>
+        <p className="text-yellow-700 dark:text-yellow-300 text-sm">
+          You have a registered device with a key. Respond to requests from your device instead.
+        </p>
+        <p className="text-yellow-600 dark:text-yellow-400 text-xs mt-2">
+          Web responses are only available when no devices with keys are connected — this prevents
+          agents from responding through the browser.
+        </p>
       </div>
     )
   }
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold mb-4" data-testid="ohpp.pending.heading">Pending Requests</h1>
+    <>
       <p className="text-gray-600 dark:text-slate-400 text-sm mb-6">
         Respond to participation requests directly in the browser.
       </p>
@@ -236,7 +251,7 @@ export function Pending() {
           />
         ))}
       </div>
-    </div>
+    </>
   )
 }
 
@@ -262,9 +277,9 @@ function RequestCard({
   const isSingleSelect = request.type.toLowerCase() === 'select'
   const isDelegatedToMe = request.delegatedToMe === true
   const assignedTo = isDelegatedToMe ? null : request.delegatedTo
-  // Owner may assign only while the request is still theirs to answer and no
-  // delegate is set. Incoming (delegatedToMe) requests never offer chaining.
-  const canAssignDelegate = isSingleSelect && !assignedTo && !isDelegatedToMe
+  const requiresDevice = request.requiresDevice === true
+  const isOwnerSelect = !requiresDevice && isSingleSelect && !assignedTo && !isDelegatedToMe
+  const category = request.category
   return (
     <div
       data-testid={`ohpp.pending.card.${request.id}`}
@@ -327,8 +342,14 @@ function RequestCard({
         </p>
       )}
 
-      {/* Type-specific response UI. Once assigned, the owner no longer answers. */}
-      {assignedTo ? (
+      {requiresDevice ? (
+        <p
+          className="rounded-md bg-yellow-50 px-3 py-2 text-sm text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200"
+          data-testid={`ohpp.pending.requires-device.${request.id}`}
+        >
+          This request requires your enrolled device. No enrolled device is available to answer it.
+        </p>
+      ) : assignedTo ? (
         <p className="pt-3 border-t border-gray-100 dark:border-slate-700 text-sm text-gray-600 dark:text-slate-300">
           This request is with your delegate{request.expiresAt ? ' until it expires' : ''}. It
           will leave this list once they answer.
@@ -343,13 +364,22 @@ function RequestCard({
         </div>
       )}
 
-      {canAssignDelegate && (
+      {isOwnerSelect && (
         <DelegateAssignmentForm
           request={request}
           myUserId={myUserId}
           onDelegate={onDelegate}
           isDelegating={isDelegating}
           delegateError={delegateError}
+        />
+      )}
+      {isOwnerSelect && request.appId.trim() && category?.trim() && (
+        <SaveChoiceForm
+          key={JSON.stringify([request.appId, category])}
+          requestId={request.id}
+          appId={request.appId}
+          category={category}
+          options={request.options?.filter((option) => option.key?.trim() && !option.freeText) ?? []}
         />
       )}
     </div>

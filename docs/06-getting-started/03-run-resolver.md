@@ -132,7 +132,30 @@ The protocol does not define how a Resolver talks to its Client Apps. This is yo
 | WebSocket | Real-time, bidirectional | Requires persistent connection, battery cost |
 | Polling | Simple, works everywhere | Latency, battery cost, server load |
 
-The reference provider exposes a pending inbox and a server-sent events stream. These are provider interfaces.
+The reference provider sends requests through its device inbox and event stream. Both carry the request category and whether the provider requires the enrolled device. Portal has a separate **Pending** inbox for accounts eligible for browser approvals. An active keyed device blocks browser replies and assignment in this profile. **Saved choices** remains available for reviewing and managing existing choices.
+
+## Participation controls
+
+- **Automatic answers** apply to future single-select requests that match the saved app ID and category and still offer the chosen option. The Resolver evaluates enabled rules in priority order. An earlier matching rule can take precedence. A tie or an unsupported condition leaves the request for review.
+- **Manual delegation** assigns one pending single-select request to another user on the same Resolver. Both accounts must be eligible for browser approvals. The delegate gets the question and its options in their inbox. After assignment, only that delegate can answer. The Requester receives the signed delegated result with a nested answer.
+- **Required device** takes precedence over automatic rules. The reference provider requires the device when the authenticated app ID and exact category match either a configured scope or an enabled device choice. At intake, it binds the request to the eligible iOS enrollment and its key if exactly one is available. Browser replies and delegation are unavailable for that request. Rule edits and changes in enrollment cannot relax the requirement on a pending request. Without the required active enrollment, the request stays unanswered.
+
+Manage saved choices in **Portal → Pending → Saved choices**. This includes compatible rules you created with another client on the same provider. Disabling one choice leaves your other rules in place. Check for other matching rules if you want to answer every request yourself.
+
+When Portal saves a choice, it uses the pending request ID as the `Idempotency-Key` header on the provider’s `POST /api/rules` endpoint. Retrying the same save for that user, request and choice returns the existing rule while it remains unchanged. If you lose the response, check Saved choices before trying again. A different pending request can create another rule. This is a reference-provider API convention.
+
+On the reference iPhone client, a device-required request calls for Face ID before the enrolled key signs the chosen answer. Cancelling or being unable to use Face ID leaves it pending. Passcode fallback is unavailable on this path. This check belongs to the provider’s client. It adds no OHPP wire fields, and the signed evidence does not identify a biometric method.
+
+A provider can reserve an entire category without asking each person to save a choice. For example, the local Insurance demonstration uses these two Resolver environment settings together.
+
+```sh
+Participation__DeviceRequired__0__AppId=insurance-claims.demo.test
+Participation__DeviceRequired__0__Category=insurance-claim
+```
+
+The settings apply to new matching requests across that provider. Enroll the iPhone before sending the request. If the key changes or no single eligible key was available at intake, send a new request after resolving the enrollment issue. An old client may not recognise the provider's device requirement. Use the updated reference client for the local Face ID check.
+
+The Requester sets its own evidence policy. In its trusted HTTPS profile, Insurance uses the existing SDK to require verified direct device evidence for the expected request before accepting a decision. In the default local profile it verifies the attestation without requiring device proof. The requester check and the provider’s choice of local authentication are separate.
 
 ---
 

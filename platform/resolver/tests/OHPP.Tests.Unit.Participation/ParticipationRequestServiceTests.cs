@@ -89,6 +89,10 @@ public class ParticipationRequestServiceTests
     [InlineData("unknown", false)]
     [InlineData("nonmatching", true)]
     [InlineData("strongAuth", false)]
+    [InlineData("requiredDevice", false)]
+    [InlineData("requiredDifferentCategory", true)]
+    [InlineData("requiredDifferentApp", true)]
+    [InlineData("requiredDisabled", true)]
     [InlineData("scope", false)]
     [InlineData("invalidAnswer", false)]
     [InlineData("disabled", false)]
@@ -106,8 +110,12 @@ public class ParticipationRequestServiceTests
         {
             new RequestOption { Key = "yes", Label = "Yes" },
             new RequestOption { Key = "no", Label = "No" }
-        }, overrideDefaultOptions: true);
-        SetupDefaultDeserialiser(json);
+        }, overrideDefaultOptions: true, category: "selected");
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment",
+            Type = "Select", Category = "selected", Expiry = Now.AddMinutes(30)
+        });
         var rule = new ParticipationRule
         {
             Id = Guid.NewGuid(), UserId = _userId, Name = "Always choose yes",
@@ -128,6 +136,21 @@ public class ParticipationRequestServiceTests
                     Conditions = restriction == "strongAuth" ? new List<RuleCondition>() : new List<RuleCondition>
                     {
                         new() { Field = restriction == "unknown" ? "numericValue" : "type", Operator = "equals", Value = "text" }
+                    }
+                });
+                break;
+            case "requiredDevice":
+            case "requiredDifferentCategory":
+            case "requiredDifferentApp":
+            case "requiredDisabled":
+                ruleList.Add(new ParticipationRule
+                {
+                    Id = Guid.NewGuid(), UserId = _userId, Name = "Device requirement",
+                    Priority = 99, AppId = restriction == "requiredDifferentApp" ? "other.test" : AppId,
+                    AuthLevel = "requiredDevice", Enabled = restriction != "requiredDisabled",
+                    Conditions = new List<RuleCondition>
+                    {
+                        new() { Field = "category", Operator = "equals", Value = restriction == "requiredDifferentCategory" ? "other" : "selected" }
                     }
                 });
                 break;
@@ -660,6 +683,67 @@ public class ParticipationRequestServiceTests
         return (service, rules, signer);
     }
 
+    [Theory]
+    [InlineData("owned", true)]
+    [InlineData("missing", true)]
+    [InlineData("ambiguous", true)]
+    [InlineData("different-category", false)]
+    [InlineData("different-app", false)]
+    public async Task SubmitRequest_StoresConfiguredDeviceBindingBeforeDelivery(string scenario, bool required)
+    {
+        var rules = Substitute.For<IRuleRepository>();
+        var signer = Substitute.For<ICounterSigningService>();
+        var enrolled = new Device
+        {
+            Id = Guid.NewGuid(), UserId = _userId, Name = "Enrolled test device", DeviceType = "ios",
+            DeviceToken = "unit-test-token", IsActive = true, KeyAlgorithm = "ES256", PublicKey = "enrolled-public-key"
+        };
+        IReadOnlyList<Device> devices = scenario switch
+        {
+            "missing" => [],
+            "ambiguous" => [enrolled, new Device
+            {
+                Id = Guid.NewGuid(), UserId = _userId, Name = "Other test device", DeviceType = "ios",
+                DeviceToken = "other-unit-test-token", IsActive = true, KeyAlgorithm = "ES256", PublicKey = "other-public-key"
+            }],
+            _ => [enrolled]
+        };
+        _deviceTokenRepo.GetActiveByUserIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(devices);
+        var provider = new ProviderParticipationService(_pendingRequestRepo, rules, Substitute.For<IUserRepository>(),
+            signer, _clock, _deviceTokenRepo, [
+                new DeviceRequiredScope
+                {
+                    AppId = scenario == "different-app" ? "other.test" : AppId,
+                    Category = scenario == "different-category" ? "other" : "selected"
+                }
+            ]);
+        var service = new ParticipationRequestService(
+            _pendingRequestRepo, _deviceTokenRepo, _appRegistrationRepo,
+            _rateLimitStore, _notificationService, _notificationChannel,
+            _requestValidator, _requestDeserialiser, _clock, provider);
+        var json = SerialiseValidRequest(category: "selected");
+        SetupDeserialiserReturns(json, new DeserialisedRequest
+        {
+            Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment",
+            Type = "Select", Category = "selected", Expiry = Now.AddMinutes(30)
+        });
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(new[] { CreateWinningRule() });
+
+        var result = await service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        var saved = result.Value!;
+        Assert.True(result.IsSuccess);
+        Assert.Equal(required, saved.RequiresDevice);
+        Assert.Equal(scenario == "owned" ? enrolled.Id : null, saved.RequiredDeviceId);
+        Assert.Equal(scenario == "owned" ? enrolled.PublicKey : null, saved.RequiredDevicePublicKey);
+        await _pendingRequestRepo.Received(1).CreateAsync(Arg.Is<PendingRequest>(p =>
+            p.RequiresDevice == required && p.RequiredDeviceId == saved.RequiredDeviceId), Arg.Any<CancellationToken>());
+        var delivery = DeviceParticipationRequestMapper.Map(saved);
+        Assert.Equal(required, delivery.RequiresDevice);
+        Assert.Equal("selected", delivery.Category);
+        await signer.ReceivedWithAnyArgs(required ? 0 : 1).SignRuleAsync(default, default!, default, default!, default);
+    }
+
     private ParticipationRule CreateWinningRule() => new()
     {
         Id = Guid.NewGuid(), UserId = _userId, Name = "Always choose yes",
@@ -683,7 +767,8 @@ public class ParticipationRequestServiceTests
         string summary = "Approve payment",
         string? description = null,
         bool useDefaultExpiry = true,
-        bool overrideDefaultOptions = false)
+        bool overrideDefaultOptions = false,
+        string? category = null)
     {
         IReadOnlyList<RequestOption>? effectiveOptions;
         if (overrideDefaultOptions)
@@ -705,7 +790,7 @@ public class ParticipationRequestServiceTests
             Version = ProtocolConstants.Version,
             Requester = new RequesterInfo { AppId = AppId },
             Validation = new ValidationInfo { UserId = userId ?? _userId.ToString() },
-            Action = new ActionInfo { Summary = summary, Description = description },
+            Action = new ActionInfo { Summary = summary, Description = description, Category = category },
             Type = type,
             Options = effectiveOptions,
             Expiry = effectiveExpiry,
