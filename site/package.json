@@ -1,0 +1,9 @@
+{
+  "name": "ohpp-website",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "marked": "18.4.2",
+    "parse5": "8.0.0"
+  }
+}

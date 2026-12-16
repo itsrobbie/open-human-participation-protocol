@@ -31,6 +31,7 @@ jobs:
       native: ${{ steps.route.outputs.native }}
       flutter: ${{ steps.route.outputs.flutter }}
       strict: ${{ steps.route.outputs.strict }}
+      site: ${{ steps.route.outputs.site }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -331,3 +332,61 @@ jobs:
           path: platform/client-app/test/**/failures/*.png
           if-no-files-found: ignore
           retention-days: 3
+
+  site:
+    name: Build and check the OHPP website
+    needs: contracts
+    if: needs.contracts.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: make -C site test-unit-site
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: site/dist
+
+  pages-deploy:
+    name: Publish the OHPP website
+    needs: site
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: gh-pages
+      queue: max
+    steps:
+      # A late build or manual rerun must not replace a newer site.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for newer website inputs
+        id: current
+        run: |
+          git diff --no-renames --name-only -z "$GITHUB_SHA" HEAD |
+            node --input-type=module -e '
+              import { readFileSync, appendFileSync } from "node:fs"
+              import { siteInput } from "./site/inputs.mjs"
+              const files = readFileSync(0, "utf8").split("\0")
+              const newer = files.some(siteInput)
+              appendFileSync(process.env.GITHUB_OUTPUT, "publish=" + !newer + "\n")
+            '
+        shell: bash
+      - uses: actions/deploy-pages@v5
+        id: publish
+        if: steps.current.outputs.publish == 'true'

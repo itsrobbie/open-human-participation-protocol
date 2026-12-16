@@ -171,3 +171,16 @@ test('dependency caches are scoped to their inputs and shared saves originate on
   }
   assert.match(job(yaml, 'flutter'), /cache-to: .*github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'.*type=gha/)
 })
+
+test('only the main push can deploy the checked website artifact', () => {
+  const yaml = workflow('playwright-e2e')
+  const build = job(yaml, 'site')
+  const deploy = job(yaml, 'pages-deploy')
+  assert.match(build, /needs\.contracts\.outputs\.site/)
+  assert.match(build, /make -C site test-unit-site[^]*actions\/upload-pages-artifact@/)
+  assert.doesNotMatch(build, /pages: write|id-token: write/)
+  assert.match(deploy, /needs: site/)
+  assert.match(deploy, /group: gh-pages\s+queue: max/)
+  assert.match(deploy, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/)
+  assert.match(deploy, /actions\/deploy-pages@/)
+})

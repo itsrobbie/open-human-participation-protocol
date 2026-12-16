@@ -68,7 +68,7 @@ Requester                     Client App                    Resolver
 
 ## Participation
 
-The core protocol flow. Produces a signed attestation proving human participation.
+The Resolver signs a record of the answer and how it was obtained. What this establishes about human participation depends on the evidence the Requester verifies. A delegated or automated answer can also carry a valid signature.
 
 ### Sequence
 
