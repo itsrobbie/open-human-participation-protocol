@@ -230,6 +230,34 @@ public sealed class DeviceProofTests : IDisposable
         Assert.Null(envelope.DeviceAttestation);
     }
 
+    [Theory]
+    [InlineData("enrolled", true)]
+    [InlineData("no binding", false)]
+    [InlineData("other device", false)]
+    [InlineData("changed key", false)]
+    [InlineData("legacy projection", false)]
+    public async Task RequiredDevice_OnlyStructuredProofFromThePinnedEnrollmentResolves(string scenario, bool accepted)
+    {
+        var pinned = new PendingRequest
+        {
+            Id = _request.Id, UserId = _request.UserId, AppRegistrationId = _request.AppRegistrationId,
+            Status = _request.Status, Type = _request.Type, CreatedAt = _request.CreatedAt, ExpiresAt = _request.ExpiresAt,
+            AppId = _request.AppId, ActionSummary = _request.ActionSummary, RequestPayload = _request.RequestPayload,
+            RequiresDevice = true,
+            RequiredDeviceId = scenario switch { "no binding" => null, "other device" => Guid.NewGuid(), _ => _device.Id },
+            RequiredDevicePublicKey = scenario switch { "no binding" => null, "changed key" => "previous-key", _ => _device.PublicKey }
+        };
+        _requests.GetByIdAsync(_request.Id, Arg.Any<CancellationToken>()).Returns(pinned);
+        var json = scenario == "legacy projection"
+            ? """{"requestId":"opaque-legacy-id","decision":"a","method":"Direct"}"""
+            : CreatePayload().ToJsonString();
+
+        var result = await SubmitAsync(json);
+
+        Assert.Equal(accepted, result.IsSuccess);
+        await _requests.ReceivedWithAnyArgs(accepted ? 1 : 0).TryCompleteAsync(default!, default, default, default);
+    }
+
     private JsonObject CreatePayload() => new()
     {
         ["id"] = Guid.NewGuid().ToString(),

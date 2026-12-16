@@ -174,6 +174,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
               _buildHeader(),
               const SizedBox(height: 16),
               if (widget.alreadyResolved) _buildResolvedBanner(),
+              if (!widget.alreadyResolved && widget.request.requiresDevice)
+                const Text('Requires your enrolled iPhone with Face ID.'),
               if (widget.request.expiry != null) _buildExpiryIndicator(),
               if (widget.request.description != null) ...[
                 const SizedBox(height: 16),

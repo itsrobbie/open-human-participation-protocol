@@ -1,8 +1,10 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ohpp_client/core/api/typed_api_client.dart';
 import 'package:ohpp_client/core/auth/biometric_service.dart';
+import 'package:ohpp_client/core/crypto/real_crypto_service.dart';
 import 'package:ohpp_client/features/pending/attestation_builder.dart';
 import 'package:ohpp_client/features/pending/offline_queue_manager.dart';
 import 'package:ohpp_client/features/rules/rule_engine.dart';
@@ -15,6 +17,7 @@ import 'package:ohpp_client/shared/providers/attestation_service_provider.dart';
 /// should not send an expired request at all: it should stop before biometric
 /// and return a clear "expired" result. These tests pin that behavior.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late _RecordingBiometricProvider bio;
   late _RecordingDio dio;
   late AttestationService service;
@@ -73,6 +76,96 @@ void main() {
 
     expect(result.success, isTrue);
     expect(dio.postPaths, contains('/api/devices/me/attestations'));
+  });
+
+  group('provider-required device', () {
+    const channel = MethodChannel('dev.ohpp/crypto');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final protectedRequest = ParticipationRequest.fromJson({
+      'requestId': 'r1',
+      'appId': 'catalog.example',
+      'type': 'select',
+      'requiresDevice': true,
+    });
+    late List<String> methods;
+
+    void mockSigning({String? errorCode}) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        if (call.method == 'signWithFaceId' && errorCode != null) {
+          throw PlatformException(code: errorCode);
+        }
+        return {'signature': 'test-signature'};
+      });
+    }
+
+    setUp(() {
+      methods = [];
+      service = AttestationService(
+        ruleEngine: RuleEngine(),
+        biometricService: BiometricService(provider: bio),
+        attestationBuilder:
+            AttestationBuilder(cryptoService: RealCryptoService()),
+        api: TypedApiClient(dio: dio),
+        getDeviceId: () async => 'device-123',
+        getRules: () => throw StateError('Protected requests bypass local rules'),
+      );
+    });
+
+    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    test('signs once through Face ID before posting a direct response', () async {
+      mockSigning();
+
+      final result = await service.submit(protectedRequest, decision);
+
+      expect(result.success, isTrue);
+      expect(methods, ['signWithFaceId']);
+      expect(bio.authCalls, 0);
+      expect(dio.postPaths, ['/api/devices/me/attestations']);
+    });
+
+    for (final code in [
+      'USER_CANCELLED',
+      'FACE_ID_UNAVAILABLE',
+      'KEY_NOT_FOUND',
+    ]) {
+      test('$code stops without retry, fallback or submission', () async {
+        mockSigning(errorCode: code);
+
+        final result = await service.submit(protectedRequest, decision);
+
+        expect(result.success, isFalse);
+        expect(methods, ['signWithFaceId']);
+        expect(bio.authCalls, 0);
+        expect(dio.postPaths, isEmpty);
+      });
+    }
+
+    test('an unavailable native channel keeps the request pending', () async {
+      final result = await service.submit(protectedRequest, decision);
+
+      expect(result.success, isFalse);
+      expect(dio.postPaths, isEmpty);
+    });
+
+    test('an ordinary-only signer cannot sign a protected request', () async {
+      service = AttestationService(
+        ruleEngine: RuleEngine(),
+        biometricService: BiometricService(provider: bio),
+        attestationBuilder: AttestationBuilder(cryptoService: _FakeCrypto()),
+        api: TypedApiClient(dio: dio),
+        getDeviceId: () async => 'device-123',
+        getRules: () => const [],
+      );
+
+      final result = await service.submit(protectedRequest, decision);
+
+      expect(result.success, isFalse);
+      expect(bio.authCalls, 0);
+      expect(dio.postPaths, isEmpty);
+    });
   });
 
   // E1 (cross-system seam): when the device is offline, submit() must NOT fail

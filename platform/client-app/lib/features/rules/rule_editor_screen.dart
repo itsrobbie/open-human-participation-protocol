@@ -30,7 +30,7 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
     final rule = widget.existingRule;
     _nameController = TextEditingController(text: rule?['name'] as String? ?? '');
     _authLevel = rule?['authLevel'] as String? ?? 'biometric';
-    _autoRespond = rule?['autoRespond'] as bool? ?? false;
+    _autoRespond = rule?['autoRespondEnabled'] as bool? ?? false;
     _conditions = (rule?['conditions'] as List?)
             ?.map((c) => Map<String, dynamic>.from(c as Map))
             .toList() ??
@@ -51,10 +51,11 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
     setState(() => _nameError = null);
 
     widget.onSave({
-      if (widget.existingRule?['id'] != null) 'id': widget.existingRule!['id'],
+      // The provider replaces the rule on PUT. Keep fields this editor does not expose.
+      ...?widget.existingRule,
       'name': _nameController.text.trim(),
       'authLevel': _authLevel,
-      'autoRespond': _autoRespond,
+      'autoRespondEnabled': _autoRespond,
       'conditions': _conditions,
     });
   }
@@ -248,7 +249,7 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
               border: Border.all(color: AppColors.emerald.withValues(alpha: 0.2)),
             ),
             child: const Text(
-              'When this rule matches, the request will be automatically approved without user interaction.',
+              'An automatic answer needs a matching app and option. Set up saved choices in Portal → Pending.',
               style: TextStyle(fontSize: 13, color: AppColors.slate600),
             ),
           ),

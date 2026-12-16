@@ -1,4 +1,5 @@
 using FluentAssertions;
+using OHPP.Domain.Auth;
 using OHPP.Domain.Participation;
 using OHPP.Infrastructure.PostgreSQL.Repositories;
 
@@ -11,7 +12,8 @@ public sealed class PendingRequestRepositoryTests
         Guid? userId = null,
         Guid? appRegId = null,
         string status = "Pending",
-        DateTimeOffset? expiresAt = null)
+        DateTimeOffset? expiresAt = null,
+        Device? requiredDevice = null)
     {
         return new PendingRequest
         {
@@ -24,7 +26,10 @@ public sealed class PendingRequestRepositoryTests
             ActionSummary = "Approve transfer",
             Type = "select",
             CreatedAt = DateTimeOffset.UtcNow,
-            ExpiresAt = expiresAt
+            ExpiresAt = expiresAt,
+            RequiresDevice = requiredDevice is not null,
+            RequiredDeviceId = requiredDevice?.Id,
+            RequiredDevicePublicKey = requiredDevice?.PublicKey
         };
     }
 
@@ -230,6 +235,46 @@ public sealed class PendingRequestRepositoryTests
         ctx.ParticipationRecords.Should().ContainSingle(r => r.Id == completion.Id);
         (await sut.GetByIdAsync(request.Id))!.Status.Should().Be("Resolved");
         (await sut.GetDelegatedPendingAsync(delegateUserId, now)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RequiredDevice_CommitChecksCurrentEnrollmentAndKeepsGrantUnavailable()
+    {
+        using var ctx = TestDbContextFactory.Create();
+        var sut = new PendingRequestRepository(ctx);
+        var now = DateTimeOffset.UtcNow;
+        var device = new Device
+        {
+            Id = Guid.NewGuid(), UserId = Guid.NewGuid(), Name = "Test device", DeviceType = "ios",
+            DeviceToken = "test-device-token", IsActive = true, KeyAlgorithm = "ES256", PublicKey = "current-key"
+        };
+        ctx.Devices.Add(device);
+        var request = await sut.CreateAsync(CreateRequest(userId: device.UserId, expiresAt: now.AddMinutes(1),
+            requiredDevice: device));
+
+        var completion = new ParticipationRecord
+        {
+            Id = Guid.NewGuid(), RequestId = request.Id, UserId = request.UserId,
+            AppRegistrationId = request.AppRegistrationId, AppId = request.AppId, AppName = request.AppId,
+            ActionSummary = request.ActionSummary, Type = request.Type, Status = "Resolved",
+            CreatedAt = request.CreatedAt, ResolvedAt = now, ResolutionMethod = "Device", ResolvingDeviceId = device.Id
+        };
+        (await sut.TryDelegateAsync(request.Id, request.UserId, Guid.NewGuid(), now)).Should().BeFalse();
+
+        device.IsActive = false;
+        await ctx.SaveChangesAsync();
+        (await sut.TryCompleteAsync(completion, null, now)).Should().BeFalse();
+
+        device.IsActive = true;
+        device.PublicKey = "replacement-key";
+        await ctx.SaveChangesAsync();
+        (await sut.TryCompleteAsync(completion, null, now)).Should().BeFalse();
+        ctx.ParticipationRecords.Should().BeEmpty();
+
+        device.PublicKey = request.RequiredDevicePublicKey;
+        await ctx.SaveChangesAsync();
+        (await sut.TryCompleteAsync(completion, null, now)).Should().BeTrue();
+        ctx.ParticipationRecords.Should().ContainSingle();
     }
 
     [Fact]

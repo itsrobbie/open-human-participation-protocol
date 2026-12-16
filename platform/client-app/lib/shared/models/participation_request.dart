@@ -9,6 +9,7 @@ class ParticipationRequest {
   final String? description;
   final String? rationale;
   final String? category;
+  final bool requiresDevice;
   final RequestType type;
   final List<RequestOption>? options;
   final DateTime? expiry;
@@ -27,6 +28,7 @@ class ParticipationRequest {
     this.description,
     this.rationale,
     this.category,
+    this.requiresDevice = false,
     required this.type,
     this.options,
     this.expiry,
@@ -64,6 +66,7 @@ class ParticipationRequest {
       description: json['description'] as String?,
       rationale: json['rationale'] as String?,
       category: json['category'] as String?,
+      requiresDevice: json['requiresDevice'] as bool? ?? false,
       type: RequestType.fromString(json['type'] as String? ?? 'select'),
       options: (json['options'] as List<dynamic>?)
           ?.map((o) => RequestOption.fromJson(o as Map<String, dynamic>))
@@ -91,6 +94,7 @@ class ParticipationRequest {
       description: description,
       rationale: rationale,
       category: category,
+      requiresDevice: requiresDevice,
       type: type,
       options: options,
       expiry: expiry,

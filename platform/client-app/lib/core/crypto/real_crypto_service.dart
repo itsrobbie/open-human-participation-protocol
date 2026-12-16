@@ -9,7 +9,7 @@ import 'package:ohpp_client/features/pending/attestation_builder.dart';
 /// Unlike the previous AdaptiveCryptoService, this does NOT silently fall back
 /// to a software/dev signer. If the platform crypto is unavailable, signing
 /// fails loudly — a real build must never degrade the anti-agent guarantee.
-class RealCryptoService implements CryptoServiceInterface {
+class RealCryptoService implements FaceIdSigner {
   final CryptoService _platform;
 
   RealCryptoService({CryptoService? platform})
@@ -21,6 +21,19 @@ class RealCryptoService implements CryptoServiceInterface {
     // the existing key's public part when one already exists, or creates one.
     final pair = await _platform.generateKeyPair();
     return DevicePublicKey(publicKeyPem: pair.publicKey, algorithm: 'ES256');
+  }
+
+  @override
+  Future<String> signWithFaceId(String payload) async {
+    try {
+      return await _platform.signWithFaceId(payload);
+    } on BiometricCancelledException {
+      throw CryptoSigningError(
+        'Face ID cancelled. The request is still pending.',
+      );
+    } on CryptoException catch (e) {
+      throw CryptoSigningError(e.message);
+    }
   }
 
   @override

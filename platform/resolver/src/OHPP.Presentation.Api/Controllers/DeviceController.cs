@@ -111,6 +111,7 @@ public sealed class DeviceController : OhppControllerBase
             {
                 "CONFLICT" => Conflict(new { error = result.Error }),
                 "NOT_FOUND" => NotFound(new { error = result.Error }),
+                "FORBIDDEN" => StatusCode(403, new { error = result.Error }),
                 "UNAUTHORIZED" => Unauthorized(new { error = result.Error }),
                 _ => BadRequest(new { error = result.Error })
             };

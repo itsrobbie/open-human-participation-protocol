@@ -20,11 +20,10 @@ class SubmitResult {
   const SubmitResult({required this.success, this.error, this.queued = false});
 }
 
-/// Orchestrates the full attestation submission flow:
-/// 1. Evaluate rules to determine auth level
-/// 2. Biometric authenticate
-/// 3. Build and sign attestation
-/// 4. Submit to Resolver (or queue offline)
+/// Submits signed responses to the Resolver.
+///
+/// Ordinary requests authenticate according to local rules. Requests marked
+/// by the provider as device-required authenticate during Face ID signing.
 class AttestationService {
   final RuleEngine _ruleEngine;
   final BiometricService _biometricService;
@@ -32,7 +31,7 @@ class AttestationService {
   final TypedApiClient _api;
   final OfflineQueueManager? _offlineQueue;
   final AnalyticsSink _analytics;
-  final Future<String> Function() getDeviceId;
+  final Future<String?> Function() getDeviceId;
   final List<ParticipationRule> Function() getRules;
 
   AttestationService({
@@ -73,31 +72,36 @@ class AttestationService {
       );
     }
 
-    // 1. Evaluate rules for auth level
-    final ruleResult = _ruleEngine.evaluate(request, getRules());
-
-    // 2. Authenticate
-    final authResult = await _biometricService.authenticate(
-      level: ruleResult.authLevel,
-    );
-    if (authResult != AuthResult.success) {
-      return SubmitResult(
-        success: false,
-        error: authResult == AuthResult.cancelled
-            ? 'Authentication cancelled'
-            : 'Authentication failed',
+    if (!request.requiresDevice) {
+      final ruleResult = _ruleEngine.evaluate(request, getRules());
+      final authResult = await _biometricService.authenticate(
+        level: ruleResult.authLevel,
       );
+      if (authResult != AuthResult.success) {
+        return SubmitResult(
+          success: false,
+          error: authResult == AuthResult.cancelled
+              ? 'Authentication cancelled'
+              : 'Authentication failed',
+        );
+      }
     }
 
-    // 3. Build signed attestation
     final SignedAttestation signed;
     try {
       final deviceId = await getDeviceId();
+      if (request.requiresDevice && (deviceId == null || deviceId.isEmpty)) {
+        return const SubmitResult(
+          success: false,
+          error: 'This request requires an enrolled iPhone with Face ID.',
+        );
+      }
       signed = await _attestationBuilder.build(
         requestId: request.requestId,
-        deviceId: deviceId,
+        deviceId: deviceId ?? 'unregistered',
         decision: decision,
         type: request.type,
+        requiresDevice: request.requiresDevice,
       );
     } on AttestationValidationError catch (e) {
       return SubmitResult(success: false, error: e.message);
@@ -105,7 +109,6 @@ class AttestationService {
       return SubmitResult(success: false, error: 'Signing failed: ${e.message}');
     }
 
-    // 4. Submit to Resolver.
     // Analytics properties carry only the non-PII request type - never the
     // decision content (which can hold free-text / signature data).
     final baseProps = <String, Object>{

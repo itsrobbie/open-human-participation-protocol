@@ -349,6 +349,15 @@ namespace OHPP.Infrastructure.PostgreSQL.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("RequiredDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequiredDevicePublicKey")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("RequiresDevice")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset?>("ResolvedAt")
                         .HasColumnType("timestamp with time zone");
 

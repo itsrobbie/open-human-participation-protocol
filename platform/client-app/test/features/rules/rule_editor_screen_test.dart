@@ -57,6 +57,30 @@ void main() {
       expect(find.byKey(const Key('condition-editor-sheet')), findsOneWidget);
     });
 
+    testWidgets('Renaming a provider rule preserves its scope and answer', (tester) async {
+      final rule = {
+        'id': 'r1',
+        'name': 'Original',
+        'appId': 'example.test',
+        'authLevel': 'none',
+        'enabled': false,
+        'autoRespondEnabled': true,
+        'autoRespondOption': 'later',
+        'autoRespondValue': null,
+        'conditions': [
+          {'field': 'type', 'operator': 'equals', 'value': 'select'},
+        ],
+      };
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(buildEditor(
+        existingRule: rule,
+        onSave: (value) => saved = value,
+      ));
+      await tester.enterText(find.byKey(const Key('rule-name-field')), 'Renamed');
+      await tester.tap(find.byKey(const Key('rule-save-button')));
+      expect(saved, {...rule, 'name': 'Renamed'});
+    });
+
     testWidgets('RuleEditor_Save_MissingName_ShowsError', (tester) async {
       await tester.pumpWidget(buildEditor());
       await tester.pumpAndSettle();
@@ -131,7 +155,7 @@ void main() {
         'id': 'r1',
         'name': 'Low value orders',
         'authLevel': 'none',
-        'autoRespond': true,
+        'autoRespondEnabled': true,
         'conditions': [
           {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
           {'field': 'category', 'operator': 'equals', 'value': 'food'},

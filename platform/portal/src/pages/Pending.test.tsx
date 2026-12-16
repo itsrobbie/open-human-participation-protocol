@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ToastProvider } from '../components/Toast'
 import { client } from '../api/client'
+import type { components } from '../api/schema'
 import { Pending } from './Pending'
 
 vi.mock('../auth/token', () => ({ ensureFreshToken: vi.fn().mockResolvedValue('access-token') }))
@@ -63,11 +64,11 @@ function selectRequest(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function stubFetch(getPending: () => unknown[]) {
+function stubFetch(getPending: () => unknown[], enabled = true) {
   const submitted: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.endsWith('/status')) return new Response(JSON.stringify({ enabled: true, reason: null }))
+    if (url.endsWith('/status')) return new Response(JSON.stringify({ enabled, reason: null }))
     if (url.endsWith('/pending')) return new Response(JSON.stringify(getPending()))
     if (url.includes('/resolve')) {
       submitted.push(JSON.parse(String(init?.body)))
@@ -80,7 +81,7 @@ function stubFetch(getPending: () => unknown[]) {
 
 interface PostInit {
   params?: { path: { requestId: string } }
-  body?: { delegateUserId: string }
+  body?: { delegateUserId: string } | components['schemas']['CreateRuleRequest']
 }
 
 type PostResult = { data?: unknown; error?: unknown; response: Response }
@@ -116,10 +117,18 @@ function renderPending() {
   )
 }
 
+function stubRules(getRules: () => components['schemas']['RuleResponse'][] = () => []) {
+  return vi.spyOn(client, 'GET').mockImplementation(async () => ({
+    data: getRules(),
+    response: new Response(null, { status: 200 }),
+  }))
+}
+
 describe('Pending protocol controls', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+    stubRules()
   })
 
   it('Pending_SelectAndMultiselect_RenderAppOptionsAndSubmitTypedAnswers', async () => {
@@ -255,5 +264,161 @@ describe('Pending protocol controls', () => {
     await user.click(screen.getByTestId('ohpp.pending.own-id.copy'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(OWN_ID))
     expect(screen.getByTestId('ohpp.pending.own-id.copy')).toHaveTextContent(/Copied/)
+  })
+})
+
+describe('Pending saved choices', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const scope = {
+    appId: 'bank.test',
+    conditions: [{ field: 'category', operator: 'equals', value: 'Transfers' }],
+  }
+
+  it.each([
+    ['automatic', 'none', true, 'custom-key'],
+    ['requiredDevice', 'requiredDevice', false, null],
+  ] as const)('saves an acknowledged %s choice for the exact scope', async (mode, authLevel, autoRespondEnabled, autoRespondOption) => {
+    const submitted = stubFetch(() => [selectRequest({
+      category: 'Transfers',
+      options: [
+        { key: 'x'.repeat(256), label: 'Another option' },
+        { key: 'custom-key', label: 'Custom option' },
+        { key: 'other', label: 'Other', freeText: true },
+      ],
+    })])
+    let saved: components['schemas']['RuleResponse'][] = []
+    stubRules(() => saved)
+    const post = stubPost(async (_path, init) => {
+      saved = [{ ...init?.body, id: 'new-rule', enabled: true }]
+      return { data: saved[0], response: new Response(null, { status: 201 }) }
+    })
+    const user = userEvent.setup()
+    renderPending()
+
+    await user.click(await screen.findByTestId('ohpp.pending.choice.open.select-request'))
+    const form = within(screen.getByTestId('ohpp.pending.choice.form.select-request'))
+    expect(form.getByText('bank.test')).toBeVisible()
+    expect(form.getByText('Transfers')).toBeVisible()
+    const save = form.getByRole('button', { name: 'Save choice' })
+    expect(save).toBeDisabled()
+
+    await user.selectOptions(form.getByLabelText('For future requests'), mode)
+    if (autoRespondOption) {
+      const answer = form.getByLabelText('Answer option')
+      expect(within(answer).queryByRole('option', { name: 'Other' })).toBeNull()
+      await user.selectOptions(answer, 'x'.repeat(256))
+      expect(form.getByRole('alert')).toHaveTextContent('too long')
+      expect(form.getByRole('checkbox')).toBeDisabled()
+      await user.selectOptions(answer, autoRespondOption)
+      expect(form.getByText('custom-key')).toBeVisible()
+      expect(form.getByText(/even if the wording or details change/)).toBeVisible()
+    } else {
+      expect(form.getByText(/Without an enrolled device/)).toBeVisible()
+    }
+    expect(save).toBeDisabled()
+    await user.click(form.getByRole('checkbox'))
+    await user.click(save)
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/rules', {
+      headers: { 'Idempotency-Key': 'select-request' },
+      body: expect.objectContaining({
+        ...scope, authLevel, autoRespondEnabled, autoRespondOption, autoRespondValue: null, enabled: true,
+        name: autoRespondEnabled ? 'Auto-answer custom-key for bank.test / Transfers' : 'Require enrolled device',
+      }),
+    }))
+    expect(await screen.findByTestId('ohpp.pending.choice.rule.new-rule')).toBeVisible()
+    expect(submitted).toHaveLength(0)
+  })
+
+  it('keeps protected requests read-only and limits seeding to eligible owner selects', async () => {
+    stubFetch(() => [
+      selectRequest({ id: 'protected', category: 'Transfers', requiresDevice: true }),
+      selectRequest({ id: 'incoming', category: 'Transfers', delegatedToMe: true }),
+      selectRequest({ id: 'assigned', category: 'Transfers', delegatedTo: DELEGATE_ID }),
+      selectRequest({ id: 'multi', category: 'Transfers', type: 'multiselect' }),
+      selectRequest({ id: 'uncategorised' }),
+    ])
+    stubPostOk(() => {})
+    stubRules()
+    renderPending()
+
+    const notice = await screen.findByTestId('ohpp.pending.requires-device.protected')
+    expect(notice).toHaveTextContent(/requires your enrolled device/i)
+    const card = within(screen.getByTestId('ohpp.pending.card.protected'))
+    expect(card.queryByRole('button')).toBeNull()
+    expect(screen.queryAllByTestId(/^ohpp\.pending\.choice\.open\./)).toHaveLength(0)
+  })
+
+  it('manages scoped choices with web approvals disabled and preserves other rules', async () => {
+    stubFetch(() => [], false)
+    const choice = {
+      ...scope,
+      id: 'exact',
+      conditions: [{ id: 'condition-id', ...scope.conditions[0] }],
+      name: 'My saved choice',
+      enabled: true,
+      authLevel: 'requiredDevice',
+      autoRespondEnabled: false,
+      autoRespondOption: null,
+      autoRespondValue: null,
+    }
+    const unrelated = { ...choice, id: 'unrelated', authLevel: 'biometric' }
+    let rules = [choice, unrelated]
+    stubRules(() => rules)
+    const put = vi.spyOn(client, 'PUT').mockImplementation(async (_path, init) => {
+      const updated = { ...choice, enabled: init?.body?.enabled ?? true }
+      rules = [updated, unrelated]
+      return { data: updated, response: new Response(null, { status: 200 }) }
+    })
+    const remove = vi.spyOn(client, 'DELETE').mockImplementation(async () => {
+      rules = [unrelated]
+      return { response: new Response(null, { status: 204 }) }
+    })
+    const user = userEvent.setup()
+    renderPending()
+
+    expect(await screen.findByTestId('ohpp.pending.disabled-notice')).toBeVisible()
+    const card = within(await screen.findByTestId('ohpp.pending.choice.rule.exact'))
+    expect(card.getByText('bank.test')).toBeVisible()
+    expect(card.getByText('Transfers')).toBeVisible()
+    expect(screen.queryByTestId('ohpp.pending.choice.rule.unrelated')).toBeNull()
+    expect(fetch).not.toHaveBeenCalledWith('/api/web-approvals/pending', expect.anything())
+    await user.click(card.getByRole('button', { name: 'Disable' }))
+
+    expect(await card.findByText('Disabled')).toBeVisible()
+    const { id, ...fields } = choice
+    const savedFields = { ...fields, conditions: scope.conditions }
+    expect(put).toHaveBeenNthCalledWith(1, '/api/rules/{id}', {
+      params: { path: { id } },
+      body: { ...savedFields, enabled: false },
+    })
+    await user.click(card.getByRole('button', { name: 'Re-enable' }))
+    expect(await card.findByText('Enabled')).toBeVisible()
+    expect(put).toHaveBeenNthCalledWith(2, '/api/rules/{id}', {
+      params: { path: { id } },
+      body: savedFields,
+    })
+
+    await user.click(card.getByRole('button', { name: 'Remove' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove choice' }))
+    await waitFor(() => expect(screen.queryByTestId('ohpp.pending.choice.rule.exact')).toBeNull())
+    expect(remove).toHaveBeenCalledExactlyOnceWith('/api/rules/{id}', { params: { path: { id } } })
+  })
+
+  it('shows saved choices when there are no pending requests', async () => {
+    stubFetch(() => [])
+    stubPostOk(() => {})
+    stubRules(() => [{
+      ...scope, id: 'exact', name: 'Auto-answer', authLevel: 'none',
+      enabled: true, autoRespondEnabled: true, autoRespondOption: 'custom-key',
+    }])
+    renderPending()
+
+    expect(await screen.findByTestId('ohpp.pending.empty')).toBeVisible()
+    expect(await screen.findByTestId('ohpp.pending.choice.rule.exact')).toHaveTextContent('custom-key')
   })
 })

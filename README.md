@@ -2,7 +2,7 @@
 
 **A service can ask a person a question, even when an agent is doing the work.**
 
-An assistant can put together a pizza order. The shop still wants you to pick the toppings. Later, your insurer wants to know what to do with a claim. With the Open Human Participation Protocol (OHPP), you can answer both in the same compatible app. Each service receives a signed record of the answer and how it was obtained.
+An assistant can put together a pizza order. The shop still wants you to pick the toppings. Later, your insurer wants to know what to do with a claim. With the Open Human Participation Protocol (OHPP), you can answer both in the same compatible app. You can answer yourself or use automatic answers and delegation where your provider supports them. Each service receives a signed record of the answer and the method your provider reports.
 
 [Website](https://itsrobbie.github.io/open-human-participation-protocol/) · [Roadmap](docs/roadmap.md) · [Try a request](docs/06-getting-started/01-quick-start.md) · [Read the specification](docs/04-specification/README.md) · [Browse all documentation](docs/README.md)
 
@@ -40,7 +40,7 @@ The repository contains a **1.0 protocol specification under development** and a
 | Can I change provider or client? | The [local interoperability demo](demo/interop/README.md) changes one at a time, with explicit relinking. It uses two provider implementations, two clients and a single-choice question. |
 | What did the phone sign? | The [signed example](docs/04-specification/examples/device-attestation.json) illustrates the device evidence for a direct reply using synthetic keys. |
 
-The reference Resolver can report a [direct reply, an automatic rule or a delegated answer](docs/04-specification/01-message-schemas.md#resolution-methods). Delegation currently supports one handoff within a single Resolver. Both SDKs let a Requester require a verified direct reply for a specific request. Evidence from a device is a separate requirement.
+Use Portal’s [participation choices](docs/06-getting-started/01-quick-start.md#try-participation-choices-with-marketplace) to save an answer for future matching requests, require your enrolled device or assign an eligible request to another user on the same Resolver. Both SDKs let a Requester verify the [reported resolution method](docs/04-specification/01-message-schemas.md#resolution-methods) and require a direct reply for a specific request. A Requester can also require evidence from an enrolled device.
 
 The open interface connects Requesters to Resolvers. Each provider chooses how to communicate with its clients. Cross-provider federation and automatic account migration are outside these demonstrations.
 

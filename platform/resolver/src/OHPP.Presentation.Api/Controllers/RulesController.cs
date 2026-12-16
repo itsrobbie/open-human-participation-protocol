@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using OHPP.Domain.Auth;
 using OHPP.Domain.Participation;
@@ -32,17 +34,29 @@ public sealed class RulesController : OhppControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateRule([FromBody] CreateRuleRequest request)
     {
-        var validationError = ValidateRuleRequest(request.Name, request.AuthLevel, request.Conditions);
+        var validationError = ValidateRuleRequest(request.Name, request.AppId, request.AuthLevel, request.AutoRespondEnabled, request.AutoRespondOption, request.AutoRespondValue, request.Conditions);
         if (validationError is not null)
             return BadRequest(new { error = validationError });
 
         var now = _clock.UtcNow;
         var existingRules = await _ruleRepo.GetByUserIdAsync(UserId);
+        // Portal retries the same choice after a lost response. Scope its stable
+        // primary key to the owner, source request and exact choice.
+        var id = Guid.NewGuid();
+        if (Request.Headers.TryGetValue("Idempotency-Key", out var key) && !string.IsNullOrWhiteSpace(key))
+        {
+            var input = JsonSerializer.SerializeToUtf8Bytes(new { UserId, Key = key.ToString(), Choice = request });
+            id = new Guid(SHA256.HashData(input).AsSpan(0, 16));
+            var saved = existingRules.FirstOrDefault(r => r.Id == id);
+            if (saved is not null)
+                return CreationResult(saved);
+        }
+
         var nextPriority = existingRules.Count > 0 ? existingRules.Max(r => r.Priority) + 1 : 1;
 
         var rule = new ParticipationRule
         {
-            Id = Guid.NewGuid(),
+            Id = id,
             UserId = UserId,
             Name = request.Name,
             AppId = request.AppId,
@@ -63,8 +77,15 @@ public sealed class RulesController : OhppControllerBase
             }).ToList() ?? new List<RuleCondition>()
         };
 
-        await _ruleRepo.CreateAsync(rule);
-        return CreatedAtRoute("GetRules", null, MapToResponse(rule));
+        return CreationResult(await _ruleRepo.CreateAsync(rule));
+
+        IActionResult CreationResult(ParticipationRule saved)
+        {
+            if (saved.UpdatedAt != saved.CreatedAt || saved.Enabled != (request.Enabled ?? true))
+                return Conflict(new { error = "This choice has changed. Review saved choices." });
+
+            return CreatedAtRoute("GetRules", null, MapToResponse(saved));
+        }
     }
 
     [HttpPut("{id:guid}", Name = "UpdateRule")]
@@ -79,7 +100,7 @@ public sealed class RulesController : OhppControllerBase
         if (rule.UserId != UserId)
             return NotFound();
 
-        var validationError = ValidateRuleRequest(request.Name, request.AuthLevel, request.Conditions);
+        var validationError = ValidateRuleRequest(request.Name, request.AppId, request.AuthLevel, request.AutoRespondEnabled, request.AutoRespondOption, request.AutoRespondValue, request.Conditions);
         if (validationError is not null)
             return BadRequest(new { error = validationError });
 
@@ -141,7 +162,8 @@ public sealed class RulesController : OhppControllerBase
         return Ok(new { reordered = true });
     }
 
-    private static string? ValidateRuleRequest(string? name, string? authLevel, IReadOnlyList<ConditionDto>? conditions)
+    private static string? ValidateRuleRequest(string? name, string? appId, string? authLevel,
+        bool autoRespondEnabled, string? autoRespondOption, string? autoRespondValue, IReadOnlyList<ConditionDto>? conditions)
     {
         if (string.IsNullOrWhiteSpace(name))
             return "name is required";
@@ -149,9 +171,19 @@ public sealed class RulesController : OhppControllerBase
         if (string.IsNullOrWhiteSpace(authLevel))
             return "authLevel is required";
 
+        if (authLevel == ParticipationRule.RequiredDeviceAuthLevel)
+        {
+            return !string.IsNullOrWhiteSpace(appId)
+                && conditions is [{ Field: "category", Operator: "equals" } condition]
+                && !string.IsNullOrWhiteSpace(condition.Value)
+                && !autoRespondEnabled && autoRespondOption is null && autoRespondValue is null
+                ? null
+                : "A device-required rule needs an app, one exact category, and no automatic answer";
+        }
+
         var validAuthLevels = new[] { "none", "devicePasscode", "biometric" };
         if (!validAuthLevels.Contains(authLevel))
-            return $"authLevel must be one of: {string.Join(", ", validAuthLevels)}";
+            return $"authLevel must be one of: {string.Join(", ", validAuthLevels)}, {ParticipationRule.RequiredDeviceAuthLevel}";
 
         if (conditions is not null)
         {

@@ -2,8 +2,8 @@ export function homepage({ full, eyebrow, go, origin }) {
   const hero = `<div class="frame hero">
   <section>${eyebrow(full)}
     <h1>The open protocol<br>for <em>human<br>participation.</em></h1>
-    <p class="lead">AI agents can use websites and apps on your behalf. How can a service tell which decisions you made yourself?</p>
-    <p class="lead">OHPP gives them a common way to ask you directly and check a signed record of your answer.</p>
+    <p class="lead">AI agents can use websites and apps on your behalf. How can you still take part in the decisions that matter to you?</p>
+    <p class="lead">OHPP gives services a common way to ask and check a signed record of the answer and how it came back.</p>
     <div class="actions">${go('#why', 'Why OHPP exists', 'primary')}${go('roadmap.html', 'Explore the roadmap')}</div>
   </section>
   <img class="signal" src="assets/signal.svg" width="620" height="580" alt="">
@@ -12,7 +12,7 @@ export function homepage({ full, eyebrow, go, origin }) {
   const why = `<section id="why" class="night">
   <div class="frame block split">
     <div>${eyebrow('Why OHPP exists')}
-      <h2>Who’s at the <em>keyboard?</em></h2>
+      <h2>When does a service <em>need your answer?</em></h2>
       <p class="lead">For much of the web’s history, it was reasonable to assume that the person who signed in was also the person filling in the form and clicking the button.</p>
     </div>
     <div>
@@ -28,7 +28,7 @@ export function homepage({ full, eyebrow, go, origin }) {
   </div>
   <div>
     <p class="lead">We believe asking an agent to get something done will become a normal way to use the internet. We want to help build that future. You should be able to hand off a task and still have a say when it counts.</p>
-    <p class="lead">An open protocol is a set of rules anyone can build into their software. With OHPP, a service sends a question through a provider you choose. You answer in an app your provider supports.</p>
+    <p class="lead">An open protocol is a set of rules anyone can build into their software. With OHPP, a service sends a question through a provider you choose. Use a compatible app to answer yourself, or use rules and delegation where available.</p>
     <p class="lead">The provider signs a record of the answer and reports how it came back. Did you reply directly? Did someone you appointed respond? Did a rule you set handle it? A signature alone can’t tell whether you were there. The service checks the evidence and decides whether to continue.</p>
   </div>
 </section>`
@@ -38,7 +38,8 @@ export function homepage({ full, eyebrow, go, origin }) {
     ${eyebrow('Who benefits')}<h2>What changes <em>for you?</em></h2>
     <div class="benefits">
       <article><h3>People</h3>
-        <p>Choose where questions reach you and which decisions to keep in your own hands. An app with a decision history lets you look back at what you were asked and how each question was answered.</p>
+        <p>Choose where questions reach you and which to answer yourself. The reference Portal lets you save an automatic answer, require your enrolled device or delegate an eligible question.</p>
+        ${go('start.html#try-participation-choices-with-marketplace', 'Try participation choices')}
       </article>
       <article><h3>SaaS providers</h3>
         <p>Decide which steps can run automatically and when your service needs a direct answer. Set the evidence you’ll accept and pause the task if it falls short, even when an agent is operating the account.</p>

@@ -34,7 +34,7 @@ export
 help: ## Show the getting-started guide and common commands
 	@printf '\n'
 	@printf '  \033[1;38;5;99m▊▊\033[0m  \033[1mOpen Human Participation Protocol\033[0m — dev environment\n'
-	@printf '      The layer that proves a human really participated.\n'
+	@printf '      An open protocol for asking people to take part in decisions.\n'
 	@printf '\n'
 	@printf '  \033[1mGET STARTED (first time)\033[0m\n'
 	@printf '    \033[36m1.\033[0m make check        \033[2m# check you have Docker + the tools installed\033[0m\n'

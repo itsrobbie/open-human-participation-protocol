@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { render } from './render.mjs'
+import { homepage } from './home.mjs'
 
 test('source changes flow through without chapter-specific wording overrides', () => {
   const path = 'docs/04-specification/02-ceremonies.md'
@@ -24,4 +25,14 @@ test('linked headings keep a single, labelled link', () => {
   const { rendered } = render('docs/roadmap.md', '## [Guide](README.md)', 'abc1234')
   assert.equal(rendered.match(/<a /g)?.length, 1)
   assert.match(rendered, /id="guide"/)
+})
+
+test('the homepage links to the participation choices walkthrough', () => {
+  const html = homepage({
+    full: 'Open Human Participation Protocol',
+    eyebrow: (label) => label,
+    go: (href, label) => `<a href="${href}">${label}</a>`,
+    origin: '',
+  })
+  assert.match(html, /href="start\.html#try-participation-choices-with-marketplace"/)
 })

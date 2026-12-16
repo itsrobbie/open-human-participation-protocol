@@ -77,6 +77,10 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
             return Error.Conflict($"Request is in '{request.Status}' state and cannot be attested");
         }
 
+        if (request.RequiresDevice && (request.RequiredDeviceId != device.Id
+            || request.RequiredDevicePublicKey != device.PublicKey))
+            return Error.Forbidden("This request requires the enrolled device");
+
         var payloadResult = ParsePayload(attestationPayloadJson);
         if (payloadResult.IsFailure)
         {
@@ -102,6 +106,9 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
         }
         else
         {
+            if (request.RequiresDevice)
+                return Error.Forbidden("This request requires structured device evidence");
+
             if (!_signatureVerifier.Verify(attestationPayloadJson, deviceSignature, device.PublicKey))
             {
                 return Error.Unauthorized("Device signature verification failed");

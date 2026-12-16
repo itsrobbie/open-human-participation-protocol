@@ -101,10 +101,10 @@ public sealed class ParticipationRequestService : IParticipationRequestService
         if (await _rateLimitStore.IsRateLimitedAsync(rateLimitKey, MaxPendingRequestsPerUser, RateLimitWindow, cancellationToken))
             return Error.RateLimited("Participation request rate limit exceeded");
 
-        // Build and store PendingRequest (no device check — requests are stored regardless
-        // of whether the user has a device registered yet; they'll be delivered when one connects)
+        var (requiresDevice, eligibleDevice) = _providerParticipation is null
+            ? (false, null)
+            : await _providerParticipation.GetDeviceRequirementAsync(userId, appId, request.Category, cancellationToken);
 
-        // Build and store PendingRequest
         var pendingRequest = new PendingRequest
         {
             Id = requestedId ?? Guid.NewGuid(),
@@ -117,7 +117,10 @@ public sealed class ParticipationRequestService : IParticipationRequestService
             Type = request.Type,
             CreatedAt = _clock.UtcNow,
             ExpiresAt = request.Expiry,
-            ResolvedAt = null
+            ResolvedAt = null,
+            RequiresDevice = requiresDevice,
+            RequiredDeviceId = eligibleDevice?.Id,
+            RequiredDevicePublicKey = eligibleDevice?.PublicKey
         };
 
         try

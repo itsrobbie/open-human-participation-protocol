@@ -131,18 +131,23 @@ export class MarketplacePage implements RequesterDriver {
   }
 
   async initiateAction(): Promise<void> {
-    // Buy a sub-£100 product (cotton-tshirt, £24.99) -> raises ONE `confirm`
-    // select participation request. The buy navigates to /purchases/{id}
-    // (the detail page), which starts Pending.
+    await this.buyStandardProduct()
+    await expect(
+      this.page.getByTestId('status-badge-pending_confirmation'),
+    ).toBeVisible({ timeout: 15_000 })
+  }
+
+  async buyStandardProduct(): Promise<void> {
+    // A sub-£100 T-shirt purchase raises one select request.
     await this.page.goto(`${MARKETPLACE_URL}/products/cotton-tshirt`)
     const buy = this.page.getByTestId('buy-button')
     await expect(buy).toBeEnabled({ timeout: 10_000 })
     await buy.click()
-    // Lands on the purchase detail page, Pending.
     await this.page.waitForURL(/\/purchases\//, { timeout: 15_000 })
-    await expect(
-      this.page.getByTestId('status-badge-pending_confirmation'),
-    ).toBeVisible({ timeout: 15_000 })
+  }
+
+  async assertCancelledState(): Promise<void> {
+    await expect(this.page.getByTestId('status-badge-cancelled')).toBeVisible({ timeout: 30_000 })
   }
 
   async assertDoneState(): Promise<void> {

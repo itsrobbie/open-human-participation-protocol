@@ -43,7 +43,7 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
         Guid delegateUserId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         return await _db.PendingRequests.AsNoTracking()
-            .Where(r => r.DelegatedToUserId == delegateUserId && r.Status == "Pending"
+            .Where(r => !r.RequiresDevice && r.DelegatedToUserId == delegateUserId && r.Status == "Pending"
                 && (r.ExpiresAt == null || r.ExpiresAt > now))
             .ToListAsync(cancellationToken);
     }
@@ -52,7 +52,8 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
         CancellationToken cancellationToken = default)
     {
         var pending = _db.PendingRequests.Where(r => r.Id == requestId && r.UserId == ownerId
-            && r.DelegatedToUserId == null && r.Status == "Pending" && (r.ExpiresAt == null || r.ExpiresAt > now));
+            && !r.RequiresDevice && r.DelegatedToUserId == null && r.Status == "Pending"
+            && (r.ExpiresAt == null || r.ExpiresAt > now));
 
         if (IsInMemory)
         {
@@ -78,6 +79,17 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
         pending = record.Status == "Expired"
             ? pending.Where(r => r.ExpiresAt != null && r.ExpiresAt <= now)
             : pending.Where(r => r.ExpiresAt == null || r.ExpiresAt > now);
+
+        if (record.Status == "Resolved")
+        {
+            pending = record is { ResolutionMethod: "Device", ResolvingDeviceId: { } deviceId }
+                ? pending.Where(r => !r.RequiresDevice || (r.RequiredDeviceId == deviceId
+                    && r.RequiredDevicePublicKey != null && _db.Devices.Any(device =>
+                        device.Id == deviceId && device.UserId == r.UserId && device.IsActive
+                        && device.DeviceType == "ios" && device.KeyAlgorithm == "ES256"
+                        && device.PublicKey == r.RequiredDevicePublicKey)))
+                : pending.Where(r => !r.RequiresDevice);
+        }
 
         if (IsInMemory)
         {
@@ -130,7 +142,7 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
     public async Task UpdateStatusAsync(Guid id, string status, DateTimeOffset? resolvedAt, CancellationToken cancellationToken = default)
     {
         var request = await _db.PendingRequests.FindAsync(new object[] { id }, cancellationToken);
-        if (request is not null)
+        if (request is not null && (status != "Resolved" || !request.RequiresDevice))
         {
             request.Status = status;
             request.ResolvedAt = resolvedAt;
@@ -148,7 +160,7 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
         var candidates = _db.PendingRequests.Where(request => request.Id == id && request.Status == expectedStatus);
         // Direct device resolution can race with a browser delegation. The grant reserves the decision.
         if (status == "Resolved")
-            candidates = candidates.Where(request => request.DelegatedToUserId == null);
+            candidates = candidates.Where(request => !request.RequiresDevice && request.DelegatedToUserId == null);
 
         if (IsInMemory)
         {
