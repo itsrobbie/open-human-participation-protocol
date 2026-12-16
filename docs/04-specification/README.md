@@ -16,6 +16,10 @@ These four chapters define the public exchange between a Requester and a Resolve
 
 The client connection, device enrollment and local confirmation mechanism belong to the provider. The Requester owns the consequences of the answer. An option called `confirm` has no special meaning to OHPP.
 
+## Check an implementation
+
+[Run the conformance suite](06-conformance.md) with the [five signed exchanges](examples/conformance.json) or your own test data. The [JSON Schema](schemas/ohpp-1.0.schema.json) covers message structure. The [compatibility matrix](06-conformance.md#compatibility-matrix) shows which combinations have been exercised.
+
 ## Read the examples correctly
 
 The message tables and field rules define the shape of the data. Some JSON blocks show type descriptions such as `"string (UUID v4)"`. Those blocks are templates. The [Requester walkthrough](../06-getting-started/02-integrate-requester.md) uses concrete sample values. Generate fresh identifiers and times for a live exchange.

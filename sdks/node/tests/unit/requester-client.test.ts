@@ -39,7 +39,7 @@ function makeCredentials(): RegistrationCredentials {
   };
 }
 
-const metadataJson = JSON.stringify({
+const metadata = {
   name: 'Test Resolver',
   protocolVersion: { min: '1.0', max: '1.0' },
   endpoints: {
@@ -47,7 +47,9 @@ const metadataJson = JSON.stringify({
     participate_status: 'http://localhost:5050/api/participate/{requestId}/status',
     keys: 'http://localhost:5050/.well-known/jwks',
   },
-});
+};
+const metadataJson = JSON.stringify(metadata);
+let advertisedMetadataJson = metadataJson;
 
 const queuedResponses: Array<{ status: number; body: string }> = [];
 let jwksBodyForTest = '';
@@ -62,7 +64,7 @@ const mockFetch = vi.fn(async (url: string, init?: { method?: string; body?: str
         queuedResponses.shift();
         return { ok: false, status: 0, text: () => Promise.resolve('Network error') };
       }
-      return { ok: true, status: 200, text: () => Promise.resolve(metadataJson) };
+      return { ok: true, status: 200, text: () => Promise.resolve(advertisedMetadataJson) };
     }
     if (url.includes('jwks')) {
       // Order-based tests queue the JWKS body explicitly; drain it when present.
@@ -178,6 +180,7 @@ describe('OhppRequesterClient', () => {
     capturedUrls.length = 0;
     capturedBodies.length = 0;
     jwksBodyForTest = '';
+    advertisedMetadataJson = metadataJson;
     store = new InMemoryCredentialStore();
     client = new OhppRequesterClient({ ...makeOptions(), credentialStore: store });
   });
@@ -215,6 +218,46 @@ describe('OhppRequesterClient', () => {
       expect(sentBody.type).toBe('select');
       expect(typeof sentBody.createdAt).toBe('string');
       expect(result.requestId).toBe(sentBody.id);
+    });
+
+    it.each([
+      { version: '1.10', min: '1.2', max: '1.10' },
+      { version: '1.12', min: '1.12', max: '1.2147483647' },
+    ])('sends configured protocol version $version within $min–$max', async ({ version, min, max }) => {
+      await store.store(makeCredentials());
+      client = new OhppRequesterClient({ ...client.config, protocolVersion: version });
+      advertisedMetadataJson = JSON.stringify({ ...metadata, protocolVersion: { min, max } });
+      mockFetchResponses({ status: 200, body: JSON.stringify({ requestId: '__echo__' }) });
+
+      const result = await client.sendRequest({ userId: 'user-1', type: 'text', action: { summary: 'Choose a label' } });
+
+      expect(result.success).toBe(true);
+      expect(JSON.parse(capturedBodies[0]!.body)).toMatchObject({ version });
+    });
+
+    it.each([
+      { version: undefined, range: { min: '1.1', max: '1.5' }, reason: 'default below minimum' },
+      { version: '1.10', range: { min: '1.0', max: '1.9' }, reason: 'selected minor above maximum' },
+      { version: '1.01', range: { min: '1.0', max: '1.9' }, reason: 'leading zero in selected minor' },
+      { version: '1.1.0', range: { min: '1.0', max: '1.9' }, reason: 'patch number in selected version' },
+      { version: '2.0', range: { min: '2.0', max: '2.0' }, reason: 'unsupported selected major' },
+      { version: '1.5', range: { min: '1.0', max: '1.2147483648' }, reason: 'advertised minor exceeds int32' },
+      { version: '1.5', range: { min: '1.-1', max: '1.9' }, reason: 'negative advertised minor' },
+      { version: '1.5', range: { min: '1.9', max: '1.1' }, reason: 'reversed range' },
+      { version: '1.5', range: { min: '1.0', max: '2.0' }, reason: 'mixed major range' },
+      { version: '1.5', range: { min: '1.0', max: 1.9 }, reason: 'numeric advertised version' },
+      { version: '1.5', range: undefined, reason: 'missing range' },
+    ])('rejects protocol version before posting for $reason', async ({ version, range }) => {
+      await store.store(makeCredentials());
+      client = new OhppRequesterClient({ ...client.config, protocolVersion: version });
+      advertisedMetadataJson = JSON.stringify({ ...metadata, protocolVersion: range });
+      mockFetchResponses({ status: 200, body: JSON.stringify({ requestId: '__echo__' }) });
+
+      const result = await client.sendRequest({ userId: 'user-1', type: 'text', action: { summary: 'Choose a label' } });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/version/i);
+      expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     });
 
     it('sendRequest_returnedDifferentRequestId_returnsFailure', async () => {
@@ -354,16 +397,29 @@ describe('OhppRequesterClient', () => {
   });
 
   describe('getStatus', () => {
-    it('getStatus_pendingRequest_returnsPendingStatus', async () => {
+    it('returns only the status for a non-resolved poll with unverified result fields', async () => {
       await store.store(makeCredentials());
-      mockFetchResponses(
-        { status: 200, body: metadataJson },
-        { status: 200, body: JSON.stringify({ status: 'pending' }) },
-      );
+      mockFetchResponses({
+        status: 200,
+        body: JSON.stringify({
+          status: 'pending',
+          attestation: makeSignedEnvelope(),
+          selectedOption: 'blue',
+          selectedOptions: ['blue'],
+          value: 'blue',
+        }),
+      });
 
       const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1');
-      expect(result.success).toBe(true);
-      expect(result.status).toBe('pending');
+      expect(result).toStrictEqual({ success: true, status: 'pending' });
+    });
+
+    it('rejects an unknown status', async () => {
+      await store.store(makeCredentials());
+      mockFetchResponses({ status: 200, body: JSON.stringify({ status: 'unknown' }) });
+
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1');
+      expectNoActionableFields(result);
     });
 
     it('getStatus_resolvedValidSignedEnvelope_returnsDecisionFromAttestation', async () => {
@@ -732,6 +788,37 @@ describe('OhppRequesterClient', () => {
 
       const result = await client.cancelRequest('11111111-1111-4111-8111-111111111111', 'user-1');
       expect(result.success).toBe(true);
+    });
+
+    it('replaces only the final status path segment when cancelling', async () => {
+      await store.store(makeCredentials());
+      advertisedMetadataJson = JSON.stringify({
+        ...metadata,
+        endpoints: {
+          ...metadata.endpoints,
+          participate_status: 'https://resolver.example/api/status/{requestId}/status?view=/status',
+        },
+      });
+      mockFetchResponses({ status: 200, body: '' });
+
+      const result = await client.cancelRequest('11111111-1111-4111-8111-111111111111', 'user-1');
+
+      expect(result.success).toBe(true);
+      expect(capturedUrls.at(-1)).toBe('http://localhost:5050/api/status/11111111-1111-4111-8111-111111111111/cancel?view=/status');
+    });
+
+    it('declines cancellation when the template has no final status path segment', async () => {
+      await store.store(makeCredentials());
+      advertisedMetadataJson = JSON.stringify({
+        ...metadata,
+        endpoints: { ...metadata.endpoints, participate_status: '/api/status/{requestId}?view=/status' },
+      });
+      mockFetchResponses({ status: 200, body: '' });
+
+      const result = await client.cancelRequest('11111111-1111-4111-8111-111111111111', 'user-1');
+
+      expect(result.success).toBe(false);
+      expect(mockFetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     });
 
     it('cancelRequest_alreadyResolved_returnsError', async () => {

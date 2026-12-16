@@ -1,4 +1,4 @@
-// Independent alternate resolver (select-only interop fixture). Published docs
+// Independent alternate resolver (interop fixture). Published docs
 // only; Node built-ins; in memory.
 import https from 'node:https'
 import fs from 'node:fs'
@@ -54,15 +54,32 @@ const verifyWith = (key, bytes, sig) => {
   }
 }
 const freshToken = () => crypto.randomBytes(32).toString('base64url')
+// Resolver signatures cover compact model-order JSON. The raw device payload
+// is signed separately and must never be canonicalised.
+const canonicalBytes = (value) => Buffer.from(JSON.stringify(value).replace(
+  /[\uD800-\uDFFF]/g, (unit) => '\\u' + unit.charCodeAt(0).toString(16).toUpperCase(),
+))
+const version = '1.0'
+const decisionFields = { select: 'selectedOption', multiselect: 'selectedOptions', text: 'value' }
+const offered = (request, answer) => request.options.some((option) => option.key === answer)
+function validAnswer(request, answer) {
+  if (request.type === 'select') return offered(request, answer)
+  if (request.type === 'text') return typeof answer === 'string'
+  return Array.isArray(answer) && answer.length > 0 &&
+    new Set(answer).size === answer.length && answer.every((key) => offered(request, key))
+}
 
 export function createAlternate(
-  { origin, requesterId, requesterOrigin, username, password },
+  { origin, requesterId, requesterOrigin, username, password, participationChoice },
   request = fetch,
 ) {
   if (!origin || !requesterId || !requesterOrigin || !username || !password)
     throw new Error('origin, requesterId, requesterOrigin, username and password are required')
   if (new URL(origin).protocol !== 'https:') throw new Error('origin must be HTTPS')
   resolveCallback(requesterOrigin, '/') // validates HTTPS origin
+  const delegate = participationChoice?.delegate
+  if (delegate && (!delegate.username || !delegate.password || delegate.username === username))
+    throw new Error('participationChoice requires separate delegate credentials')
   const { publicKey, privateKey: resolverPriv } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const raw = publicKey.export({ format: 'jwk' })
   const resolverJwk = {
@@ -75,7 +92,10 @@ export function createAlternate(
     y: raw.y,
   }
   const userId = crypto.randomUUID(),
-    sessionToken = freshToken()
+    sessionToken = freshToken(),
+    delegateId = delegate && crypto.randomUUID(),
+    delegateToken = delegate && freshToken()
+  let rule
   const registrations = new Map() // normalizeId(challengeId) -> {id, accessToken}; published only after callback 2xx
   const devices = new Map(),
     requests = new Map() // deviceToken -> device; canonical requestId -> record (+registrationId)
@@ -85,8 +105,40 @@ export function createAlternate(
     return x.length === y.length && crypto.timingSafeEqual(x, y)
   }
   const byRegistration = (token) => [...registrations.values()].find((r) => r.accessToken === token)
-  const expire = (rec) => {
-    if (rec.status === 'pending' && rec.expiry && Date.parse(rec.expiry) <= Date.now()) rec.status = 'expired'
+  const expire = (rec, now = Date.now()) => {
+    if (rec.status === 'pending' && rec.expiry && Date.parse(rec.expiry) <= now) rec.status = 'expired'
+  }
+
+  function resolverSignature(bytes) {
+    return { algorithm: 'ES256', value: signWith(resolverPriv, bytes), keyId: resolverJwk.kid }
+  }
+  function attestation(rec, decision, resolution, deviceSignature, id = crypto.randomUUID()) {
+    const fields = { id, requestId: rec.id, version: rec.request.version, decision, resolution }
+    const issuedAt = decision.timestamp
+    const signature = deviceSignature ?? resolverSignature(canonicalBytes({ ...fields, issuedAt }))
+    return { ...fields, signature, issuedAt }
+  }
+  function resolve(rec, innerAttestation, signedInnerBytes) {
+    rec.envelope = {
+      innerAttestation,
+      outerSignature: resolverSignature(canonicalBytes(innerAttestation)),
+      issuedAt: innerAttestation.issuedAt,
+      ...(signedInnerBytes && {
+        deviceAttestation: {
+          signedInner: signedInnerBytes.toString('base64url'),
+          outerSignature: resolverSignature(signedInnerBytes),
+        },
+      }),
+    }
+    rec.status = 'resolved'
+  }
+  function inboxItem(rec) {
+    const { type, options, action, transaction, placeholder, masked, keyboard, inputValidation } = rec.request
+    const { summary, description, rationale, category } = action
+    return {
+      requestId: rec.id, appId: requesterId, summary, description, rationale, category, type, options,
+      expiry: rec.expiry, receivedAt: rec.receivedAt, transaction, placeholder, masked, keyboard, inputValidation,
+    }
   }
 
   const reply = (status, json) => ({ status, json })
@@ -105,7 +157,7 @@ export function createAlternate(
       if (method === 'GET' && p === '/.well-known/ohpp/metadata')
         return reply(200, {
           name: 'Alternate Resolver (interop fixture)',
-          protocolVersion: { min: '1.0', max: '1.0' },
+          protocolVersion: { min: version, max: version },
           endpoints: {
             participate: `${origin}/questions`,
             participate_status: `${origin}/responses/{requestId}/status`,
@@ -117,11 +169,15 @@ export function createAlternate(
 
       if (method === 'POST' && p === '/api/auth/login') {
         const body = input
-        return body.username === username && secretEq(body.password ?? '', password)
-          ? reply(200, { accessToken: sessionToken })
-          : reply(401, { error: 'invalid credentials' })
+        if (body.username === username && secretEq(body.password ?? '', password))
+          return reply(200, { accessToken: sessionToken })
+        if (delegate && body.username === delegate.username && secretEq(body.password ?? '', delegate.password))
+          return reply(200, { accessToken: delegateToken })
+        return reply(401, { error: 'invalid credentials' })
       }
       if (method === 'POST' && p === '/api/users/me') {
+        if (delegate && token === delegateToken)
+          return reply(200, { id: delegateId, userId: delegateId, username: delegate.username })
         if (token !== sessionToken) return reply(401, { error: 'unauthorized' })
 
         return reply(200, { id: userId, userId, username })
@@ -218,17 +274,82 @@ export function createAlternate(
         return reply(200, { status: 'registered' })
       }
 
-      const statusMatch = p.match(/^\/responses\/([^/]+)\/status$/)
-      if (method === 'GET' && statusMatch) {
+      // These controls are private to this provider. The public request cannot
+      // set a rule, grant authority, or submit a delegate answer.
+      if (participationChoice?.automation === true && p === '/api/participation/rule' &&
+          ['PUT', 'DELETE'].includes(method)) {
+        if (token !== sessionToken) return reply(401, { error: 'owner required' })
+        if (method === 'DELETE') {
+          rule = undefined
+        } else {
+          const { appId, category, selectedOption } = input
+          if (appId !== requesterId || typeof category !== 'string' || !category.trim() ||
+              category.length > 50 || typeof selectedOption !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(selectedOption))
+            return reply(400, { error: 'requester, category and choice key required' })
+          rule = { id: crypto.randomUUID(), category, selectedOption }
+        }
+        return reply(200, { ok: true })
+      }
+
+      if (delegate && method === 'GET' && p === '/api/participation/delegated') {
+        if (token !== delegateToken) return reply(401, { error: 'delegate required' })
+        for (const rec of requests.values()) expire(rec)
+        return reply(200, [...requests.values()]
+          .filter((rec) => rec.status === 'pending' && rec.delegatedTo === delegateId)
+          .map(inboxItem))
+      }
+
+      const choiceMatch = delegate && p.match(/^\/api\/participation\/([^/]+)\/(delegate|answer)$/)
+      if (choiceMatch) {
+        const [, id, action] = choiceMatch
+        const grant = action === 'delegate' && ['PUT', 'DELETE'].includes(method)
+        const answer = action === 'answer' && method === 'POST'
+        if (!grant && !answer) return reply(404, { error: 'not found' })
+        if (token !== (grant ? sessionToken : delegateToken))
+          return reply(401, { error: grant ? 'owner required' : 'delegate required' })
+        const rec = requests.get(id)
+        if (!rec || (answer && rec.delegatedTo !== delegateId))
+          return reply(404, { error: 'not found' })
+        const now = new Date()
+        expire(rec, now.getTime())
+        if (rec.status !== 'pending') return reply(409, { error: 'request is not pending' })
+        if (grant) {
+          if (method === 'PUT' && (input?.delegateId !== delegateId || rec.request.type !== 'select'))
+            return reply(400, { error: 'select request and local delegate required' })
+          rec.delegatedTo = method === 'PUT' ? delegateId : undefined
+          return reply(200, { ok: true })
+        }
+
+        const selectedOption = input?.selectedOption
+        if (!offered(rec.request, selectedOption) || now.getTime() < Date.parse(rec.request.createdAt))
+          return reply(400, { error: 'offered select option and live request required' })
+        const decision = { selectedOption, timestamp: canonicalUtc(now) }
+        const endpoint = { type: 'browser', id: 'web:' + rec.delegatedTo }
+        const nested = attestation(rec, decision, { method: 'direct', endpoint })
+        resolve(rec, attestation(rec, decision, {
+          method: 'delegated', endpoint, delegatedTo: rec.delegatedTo,
+          delegatedAttestation: nested, delegatedSignature: resolverSignature(canonicalBytes(nested)),
+        }))
+        return reply(200, { ok: true })
+      }
+
+      const statusMatch = p.match(/^\/responses\/([^/]+)\/(status|cancel)$/)
+      if (statusMatch && (statusMatch[2] === 'status' ? method === 'GET' : method === 'POST')) {
         const reg = byRegistration(token)
         if (!reg) return reply(401, { error: 'unauthorized' })
         const rec = requests.get(decodeURIComponent(statusMatch[1]).toLowerCase())
-        if (!rec || rec.registrationId !== reg.id) return reply(404, { error: 'not found' }) // bound to requesting registration
+        if (!rec || rec.registrationId !== reg.id) return reply(404, { error: 'not found' })
         expire(rec)
+        if (statusMatch[2] === 'cancel') {
+          if (rec.status !== 'pending') return reply(409, { error: 'request is not pending' })
+          rec.status = 'cancelled'
+          return reply(200, { status: rec.status })
+        }
         const out = { requestId: rec.id, status: rec.status }
         if (rec.status === 'resolved') {
           out.attestation = rec.envelope
-          out.selectedOption = rec.envelope.innerAttestation.decision.selectedOption
+          const field = decisionFields[rec.request.type]
+          out[field] = rec.envelope.innerAttestation.decision[field]
         }
         return reply(200, out)
       }
@@ -250,71 +371,71 @@ export function createAlternate(
         if (!body.id || !DASHED.test(body.id)) return fail('id must be a UUID')
         if (requests.has(body.id.toLowerCase())) return reply(409, { error: 'duplicate id' })
         if (
-          body.version !== '1.0' ||
+          body.version !== version ||
           body.requester?.appId !== requesterId ||
           body.validation?.userId !== userId
         )
           return fail('unexpected requester or user')
-        if (body.type !== 'select' || !Array.isArray(body.options) || body.options.some((o) => o.freeText))
-          return fail('select-only fixture')
+        if (typeof body.type !== 'string' || !Object.hasOwn(decisionFields, body.type))
+          return fail('unsupported request type')
         if (
           typeof body.action?.summary !== 'string' ||
           !body.action.summary ||
           body.action.summary.length > 200
         )
           return fail('action.summary required (max 200)')
-        if (!Array.isArray(body.options) || body.options.length < 2)
-          return fail('select requires at least 2 options')
-        const seen = new Set()
-        for (const o of body.options) {
-          if (
-            typeof o.key !== 'string' ||
-            !/^[a-zA-Z0-9_-]+$/.test(o.key) ||
-            typeof o.label !== 'string' ||
-            !o.label ||
-            seen.has(o.key)
-          )
-            return fail('invalid or duplicate option')
-          seen.add(o.key)
+        if (body.type === 'text') {
+          if (body.options != null) return fail('text does not accept options')
+        } else {
+          if (!Array.isArray(body.options) || body.options.length < 2)
+            return fail('choice requires at least 2 options')
+          const seen = new Set()
+          for (const o of body.options) {
+            if (
+              typeof o?.key !== 'string' ||
+              !/^[a-zA-Z0-9_-]+$/.test(o.key) ||
+              typeof o.label !== 'string' ||
+              !o.label || o.freeText || seen.has(o.key)
+            )
+              return fail('invalid or duplicate simple option')
+            seen.add(o.key)
+          }
         }
+        const now = new Date()
         if (
-          (body.expiry && !(Date.parse(body.expiry) > Date.now())) ||
+          (body.expiry != null && !(Date.parse(body.expiry) > now.getTime())) ||
           !Number.isFinite(Date.parse(body.createdAt || ''))
         )
           return fail('invalid expiry or createdAt')
         const id = body.id.toLowerCase()
-        requests.set(id, {
+        const rec = {
           id,
           registrationId: reg.id,
+          request: structuredClone(body),
           status: 'pending',
-          summary: body.action.summary,
-          options: body.options.map((o) => ({ key: o.key, label: o.label })),
           expiry: body.expiry || null,
-          receivedAt: canonicalUtc(new Date()),
-          createdAt: body.createdAt,
-          envelope: null,
-        })
-        return reply(200, { requestId: id, status: 'pending' })
+          receivedAt: canonicalUtc(now),
+        }
+        if (rule && body.type === 'select' && body.action.category === rule.category &&
+            offered(body, rule.selectedOption) && now.getTime() >= Date.parse(body.createdAt)) {
+          const decision = { selectedOption: rule.selectedOption, timestamp: rec.receivedAt }
+          resolve(rec, attestation(rec, decision, {
+            method: 'auto-approved',
+            endpoint: { type: 'rule', id: rule.id },
+            autoApproveRule: `Select ${rule.selectedOption} for ${requesterId} category ${rule.category}`,
+          }))
+        }
+        requests.set(id, rec)
+        return reply(200, { requestId: id, status: rec.status })
       }
 
       if (method === 'GET' && p === '/api/devices/me/pending') {
         const dev = devices.get(token)
         if (!dev) return reply(401, { error: 'unauthorized' })
         for (const rec of requests.values()) expire(rec)
-        return reply(
-          200,
-          [...requests.values()]
-            .filter((r) => r.status === 'pending')
-            .map((r) => ({
-              requestId: r.id,
-              appId: requesterId,
-              summary: r.summary,
-              type: 'select',
-              options: r.options,
-              expiry: r.expiry,
-              receivedAt: r.receivedAt,
-            })),
-        )
+        return reply(200, [...requests.values()]
+          .filter((rec) => rec.status === 'pending' && !rec.delegatedTo)
+          .map(inboxItem))
       }
 
       if (method === 'POST' && p === '/api/devices/me/attestations') {
@@ -345,81 +466,53 @@ export function createAlternate(
           return fail('device signature verification failed')
         const rec = requests.get(String(body.requestId).toLowerCase())
         if (!rec) return reply(404, { error: 'request not found' })
-        if (rec.status !== 'pending') return fail('request is not pending')
+        if (rec.status !== 'pending' || rec.delegatedTo) return fail('request is not available to this device')
         if (rec.expiry && Date.parse(rec.expiry) <= Date.now()) {
           rec.status = 'expired'
           return fail('request expired')
         }
+        const field = decisionFields[rec.request.type]
         if (
           !exactFields(payload, 'id', 'requestId', 'version', 'decision', 'resolution', 'issuedAt') ||
-          !exactFields(payload.decision, 'selectedOption', 'timestamp') ||
+          !exactFields(payload.decision, field, 'timestamp') ||
           !exactFields(payload.resolution, 'method', 'endpoint') ||
           !exactFields(payload.resolution.endpoint, 'type', 'id') ||
           !DASHED.test(payload.id) ||
           payload.decision.timestamp !== payload.issuedAt
         )
-          return fail('invalid direct select payload')
+          return fail('invalid direct payload')
         if (payload.requestId !== rec.id) return fail('requestId mismatch')
-        if (payload.version !== '1.0') return fail('version must be 1.0')
+        if (payload.version !== rec.request.version) return fail('version mismatch')
         if (payload.resolution?.method !== 'direct') return fail('direct method required')
         if (payload.resolution.endpoint?.type !== 'device' || payload.resolution.endpoint?.id !== dev.id)
           return fail('endpoint must name the enrolled device')
-        const sel = payload.decision?.selectedOption
-        if (!rec.options.some((o) => o.key === sel)) return fail('selectedOption is not an allowed option')
+        const answer = payload.decision[field]
+        if (!validAnswer(rec.request, answer)) return fail('invalid answer for request type')
         const tsMs = Date.parse(payload.decision?.timestamp || ''),
           issMs = Date.parse(payload.issuedAt || '')
         if (!Number.isFinite(tsMs) || !Number.isFinite(issMs))
           return fail('decision.timestamp and issuedAt required')
         if (
           tsMs > Date.now() + 30000 ||
-          tsMs < Date.parse(rec.createdAt) ||
+          tsMs < Date.parse(rec.request.createdAt) ||
           (rec.expiry && tsMs > Date.parse(rec.expiry))
         )
           return fail('decision outside request validity interval')
-        let decisionTs, issuedAt
+        let timestamp
         try {
-          decisionTs = canonicalUtc(payload.decision.timestamp)
-          issuedAt = canonicalUtc(payload.issuedAt)
+          timestamp = canonicalUtc(payload.issuedAt)
         } catch {
           return fail('timestamps must be ISO UTC')
         }
-        // Build the model in wire order. Only the compact inner copy is reserialized.
-        // Preserve the original device bytes in signedInner.
-        const inner = {
-          id: payload.id,
-          requestId: rec.id,
-          version: '1.0',
-          decision: { selectedOption: sel, timestamp: decisionTs },
-          resolution: { method: 'direct', endpoint: { type: 'device', id: dev.id } },
-          signature: { algorithm: 'ES256', value: body.deviceSignature, keyId: dev.kid },
-          issuedAt,
-        }
-        const signedInnerBytes = Buffer.from(
-          JSON.stringify({
-            payload: payloadBytes.toString('base64url'),
-            signature: { algorithm: 'ES256', value: body.deviceSignature, keyId: dev.kid },
-            publicKeyJwk: dev.publicKeyJwk,
-          }),
-          'utf8',
-        )
-        rec.status = 'resolved'
-        rec.envelope = {
-          innerAttestation: inner,
-          outerSignature: {
-            algorithm: 'ES256',
-            keyId: resolverJwk.kid,
-            value: signWith(resolverPriv, Buffer.from(JSON.stringify(inner), 'utf8')),
-          },
-          issuedAt,
-          deviceAttestation: {
-            signedInner: signedInnerBytes.toString('base64url'),
-            outerSignature: {
-              algorithm: 'ES256',
-              keyId: resolverJwk.kid,
-              value: signWith(resolverPriv, signedInnerBytes),
-            },
-          },
-        }
+        const signature = { algorithm: 'ES256', value: body.deviceSignature, keyId: dev.kid }
+        const inner = attestation(rec, { [field]: answer, timestamp },
+          { method: 'direct', endpoint: { type: 'device', id: dev.id } }, signature, payload.id)
+        const signedInnerBytes = Buffer.from(JSON.stringify({
+          payload: payloadBytes.toString('base64url'),
+          signature,
+          publicKeyJwk: dev.publicKeyJwk,
+        }))
+        resolve(rec, inner, signedInnerBytes)
         return reply(200, { ok: true, requestId: rec.id, status: 'resolved' })
       }
       return reply(404, { error: 'not found' })

@@ -133,6 +133,6 @@ ${go(origin + 'README.md#what-works-today', 'Read the iPhone results')}</article
 ${go(origin + 'demo/interop/README.md', 'Run the interoperability demo')}</article>
 </div>${go('roadmap.html', 'See the full roadmap')}</div></section>`
   const finish = `<section class="frame block split"><div>${eyebrow('For developers')}<h2>Build with <em>OHPP.</em></h2><p class="lead">Implement the open specification independently or try a signed exchange in a local browser. The reference system is one implementation. The 1.0 specification is still in development.</p></div>
-<div class="directory">${go('specification.html', 'Read the specification') + go('start.html', 'Run a local example') + go('reference/device-attestation.json', 'Inspect a signed test vector') + go(origin + 'docs/06-getting-started/02-integrate-requester.md', 'Integrate a requester') + go(origin + 'docs/06-getting-started/04-faq.md', 'Read the FAQ')}</div></section>`
+<div class="directory">${go('specification.html', 'Read the specification') + go('start.html', 'Run a local example') + go('conformance.html', 'Test your implementation') + go(origin + 'docs/06-getting-started/02-integrate-requester.md', 'Integrate a requester') + go(origin + 'docs/06-getting-started/04-faq.md', 'Read the FAQ')}</div></section>`
   return hero + why + idea + benefits + delivery + examples + how + proof + finish
 }

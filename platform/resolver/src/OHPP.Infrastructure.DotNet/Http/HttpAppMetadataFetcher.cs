@@ -25,7 +25,7 @@ public sealed class HttpAppMetadataFetcher : IAppMetadataFetcher
 
         var client = _httpClientFactory.CreateClient(HttpClientName);
 
-        var response = await client.GetAsync(url, cancellationToken);
+        using var response = await client.GetAsync(url, cancellationToken);
         if (!response.IsSuccessStatusCode)
             return null;
 

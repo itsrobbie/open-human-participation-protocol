@@ -48,10 +48,13 @@ A valid signature tells you which key signed which bytes. On the iPhone, the par
 
 ## Build with OHPP
 
+Run `make conformance` with Node.js 20+, npm and the .NET 8 SDK to compare signed replies locally. You can also [check a capture from your own Resolver](docs/04-specification/06-conformance.md#check-your-own-output) without running the reference stack.
+
 | I want to… | Start here |
 | --- | --- |
 | Understand why a service would ask directly | [The participation problem](docs/01-the-problem/01-human-participation-problem.md) |
 | Implement the protocol independently | [Specification and example data](docs/04-specification/README.md) |
+| Test an independent implementation | [Compatibility matrix and test cases](docs/04-specification/06-conformance.md) · [JSON Schema](docs/04-specification/schemas/ohpp-1.0.schema.json) |
 | Add requests to an application | [Requester guide](docs/06-getting-started/02-integrate-requester.md) · [.NET](sdks/dotnet/README.md) · [Node.js](sdks/node/README.md) |
 | Run a participation service | [Resolver guide](docs/06-getting-started/03-run-resolver.md) · [Reference Resolver](platform/resolver/README.md) |
 | Build a compatible client | [Role boundaries](docs/03-the-protocol/02-roles.md) · [Flutter client](platform/client-app/README.md) |

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { planEvent, selectJobs } from '../../scripts/ci-plan.mjs'
 
 const names = ({ jobs }) => Object.keys(jobs).filter(name => jobs[name])
-const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'site']
+const all = ['coverage', 'e2e', 'dotnet', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'site', 'conformance']
 
 test('the SDK, landing and CI policy union selects only its workload', () => {
   assert.deepEqual(names(selectJobs([
@@ -13,7 +13,7 @@ test('the SDK, landing and CI policy union selects only its workload', () => {
     'platform/client-app/README.md',
     '.github/workflows/playwright-e2e.yml',
     'scripts/ci-plan.mjs',
-  ], [])), ['coverage', 'e2e', 'dotnet'])
+  ], [])), ['coverage', 'e2e', 'dotnet', 'conformance'])
   assert.deepEqual(names(selectJobs(['platform/client-app/README.md', 'README.md'])), ['site'])
 })
 
@@ -25,7 +25,7 @@ test('component tests and platform inputs keep their distinct owners', () => {
 })
 
 test('shared fixtures select each actual consumer', () => {
-  assert.deepEqual(names(selectJobs(['docs/04-specification/examples/device-attestation.json'])), ['coverage', 'dotnet', 'site'])
+  assert.deepEqual(names(selectJobs(['docs/04-specification/examples/device-attestation.json'])), ['coverage', 'dotnet', 'site', 'conformance'])
   assert.deepEqual(names(selectJobs([
     'demo/mock-apps/dotnet/bank/tests/Bank.Tests.OfflineStrict/FrozenAppendix.json',
   ])), ['dotnet', 'native'])
@@ -172,5 +172,41 @@ test('local app lists, displayed URLs and contract globs need the web stack only
       [['show', `${check}:Makefile`], source],
     ])
     assert.deepEqual(names(planEvent(pr, read)), expected)
+  }
+})
+
+test('CI maps conformance and preserves existing jobs for shared verifier inputs', () => {
+  for (const [file, expected] of [
+    ['conformance/package-lock.json', ['conformance']],
+    ['demo/interop/alternate/conformance.mjs', ['conformance']],
+    ['demo/interop/alternate/alternate.mjs', ['e2e', 'conformance']],
+    ['demo/interop/alternate/alternate.test.mjs', []],
+    ['docs/04-specification/schemas/ohpp-1.0.schema.json', ['site', 'conformance']],
+    ['docs/04-specification/examples/conformance.json', ['site', 'conformance']],
+    ['sdks/node/src/services/attestation-verifier.ts', ['coverage', 'e2e', 'conformance']],
+    ['sdks/node/tests/unit/attestation-verification.test.ts', ['coverage', 'conformance']],
+    ['sdks/dotnet/src/OHPP.Sdk/OhppRequesterClient.cs', ['e2e', 'dotnet', 'conformance']],
+    ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ResolutionMethodVerificationTests.cs', ['dotnet', 'conformance']],
+    ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ConformanceBundleTests.cs', ['conformance']],
+  ]) assert.deepEqual(names(selectJobs([file])), expected, file)
+})
+
+test('a new conformance workflow job is dispatched from the verified PR base', () => {
+  const workflow = '.github/workflows/playwright-e2e.yml'
+  const jobs = { e2e: { steps: [{run: 'make test'}] } }
+  const conformance = { needs: 'contracts', steps: [{run: 'make conformance'}] }
+  for (const id of ['conformance', 'unknown-new-job']) {
+    const steps = [
+      [['rev-parse', 'HEAD'], check],
+      [['show', '-s', '--format=%P', check], `${base} ${head}\n`],
+      [pathDiff(base, check), workflow + '\0'],
+      [['ls-tree', '-rz', '--name-only', base, '--', '.github/workflows/'], workflow + '\0'],
+      [['show', `${base}:${workflow}`], JSON.stringify({ jobs })],
+      [['ls-tree', '-rz', '--name-only', check, '--', '.github/workflows/'], workflow + '\0'],
+      [['show', `${check}:${workflow}`], JSON.stringify({ jobs: { ...jobs, [id]: conformance } })],
+    ]
+    const result = planEvent(pr, gitFixture(steps), documents => documents.map(JSON.parse))
+    assert.deepEqual(names(result), id === 'conformance' ? ['conformance'] : all)
+    assert.deepEqual(steps, [])
   }
 })

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using OHPP.Protocol;
 using OHPP.Protocol.Models;
@@ -173,6 +174,43 @@ public sealed class OhppResolverEndpointsTests : IAsyncDisposable
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         response.Headers.Location!.ToString().Should().Contain("request-created/status");
         body.Should().Contain("request-created").And.Contain("pending");
+    }
+
+    [Theory]
+    [InlineData("1.2", "1.10", "1.10", true)]
+    [InlineData("1.2", "1.10", "1.1", false)]
+    [InlineData("1.2", "1.10", "1.11", false)]
+    [InlineData("1.0", "1.0", "2.0", false)]
+    [InlineData("1.0", "1.2", "1.02", false)]
+    [InlineData("1.2", "1.1", "1.2", false)]
+    [InlineData("1.0", "2.0", "1.0", false)]
+    public async Task ParticipateEndpoint_EnforcesConfiguredVersionRange(
+        string min, string max, string version, bool accepted)
+    {
+        var options = _host.Services.GetRequiredService<IOptions<OhppResolverOptions>>().Value;
+        options.ProtocolVersionMin = min;
+        options.ProtocolVersionMax = max;
+        var auth = AuthenticatedContext();
+        _authAccessor.GetAppContext(Arg.Any<HttpContext>()).Returns(auth);
+        _services.ProcessParticipationRequestAsync(auth.AppRegistrationId, auth.UserId, auth.AppId, Arg.Any<string>())
+            .Returns(ResolverResult<string>.Ok("synthetic-request"));
+
+        using var body = ValidParticipationBody(version);
+        using var response = await _client.PostAsync("/api/participate", body);
+
+        if (accepted)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Created);
+            await _services.Received(1).ProcessParticipationRequestAsync(
+                auth.AppRegistrationId, auth.UserId, auth.AppId,
+                Arg.Is<string>(payload => OhppJsonSerialiser.Deserialise<ParticipationRequest>(payload)!.Version == version));
+        }
+        else
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+            (await response.Content.ReadAsStringAsync()).Should().Contain("version");
+            await _services.DidNotReceiveWithAnyArgs().ProcessParticipationRequestAsync(default, default, default!, default!);
+        }
     }
 
     [Fact]
@@ -358,12 +396,12 @@ public sealed class OhppResolverEndpointsTests : IAsyncDisposable
         AppId = "requester.test"
     };
 
-    private static StringContent ValidParticipationBody()
+    private static StringContent ValidParticipationBody(string version = ProtocolConstants.Version)
     {
         var payload = OhppJsonSerialiser.Serialise(new ParticipationRequest
         {
             Id = "request-valid",
-            Version = ProtocolConstants.Version,
+            Version = version,
             Requester = new RequesterInfo { AppId = "requester.test" },
             Validation = new ValidationInfo { UserId = "user-valid" },
             Action = new ActionInfo { Summary = "Approve request" },

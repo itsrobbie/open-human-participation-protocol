@@ -1,0 +1,391 @@
+{
+  "jwks": {
+    "keys": [
+      {
+        "kid": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to",
+        "kty": "EC",
+        "crv": "P-256",
+        "use": "sig",
+        "alg": "ES256",
+        "x": "IlkeUgj9nC4rGrsZjPPS-QUgh8dJIKMXAvhCyolMbuE",
+        "y": "wXx2YpJ_327F53qSxkhkgw58RgKDfy4JO-nHWet-vYA"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "direct-select",
+      "request": {
+        "id": "608d65df-f6b0-406b-8ed6-949215543b81",
+        "version": "1.0",
+        "requester": {
+          "appId": "requester.test"
+        },
+        "validation": {
+          "userId": "ebac9616-4dde-4d9c-988f-ed2a20e552c5"
+        },
+        "action": {
+          "summary": "Choose a colour",
+          "category": "manual"
+        },
+        "type": "select",
+        "options": [
+          {
+            "key": "blue",
+            "label": "Blue"
+          },
+          {
+            "key": "green",
+            "label": "Green"
+          }
+        ],
+        "createdAt": "2026-12-16T12:07:15.896Z",
+        "expiry": "2026-12-16T12:08:16.896Z"
+      },
+      "status": {
+        "requestId": "608d65df-f6b0-406b-8ed6-949215543b81",
+        "status": "resolved",
+        "attestation": {
+          "innerAttestation": {
+            "id": "40a800f2-8943-478e-a934-46e33f0eb7bb",
+            "requestId": "608d65df-f6b0-406b-8ed6-949215543b81",
+            "version": "1.0",
+            "decision": {
+              "selectedOption": "blue",
+              "timestamp": "2026-12-16T12:07:16.896+00:00"
+            },
+            "resolution": {
+              "method": "direct",
+              "endpoint": {
+                "type": "device",
+                "id": "b63a4a60-5039-4b68-84a0-73b3576e2566"
+              }
+            },
+            "signature": {
+              "algorithm": "ES256",
+              "value": "e5UJx0ecXEDXbH_d42F_f5DLV6K4C6P-CmFiPmIaiLBEa-fIZCP2a-L7FCeGB-5TvTK0kHpLOZcfoe22obABBg",
+              "keyId": "b63a4a60-5039-4b68-84a0-73b3576e2566"
+            },
+            "issuedAt": "2026-12-16T12:07:16.896+00:00"
+          },
+          "outerSignature": {
+            "algorithm": "ES256",
+            "value": "adOCOQDa-Ewpdx-ODzBXKCLajG7QpYCVvlTXjeJcp0jHEgHK_gjOuQE9lc9LbxFxOaYHVdWCSQw577VXkEt5YQ",
+            "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+          },
+          "issuedAt": "2026-12-16T12:07:16.896+00:00",
+          "deviceAttestation": {
+            "signedInner": "eyJwYXlsb2FkIjoiZXlKcFpDSTZJalF3WVRnd01HWXlMVGc1TkRNdE5EYzRaUzFoT1RNMExUUTJaVE16WmpCbFlqZGlZaUlzSW5KbGNYVmxjM1JKWkNJNklqWXdPR1EyTldSbUxXWTJZakF0TkRBMllpMDRaV1EyTFRrME9USXhOVFUwTTJJNE1TSXNJblpsY25OcGIyNGlPaUl4TGpBaUxDSmtaV05wYzJsdmJpSTZleUp6Wld4bFkzUmxaRTl3ZEdsdmJpSTZJbUpzZFdVaUxDSjBhVzFsYzNSaGJYQWlPaUl5TURJMkxURXlMVEUyVkRFeU9qQTNPakUyTGpnNU5sb2lmU3dpY21WemIyeDFkR2x2YmlJNmV5SnRaWFJvYjJRaU9pSmthWEpsWTNRaUxDSmxibVJ3YjJsdWRDSTZleUowZVhCbElqb2laR1YyYVdObElpd2lhV1FpT2lKaU5qTmhOR0UyTUMwMU1ETTVMVFJpTmpndE9EUmhNQzAzTTJJek5UYzJaVEkxTmpZaWZYMHNJbWx6YzNWbFpFRjBJam9pTWpBeU5pMHhNaTB4TmxReE1qb3dOem94Tmk0NE9UWmFJbjAiLCJzaWduYXR1cmUiOnsiYWxnb3JpdGhtIjoiRVMyNTYiLCJ2YWx1ZSI6ImU1VUp4MGVjWEVEWGJIX2Q0MkZfZjVETFY2SzRDNlAtQ21GaVBtSWFpTEJFYS1mSVpDUDJhLUw3RkNlR0ItNVR2VEswa0hwTE9aY2ZvZTIyb2JBQkJnIiwia2V5SWQiOiJiNjNhNGE2MC01MDM5LTRiNjgtODRhMC03M2IzNTc2ZTI1NjYifSwicHVibGljS2V5SndrIjp7ImtpZCI6ImI2M2E0YTYwLTUwMzktNGI2OC04NGEwLTczYjM1NzZlMjU2NiIsImt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ1c2UiOiJzaWciLCJhbGciOiJFUzI1NiIsIngiOiJqdkdOMnp2UlFuSTdUUHRNRHB6QWlvMkplOS1BT2RCcXprb3pmd25wOE1NIiwieSI6InVxZjdscjdHbzZRN0RqYzV3NHppMnJKdnF2eDN2QWZYemxiUWROQTNGaFEifX0",
+            "outerSignature": {
+              "algorithm": "ES256",
+              "value": "P8sbpf-L8EQJSUr2dIeY47746AAsXH8bMufq-vz0IxTh5AIcia-WjdJP2OYqR7dEgI4oZirgBlSwTHQA_Demsw",
+              "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+            }
+          }
+        },
+        "selectedOption": "blue"
+      }
+    },
+    {
+      "name": "direct-multiselect",
+      "request": {
+        "id": "f67ea358-398f-4020-8fb5-03dea8dc6df2",
+        "version": "1.0",
+        "requester": {
+          "appId": "requester.test"
+        },
+        "validation": {
+          "userId": "ebac9616-4dde-4d9c-988f-ed2a20e552c5"
+        },
+        "action": {
+          "summary": "Choose colours",
+          "category": "manual"
+        },
+        "type": "multiselect",
+        "options": [
+          {
+            "key": "blue",
+            "label": "Blue"
+          },
+          {
+            "key": "green",
+            "label": "Green"
+          }
+        ],
+        "createdAt": "2026-12-16T12:07:15.898Z",
+        "expiry": "2026-12-16T12:08:16.898Z"
+      },
+      "status": {
+        "requestId": "f67ea358-398f-4020-8fb5-03dea8dc6df2",
+        "status": "resolved",
+        "attestation": {
+          "innerAttestation": {
+            "id": "fb13ef9c-f080-4d25-beb0-36cb23f382ca",
+            "requestId": "f67ea358-398f-4020-8fb5-03dea8dc6df2",
+            "version": "1.0",
+            "decision": {
+              "selectedOptions": [
+                "blue",
+                "green"
+              ],
+              "timestamp": "2026-12-16T12:07:16.898+00:00"
+            },
+            "resolution": {
+              "method": "direct",
+              "endpoint": {
+                "type": "device",
+                "id": "b63a4a60-5039-4b68-84a0-73b3576e2566"
+              }
+            },
+            "signature": {
+              "algorithm": "ES256",
+              "value": "bjXebQd3KUe0S88228ufgfUaa2I1YOa4OseHmg_ff-MUpvaB6Mq1YZHRoYgdP1jtcUOaXz0Mq0q5DLXUa6Jwdw",
+              "keyId": "b63a4a60-5039-4b68-84a0-73b3576e2566"
+            },
+            "issuedAt": "2026-12-16T12:07:16.898+00:00"
+          },
+          "outerSignature": {
+            "algorithm": "ES256",
+            "value": "AbSfSwLVjdtHuVa6Jr4oPg-eOUI7VI1j7cQQ230FoOnzPzWJdUR-Ad3Yxooqhp-sjrj1Mc2E83kpyCVMWWdOaw",
+            "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+          },
+          "issuedAt": "2026-12-16T12:07:16.898+00:00",
+          "deviceAttestation": {
+            "signedInner": "eyJwYXlsb2FkIjoiZXlKcFpDSTZJbVppTVRObFpqbGpMV1l3T0RBdE5HUXlOUzFpWldJd0xUTTJZMkl5TTJZek9ESmpZU0lzSW5KbGNYVmxjM1JKWkNJNkltWTJOMlZoTXpVNExUTTVPR1l0TkRBeU1DMDRabUkxTFRBelpHVmhPR1JqTm1SbU1pSXNJblpsY25OcGIyNGlPaUl4TGpBaUxDSmtaV05wYzJsdmJpSTZleUp6Wld4bFkzUmxaRTl3ZEdsdmJuTWlPbHNpWW14MVpTSXNJbWR5WldWdUlsMHNJblJwYldWemRHRnRjQ0k2SWpJd01qWXRNVEl0TVRaVU1USTZNRGM2TVRZdU9EazRXaUo5TENKeVpYTnZiSFYwYVc5dUlqcDdJbTFsZEdodlpDSTZJbVJwY21WamRDSXNJbVZ1WkhCdmFXNTBJanA3SW5SNWNHVWlPaUprWlhacFkyVWlMQ0pwWkNJNkltSTJNMkUwWVRZd0xUVXdNemt0TkdJMk9DMDROR0V3TFRjellqTTFOelpsTWpVMk5pSjlmU3dpYVhOemRXVmtRWFFpT2lJeU1ESTJMVEV5TFRFMlZERXlPakEzT2pFMkxqZzVPRm9pZlEiLCJzaWduYXR1cmUiOnsiYWxnb3JpdGhtIjoiRVMyNTYiLCJ2YWx1ZSI6ImJqWGViUWQzS1VlMFM4ODIyOHVmZ2ZVYWEySTFZT2E0T3NlSG1nX2ZmLU1VcHZhQjZNcTFZWkhSb1lnZFAxanRjVU9hWHowTXEwcTVETFhVYTZKd2R3Iiwia2V5SWQiOiJiNjNhNGE2MC01MDM5LTRiNjgtODRhMC03M2IzNTc2ZTI1NjYifSwicHVibGljS2V5SndrIjp7ImtpZCI6ImI2M2E0YTYwLTUwMzktNGI2OC04NGEwLTczYjM1NzZlMjU2NiIsImt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ1c2UiOiJzaWciLCJhbGciOiJFUzI1NiIsIngiOiJqdkdOMnp2UlFuSTdUUHRNRHB6QWlvMkplOS1BT2RCcXprb3pmd25wOE1NIiwieSI6InVxZjdscjdHbzZRN0RqYzV3NHppMnJKdnF2eDN2QWZYemxiUWROQTNGaFEifX0",
+            "outerSignature": {
+              "algorithm": "ES256",
+              "value": "E3gUOgIeXWvIzGj7FboNoG2lQOR2KIMAv-onomqC1lS32MiYTLzi0CeumADZz3SVLQrpDj7illNqEwhiDTIiIw",
+              "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+            }
+          }
+        },
+        "selectedOptions": [
+          "blue",
+          "green"
+        ]
+      }
+    },
+    {
+      "name": "direct-text",
+      "request": {
+        "id": "30740d81-20c5-4f11-b5fb-02b68c4f33e6",
+        "version": "1.0",
+        "requester": {
+          "appId": "requester.test"
+        },
+        "validation": {
+          "userId": "ebac9616-4dde-4d9c-988f-ed2a20e552c5"
+        },
+        "action": {
+          "summary": "Name a meeting place",
+          "category": "manual"
+        },
+        "type": "text",
+        "createdAt": "2026-12-16T12:07:15.898Z",
+        "expiry": "2026-12-16T12:08:16.898Z"
+      },
+      "status": {
+        "requestId": "30740d81-20c5-4f11-b5fb-02b68c4f33e6",
+        "status": "resolved",
+        "attestation": {
+          "innerAttestation": {
+            "id": "7e1cddbb-2e7a-4f67-ab35-cdabf78e25b6",
+            "requestId": "30740d81-20c5-4f11-b5fb-02b68c4f33e6",
+            "version": "1.0",
+            "decision": {
+              "value": "café",
+              "timestamp": "2026-12-16T12:07:16.898+00:00"
+            },
+            "resolution": {
+              "method": "direct",
+              "endpoint": {
+                "type": "device",
+                "id": "b63a4a60-5039-4b68-84a0-73b3576e2566"
+              }
+            },
+            "signature": {
+              "algorithm": "ES256",
+              "value": "_ubNvcfFYc-Mel-oBySV9rZRjXTijWpmuJVDu-V48fCs0GXcxyEg5ZQMlX6YhLcKr2LfWPfKTpqjB8VXyN9U7g",
+              "keyId": "b63a4a60-5039-4b68-84a0-73b3576e2566"
+            },
+            "issuedAt": "2026-12-16T12:07:16.898+00:00"
+          },
+          "outerSignature": {
+            "algorithm": "ES256",
+            "value": "QwmiV9zIOiE-UiN9eny1HeZablzDUsiLk0xML7rtfoMpKQVUYfvU6BzQ8Yq11HfFCvD3QHT6Pk8Uu2WRaTLe5A",
+            "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+          },
+          "issuedAt": "2026-12-16T12:07:16.898+00:00",
+          "deviceAttestation": {
+            "signedInner": "eyJwYXlsb2FkIjoiZXlKcFpDSTZJamRsTVdOa1pHSmlMVEpsTjJFdE5HWTJOeTFoWWpNMUxXTmtZV0ptTnpobE1qVmlOaUlzSW5KbGNYVmxjM1JKWkNJNklqTXdOelF3WkRneExUSXdZelV0TkdZeE1TMWlOV1ppTFRBeVlqWTRZelJtTXpObE5pSXNJblpsY25OcGIyNGlPaUl4TGpBaUxDSmtaV05wYzJsdmJpSTZleUoyWVd4MVpTSTZJbU5oWnNPcElpd2lkR2x0WlhOMFlXMXdJam9pTWpBeU5pMHhNaTB4TmxReE1qb3dOem94Tmk0NE9UaGFJbjBzSW5KbGMyOXNkWFJwYjI0aU9uc2liV1YwYUc5a0lqb2laR2x5WldOMElpd2laVzVrY0c5cGJuUWlPbnNpZEhsd1pTSTZJbVJsZG1salpTSXNJbWxrSWpvaVlqWXpZVFJoTmpBdE5UQXpPUzAwWWpZNExUZzBZVEF0TnpOaU16VTNObVV5TlRZMkluMTlMQ0pwYzNOMVpXUkJkQ0k2SWpJd01qWXRNVEl0TVRaVU1USTZNRGM2TVRZdU9EazRXaUo5Iiwic2lnbmF0dXJlIjp7ImFsZ29yaXRobSI6IkVTMjU2IiwidmFsdWUiOiJfdWJOdmNmRlljLU1lbC1vQnlTVjlyWlJqWFRpaldwbXVKVkR1LVY0OGZDczBHWGN4eUVnNVpRTWxYNlloTGNLcjJMZldQZktUcHFqQjhWWHlOOVU3ZyIsImtleUlkIjoiYjYzYTRhNjAtNTAzOS00YjY4LTg0YTAtNzNiMzU3NmUyNTY2In0sInB1YmxpY0tleUp3ayI6eyJraWQiOiJiNjNhNGE2MC01MDM5LTRiNjgtODRhMC03M2IzNTc2ZTI1NjYiLCJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwidXNlIjoic2lnIiwiYWxnIjoiRVMyNTYiLCJ4IjoianZHTjJ6dlJRbkk3VFB0TURwekFpbzJKZTktQU9kQnF6a296ZnducDhNTSIsInkiOiJ1cWY3bHI3R282UTdEamM1dzR6aTJySnZxdngzdkFmWHpsYlFkTkEzRmhRIn19",
+            "outerSignature": {
+              "algorithm": "ES256",
+              "value": "lkyTzJjq-BwYewZLPud_vioiAqVqXh0YZSDztJj5ROlagDb8sOtj8gSUJxryxBYQbDCD5euuuv3TH5k8K-FFvw",
+              "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+            }
+          }
+        },
+        "value": "café"
+      }
+    },
+    {
+      "name": "automatic-select",
+      "request": {
+        "id": "3b620424-514e-400b-9738-0255e31331a3",
+        "version": "1.0",
+        "requester": {
+          "appId": "requester.test"
+        },
+        "validation": {
+          "userId": "ebac9616-4dde-4d9c-988f-ed2a20e552c5"
+        },
+        "action": {
+          "summary": "Choose a routine colour",
+          "category": "routine"
+        },
+        "type": "select",
+        "options": [
+          {
+            "key": "blue",
+            "label": "Blue"
+          },
+          {
+            "key": "green",
+            "label": "Green"
+          }
+        ],
+        "createdAt": "2026-12-16T12:07:15.899Z",
+        "expiry": "2026-12-16T12:08:16.899Z"
+      },
+      "status": {
+        "requestId": "3b620424-514e-400b-9738-0255e31331a3",
+        "status": "resolved",
+        "attestation": {
+          "innerAttestation": {
+            "id": "e2d2c474-7fc9-4a0d-8388-2ca45fa4bd84",
+            "requestId": "3b620424-514e-400b-9738-0255e31331a3",
+            "version": "1.0",
+            "decision": {
+              "selectedOption": "green",
+              "timestamp": "2026-12-16T12:07:16.899+00:00"
+            },
+            "resolution": {
+              "method": "auto-approved",
+              "endpoint": {
+                "type": "rule",
+                "id": "2f31323d-e6f7-4eab-9df7-e574db8e4657"
+              },
+              "autoApproveRule": "Select green for requester.test category routine"
+            },
+            "signature": {
+              "algorithm": "ES256",
+              "value": "E7uqfW4C5M1_mH4NYi8R3atbCYEHxp6BOvB9fioDxqKRsJybHb0vboI-cSMp7zYA4dyO5VNvjIAZ83mG6KusXg",
+              "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+            },
+            "issuedAt": "2026-12-16T12:07:16.899+00:00"
+          },
+          "outerSignature": {
+            "algorithm": "ES256",
+            "value": "svrelhi4JtDR05a7A0qhAgaf3xLgF0IMhKpQcuhgZHnjywt37ZGcmedtkaPfz2uUdUXqD4DmQYRVqNoZE1uohA",
+            "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+          },
+          "issuedAt": "2026-12-16T12:07:16.899+00:00"
+        },
+        "selectedOption": "green"
+      }
+    },
+    {
+      "name": "delegated-select",
+      "request": {
+        "id": "d45e2f88-5361-4ba2-a0be-b6c8314ac324",
+        "version": "1.0",
+        "requester": {
+          "appId": "requester.test"
+        },
+        "validation": {
+          "userId": "ebac9616-4dde-4d9c-988f-ed2a20e552c5"
+        },
+        "action": {
+          "summary": "Choose a shared colour",
+          "category": "shared"
+        },
+        "type": "select",
+        "options": [
+          {
+            "key": "blue",
+            "label": "Blue"
+          },
+          {
+            "key": "green",
+            "label": "Green"
+          }
+        ],
+        "createdAt": "2026-12-16T12:07:15.899Z",
+        "expiry": "2026-12-16T12:08:16.899Z"
+      },
+      "status": {
+        "requestId": "d45e2f88-5361-4ba2-a0be-b6c8314ac324",
+        "status": "resolved",
+        "attestation": {
+          "innerAttestation": {
+            "id": "ea2a8445-67b6-41f0-bda2-b5b50fdb1174",
+            "requestId": "d45e2f88-5361-4ba2-a0be-b6c8314ac324",
+            "version": "1.0",
+            "decision": {
+              "selectedOption": "blue",
+              "timestamp": "2026-12-16T12:07:16.899+00:00"
+            },
+            "resolution": {
+              "method": "delegated",
+              "endpoint": {
+                "type": "browser",
+                "id": "web:d4800934-cd3d-4710-80ae-17b9249bfbef"
+              },
+              "delegatedTo": "d4800934-cd3d-4710-80ae-17b9249bfbef",
+              "delegatedAttestation": {
+                "id": "46357487-1e7f-4c68-94b1-cf6bb34463fe",
+                "requestId": "d45e2f88-5361-4ba2-a0be-b6c8314ac324",
+                "version": "1.0",
+                "decision": {
+                  "selectedOption": "blue",
+                  "timestamp": "2026-12-16T12:07:16.899+00:00"
+                },
+                "resolution": {
+                  "method": "direct",
+                  "endpoint": {
+                    "type": "browser",
+                    "id": "web:d4800934-cd3d-4710-80ae-17b9249bfbef"
+                  }
+                },
+                "signature": {
+                  "algorithm": "ES256",
+                  "value": "wTZu5apmi_gICX9vDvUjpXWeu35rTxkQbTsYawx712nlwyd-z9c-5EuRow5oaqu8bSvRdV3RfuGX3aJoDe-uRA",
+                  "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+                },
+                "issuedAt": "2026-12-16T12:07:16.899+00:00"
+              },
+              "delegatedSignature": {
+                "algorithm": "ES256",
+                "value": "oZ75dx3Qltc8UzPjSHtGXqiO16-yhiJQptaBHXa3sMTQcR3lPq2Ub7yIhMAYUBh6Sc0zXCSFi6mG1SuhtpOG2w",
+                "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+              }
+            },
+            "signature": {
+              "algorithm": "ES256",
+              "value": "wGNpG_RPFmbhZkkScazT86JaltEmlapczMUfptIu4Yr90o-x-Plj2A8b_su1Ax-OrwT9EPxomZImKVb4mcONeQ",
+              "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+            },
+            "issuedAt": "2026-12-16T12:07:16.899+00:00"
+          },
+          "outerSignature": {
+            "algorithm": "ES256",
+            "value": "doat5tuRkS7U2cqWWhoot_thSZ9XAvUStfFqmmEJCppSvJWQl07Cn5EXq-iViRsijH1_UgUjBCiBbksTSjGlmA",
+            "keyId": "VRQSu_Cu4Cij9sJ1M4DY_ZZwISxZ9squFvU9KmBG8to"
+          },
+          "issuedAt": "2026-12-16T12:07:16.899+00:00"
+        },
+        "selectedOption": "blue"
+      }
+    }
+  ]
+}

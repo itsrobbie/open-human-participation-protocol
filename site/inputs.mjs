@@ -6,6 +6,7 @@ export const chapters = [
   ['ceremonies', 'Ceremonies', '02-ceremonies.md'],
   ['security', 'Security', '03-security.md'],
   ['versioning', 'Versioning', '04-versioning.md'],
+  ['conformance', 'Conformance', '06-conformance.md'],
   ['proposals', 'Proposals', '05-proposals.md'],
 ]
 export const sources = new Map([
@@ -13,7 +14,11 @@ export const sources = new Map([
   ['docs/06-getting-started/01-quick-start.md', 'start.html'],
   ['docs/roadmap.md', 'roadmap.html'],
 ])
-export const vector = specification + 'examples/device-attestation.json'
+export const downloads = new Map([
+  [specification + 'examples/device-attestation.json', 'reference/device-attestation.json'],
+  [specification + 'examples/conformance.json', 'reference/conformance.json'],
+  [specification + 'schemas/ohpp-1.0.schema.json', 'reference/ohpp-1.0.schema.json'],
+])
 export function siteInput(file) {
   return (
     file.startsWith('site/') ||

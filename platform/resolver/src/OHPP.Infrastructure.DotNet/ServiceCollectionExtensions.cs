@@ -58,8 +58,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IKeyEncryptor, AesKeyEncryptor>();
 
         // HTTP clients
-        services.AddHttpClient("AppMetadata");
-        services.AddHttpClient("RegistrationCallback");
+        services.AddHttpClient("AppMetadata")
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient("RegistrationCallback")
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IAppMetadataFetcher, HttpAppMetadataFetcher>();
         services.AddScoped<IRegistrationCallbackSender, HttpRegistrationCallbackSender>();
 

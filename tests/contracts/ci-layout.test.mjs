@@ -86,7 +86,7 @@ test('one unfiltered workflow routes every former job from contracts and preserv
   assert.match(contracts, /name: Contracts lint \(P1 testids \+ dev surfaces\)[\s\S]+run: make test-contracts/)
   assert.match(contracts, /ref: \$\{\{ github\.sha \}\}/)
   assert.match(contracts, /^          fetch-depth: 0$/m)
-  for (const output of ['coverage', 'e2e', 'dotnet', 'dotnet_lanes', 'bank_ui', 'portal', 'native', 'flutter', 'strict']) {
+  for (const output of ['coverage', 'e2e', 'dotnet', 'dotnet_lanes', 'bank_ui', 'portal', 'native', 'flutter', 'strict', 'conformance']) {
     assert.match(contracts, new RegExp(`^      ${output}: \\$\\{\\{ steps\\.route\\.outputs\\.${output} \\}\\}$`, 'm'), `contracts output ${output}`)
   }
   assert.match(contracts, /^        id: route$/m)
@@ -99,6 +99,7 @@ test('one unfiltered workflow routes every former job from contracts and preserv
 
   for (const [id, output] of [
     ['coverage-floors', 'coverage'],
+    ['conformance', 'conformance'],
     ['e2e', 'e2e'],
     ['dotnet', 'dotnet'],
     ['bank-ui', 'bank_ui'],
@@ -113,6 +114,7 @@ test('one unfiltered workflow routes every former job from contracts and preserv
 
   for (const [id, runner] of [
     ['contracts', 'ubuntu-latest'],
+    ['conformance', 'ubuntu-latest'],
     ['coverage-floors', 'ubuntu-latest'],
     ['e2e', 'ubuntu-latest'],
     ['dotnet', 'ubuntu-latest'],
@@ -126,6 +128,10 @@ test('one unfiltered workflow routes every former job from contracts and preserv
   }
 
   assert.match(job(yaml, 'coverage-floors'), /name: Coverage floors \(Phase 5\.1 gate\)[\s\S]+run: make coverage-floors/)
+  const conformance = job(yaml, 'conformance')
+  assert.match(conformance, /uses: actions\/setup-node@v4\n +with:\n +node-version: '20'/)
+  assert.match(conformance, /uses: actions\/setup-dotnet@v4\n +with:\n +dotnet-version: '8\.0\.x'/)
+  assert.deepEqual([...conformance.matchAll(/^ +(?:- )?run: (.+)$/gm)].map(match => match[1]), ['make conformance'])
   // Actual check names preserved from the former workflows (matrix name stays literal).
   assert.match(job(yaml, 'dotnet'), /^    name: Strict \.NET \(\$\{\{ matrix\.lane \}\}\)$/m)
   assert.match(job(yaml, 'bank-ui'), /^    name: Strict Bank form component$/m)

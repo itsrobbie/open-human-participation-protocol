@@ -4,7 +4,9 @@ This section defines the JSON message formats exchanged between protocol partici
 
 ---
 
-These are annotated JSON templates. Use the [specification index](README.md) for a signed example and the compatibility notes for this revision.
+The interoperable 1.0 exchange uses registration, discovery, typed requests, authenticated polling and an ES256 Resolver-signed envelope. A Resolver can report a direct answer or an answer supplied by a user rule. Rule setup and authorisation belong to the provider. Embedded device verification and same-Resolver one-hop delegation have separate evidence rules. Support for either profile depends on the peers. The client-to-Resolver interface is provider-specific.
+
+These are annotated JSON templates. Use the [specification index](README.md) for the signed example and implementation notes.
 
 ## ParticipationRequest
 
@@ -31,7 +33,7 @@ Sent by a Requester to a Resolver when human participation is needed.
     {
       "key": "string (machine-readable, unique within request)",
       "label": "string (human-readable, max 100 chars)",
-      "freeText": "boolean | null (default false)",
+      "freeText": "optional boolean (default false)",
       "placeholder": "string | null",
       "validation": {
         "required": "boolean (default true)",
@@ -42,7 +44,7 @@ Sent by a Requester to a Resolver when human participation is needed.
     }
   ],
   "placeholder": "string | null",
-  "masked": "boolean | null (default false)",
+  "masked": "optional boolean (default false)",
   "keyboard": "string | null (one of: default, email, phone, url, number)",
   "inputValidation": {
     "required": "boolean (default true)",
@@ -79,7 +81,7 @@ Sent by a Requester to a Resolver when human participation is needed.
 - `action.rationale` - why participation is needed, Markdown allowed
 - `action.category` - Requester-defined grouping tag (not a global enum)
 - `expiry` - must be in the future at submission time
-- `transaction` - groups related requests for display purposes
+- `transaction` - groups related requests by a Requester-generated UUID. Use the same `id` on each related request and supply a human-readable `label` on the first if available. The Resolver passes it through for display, logging or filtering. Each request retains its own lifecycle and result.
 - `placeholder` - hint text for input types
 - `masked` - hides input characters (like a password field)
 - `keyboard` - mobile keyboard layout hint
@@ -110,8 +112,7 @@ Any option in a `select` or `multiselect` request can set `freeText: true`. When
 |------|------------|------------|
 | `text` | Minimum character length | Maximum character length |
 | `number` | Minimum numeric value | Maximum numeric value |
-| `date` | Earliest allowed (ISO 8601) | Latest allowed (ISO 8601) |
-| `datetime` | Earliest allowed (ISO 8601) | Latest allowed (ISO 8601) |
+| `date`, `datetime` | No portable numeric bound defined | No portable numeric bound defined |
 | `multiselect` | Minimum selections | Maximum selections |
 | `signature` | N/A | N/A |
 | `freeText` option | Minimum character length | Maximum character length |
@@ -122,7 +123,7 @@ All validation is client-side UX guidance. Requesters must validate returned val
 
 ### Reference implementation limits
 
-The current direct device parser accepts one answer field with a timestamp. A choice plus free text is not portable on this path. Ask a separate text question when both inputs matter. The validation model uses numeric bounds, so confirm support before relying on date bounds expressed as strings. The Flutter signature input currently supplies a placeholder. Do not use it as evidence of a captured handwritten signature.
+The current direct device parser accepts one answer field with a timestamp. A choice plus free text is not portable on this path. Ask a separate text question when both inputs matter. The reference device mapper uses `action.rationale` with a legacy top-level fallback. Its client transport maps `transaction.id` and `transaction.label` to `transactionId` and `transactionLabel`. These names are specific to that transport. The Flutter signature input currently supplies a placeholder. Do not use it as evidence of a captured handwritten signature.
 
 ## ParticipationAttestation
 
@@ -152,8 +153,8 @@ The inner record of a resolution. Read the method before interpreting who or wha
   },
   "signature": {
     "algorithm": "string (ES256 or EdDSA)",
-    "value": "string (base64url-encoded)",
-    "keyId": "string (enrolled device key ID for a direct device signature)"
+    "value": "string (base64url signature or provider marker, see below)",
+    "keyId": "string (opaque identifier, enrolled device key ID for device proof)"
   },
   "issuedAt": "string (ISO 8601 timestamp)"
 }
@@ -173,20 +174,20 @@ Use the decision fields for the request type as described below. The following r
 
 - For `select`: `selectedOption` must match one of the request's `options[].key`
 - For `multiselect`: `selectedOptions` must be a non-empty array of valid keys
-- For input types (`text`, `number`, `date`, `datetime`, `signature`): `value` must be present
+- For input types (`text`, `number`, `date`, `datetime`, `signature`): `value` must be a string in the format shown in the input types table
 - If the selected option had `freeText: true`: `value` contains what the user typed
 - New direct device answers carry only the applicable fields above and omit the others. Scalar free text travels in `value`, and signature input in `value` as base64 image data.
 - `timestamp` must be after the request's `createdAt` and before `expiry` (if set)
 
 ### Signature
 
-For direct answers with embedded device proof, `ParticipationAttestation.signature` is the device signature inside the inner attestation. It uses ES256 over the exact signed bytes described under [Attestation envelope](#attestation-envelope) below, with `keyId` naming the enrolled device key. Only ES256 and EdDSA are permitted for these signature fields; embedded device proof in this version uses ES256 only.
+For a direct answer with embedded device proof, the inner `signature` holds the device's ES256 signature and enrolled key ID. The signature covers the original device payload, as described below.
 
-In the reference browser walkthrough, the inner signature value is an authentication marker. The Resolver signs the inner attestation. The marker supplies no device signature.
+Resolver-signed answers without device proof still carry the inner `signature` object. Its fields can be provider markers. For example, the reference Resolver uses `identity-provider-authenticated` for browser responses, `provider-rule-attested` for rule responses and `provider-delegated-attested` for the outermost delegated record. The marker and key identifier are covered by the Resolver signature. Readers verify `outerSignature` and applicable profile signatures. Marker text carries no cryptographic assurance and its spelling is provider-specific.
 
 ### Attestation envelope
 
-Status responses carry the stored evidence as an envelope, not a bare attestation:
+A resolved status response carries the stored evidence as an envelope.
 
 ```json
 {
@@ -197,8 +198,27 @@ Status responses carry the stored evidence as an envelope, not a bare attestatio
 }
 ```
 
-- `outerSignature` is the Resolver's signature over the canonical `innerAttestation`. Verify it against the Resolver's JWKS (see [Ceremonies](02-ceremonies.md#verification)). This is the baseline check every reader performs. The reference implementation serializes the inner model as compact UTF-8 JSON in model property order, omits nulls and escapes supplementary characters as uppercase UTF-16 surrogate pairs. Preserve field order and enum spelling. See the [worked example](examples/device-attestation.json).
-- `selectedOption`, `selectedOptions`, and `value` beside the envelope in a status response are unsigned projections. Never treat them as the outcome; take the answer from the verified inner attestation (and embedded proof, when required).
+The Resolver signs the canonical `innerAttestation` bytes with the key identified by `outerSignature.keyId`. The envelope's own `issuedAt` is the packaging time and lies outside that signature. The signed `issuedAt` is inside `innerAttestation`. Status and its convenience copies of the decision lie outside the signature. Read the decision only from the verified inner record.
+
+#### Canonical signed JSON
+
+Use the following serialization for `outerSignature` and for the detached `delegatedSignature` over the nested attestation. Encode compact JSON as UTF-8 without a byte order mark, indentation or a final newline. Use the wire names and order in this table, recursively. Omit absent or null optional members. Preserve the order of array items, the exact string values and the case of method and algorithm names. Carry this property order through the status response so readers that preserve received order reconstruct the same bytes.
+
+| Object | Member order |
+| --- | --- |
+| `ParticipationAttestation`, including a nested one | `id`, `requestId`, `version`, `decision`, `resolution`, `signature`, `issuedAt` |
+| `decision` | `selectedOption`, `selectedOptions`, `value`, `timestamp` |
+| `resolution` | `method`, `endpoint`, `autoApproveRule`, `delegatedTo`, `delegatedAttestation`, `delegatedSignature` |
+| `endpoint` | `type`, `id` |
+| `signature` or `delegatedSignature` | `algorithm`, `value`, `keyId` |
+
+Escape quote and backslash as `\"` and `\\`. Use `\b`, `\t`, `\n`, `\f` and `\r` for those control characters and uppercase hexadecimal in other Unicode escapes. Ordinary printable BMP characters such as `é` and ASCII punctuation such as `<>&'` use literal UTF-8. Encode a supplementary character as two uppercase UTF-16 escapes, high surrogate first. For example, the worked example signs the JSON string `"café \uD83C\uDF55"`. The reference uses .NET's relaxed JSON encoder. That encoder also escapes blocked BMP characters, including C0 and C1 controls without a short escape, separators other than ASCII space, private-use and unassigned characters. The Node reader compacts the parsed object in received order using JavaScript JSON string escaping and rewrites supplementary characters to uppercase surrogate escapes. The serializers can produce different bytes for blocked BMP characters and some control escapes. Signature verification for those strings depends on the reader and writer pair.
+
+For new common-profile writers, use UTC signed timestamps as `YYYY-MM-DDTHH:mm:ss[.fffffff]+00:00`. Include a fraction only when nonzero, with up to seven digits and trailing zeros removed. For example, `2026-12-01T09:30:00.1234+00:00`. Emit the signed timestamp spelling in the envelope. A reader should preserve that spelling when reconstructing signed bytes. When comparing verified timestamps for linkage or expiry, compare instants with the available precision. The unsigned envelope time and the device's raw signed JSON have their own wire spellings.
+
+Sign the resulting bytes directly using ECDSA P-256 with SHA-256. Encode the 64-byte IEEE P1363 signature (`r` followed by `s`, each a 32-byte unsigned big-endian integer) as unpadded base64url. Verify using the key from the registered Resolver's [JWKS](#publickeyset-jwks). Only those bytes enter the signature, with no JSON wrapper or JWS header. Some legacy JavaScript signers used literal supplementary characters. The Node reader also accepts that encoding. Treat it as reader compatibility.
+
+An independently written reader can reproduce the bytes of the [signed device example](examples/device-attestation.json) by applying this table to `attestation.innerAttestation`. The optional device layer uses the exact encoded bytes below.
 
 #### DeviceAttestation (optional embedded device verification)
 
@@ -221,7 +241,7 @@ Decoded `signedInner` is:
 }
 ```
 
-The decoded `payload` bytes are the exact UTF-8 JSON the client signed. The object includes `id`, `requestId`, `version` (`"1.0"`), `decision`, `resolution` (`method: "direct"`, `endpoint: { type: "device", id }`), and `issuedAt`, and omits the signature field. `decision.timestamp` and `issuedAt` are the same UTC instant. Every encoded value is unpadded base64url; every signature is ES256 (SHA-256, 64-byte P1363). Sign and verify the raw decoded bytes, never a re-serialisation.
+The decoded `payload` bytes are the exact UTF-8 JSON the client signed. The object includes `id`, `requestId`, `version` (`"1.0"`), `decision`, `resolution` (`method: "direct"`, `endpoint: { type: "device", id }`), and `issuedAt`, and omits the signature field. `decision.timestamp` and `issuedAt` are the same UTC instant. Every encoded value is unpadded base64url and every signature is ES256 (SHA-256, 64-byte P1363). Decode using the URL-safe alphabet and reject encodings that differ when re-encoded without padding. Sign and verify the raw decoded bytes.
 
 1. Verify `deviceAttestation.outerSignature` over the decoded `signedInner` bytes with the same Resolver key used for the envelope. This endorses the enclosed device public key from enrollment.
 2. Verify `signature` over the decoded `payload` bytes with `publicKeyJwk`.
@@ -241,23 +261,23 @@ A worked example with synthetic keys is [device-attestation.json](examples/devic
 | `auto-approved` | Matched a user-defined auto-approve rule | Nonblank `endpoint.type`/`endpoint.id` and nonblank `autoApproveRule`; no delegation fields |
 | `delegated` | Answered by an authorised delegate on the same Resolver (see below) | Nonblank `endpoint.type`/`endpoint.id`, nonblank `delegatedTo`, `delegatedAttestation`, `delegatedSignature`; no `autoApproveRule` |
 
-**Delegated profile (same Resolver, one hop).** No new method or transport is defined. For `delegated`, `resolution.delegatedAttestation` is a nested `ParticipationAttestation` for the same request: its method is `direct`, its endpoint is `{ "type": "browser", "id": "web:<delegatedTo>" }`, its `requestId` and `version` match the outer attestation, and its `decision` is identical to the outer decision, including `timestamp` as the same instant. The nested result carries no rule or delegation fields. `resolution.delegatedSignature` is an ES256 `SignatureInfo` whose `keyId` matches `outerSignature.keyId`; its value is the same Resolver's signature over the canonical serialisation of the nested attestation, using the serialisation described under [Attestation envelope](#attestation-envelope). Verify it against the same trusted Resolver JWKS key as `outerSignature`. Do not fetch another provider's keys for this profile, and do not accept a nested delegation chain. The outer signature covers all fields, including `delegatedSignature` and the nested attestation. Treat malformed delegated evidence, including invalid base64url or a signature of the wrong length, as invalid. This profile shows only that the same trusted Resolver signed the delegate's nested answer for this request. It does not prove the delegate's individual identity, and it is not cross-provider federation. Other delegation profiles remain future work.
+**Optional delegated profile (same Resolver, one hop).** For `delegated`, `resolution.delegatedAttestation` is a nested `ParticipationAttestation` for the same request: its method is `direct`, its endpoint is `{ "type": "browser", "id": "web:<delegatedTo>" }`, its `requestId` and `version` match the outer attestation, and its `decision` is identical to the outer decision, including `timestamp` as the same instant. The nested result carries no rule or delegation fields. `resolution.delegatedSignature` is an ES256 `SignatureInfo` whose `keyId` matches `outerSignature.keyId`; its value is the same Resolver's signature over the canonical serialisation of the nested attestation, using [canonical signed JSON](#canonical-signed-json). Verify it against the same trusted Resolver JWKS key as `outerSignature`. Do not fetch another provider's keys for this profile, and do not accept a nested delegation chain. The outer signature covers all fields, including `delegatedSignature` and the nested attestation. Treat malformed delegated evidence, including invalid base64url or a signature of the wrong length, as invalid. This profile shows only that the same trusted Resolver signed the delegate's nested answer for this request. It does not prove the delegate's individual identity, and it is not cross-provider federation. Other delegation profiles remain future work.
 
 #### Upgrade automated results
 
-Use `auto-approved` for new results. Earlier .NET versions emitted `autoApproved`. The former Node.js type used `auto_approved`. Treat either historical form as automated if supported. Preserve the signed spelling through storage, status reads and verification. Never retry verification with another spelling. Reject unsupported methods and incomplete evidence.
+Use `auto-approved` for new results. The Node reader also recognises `autoApproved` and `auto_approved`. The .NET reader recognises `autoApproved`. Treat supported historical forms as automated. Preserve the signed spelling through storage, status reads and verification. Never retry verification with another spelling. Reject unsupported methods and incomplete evidence.
 
 1. Upgrade readers first, including every Resolver instance that reloads stored envelopes and every Requester that consumes them. Older .NET readers cannot parse `auto-approved`.
 2. If a service both reads and writes these records, pause automated replies during the upgrade. Resume them only when all readers support the new spelling.
 3. Once a new result has been stored, keep the compatible reader in any rollback build. A rollback to the old serializer cannot read that result. If necessary, pause automated replies while restoring compatible readers. Leave stored records unchanged.
 
-The shared device example covers `direct` only. The legacy reference adapter does not reliably carry rule and delegation details. A verified outer signature over a well-shaped `direct` result bound to the expected `requestId` satisfies only a declared Resolver-trust direct policy; direct-device validation additionally requires valid embedded device evidence. Historical automated spellings are automated results, not direct, for policy checks. An unsigned or incomplete method label alone never qualifies, and unknown, inconsistent, unauthenticated or incomplete results must not drive action.
+A verified `direct` result bound to the expected request can satisfy a Requester policy that trusts the Resolver's report of the method. A device-required policy also requires the embedded proof checks. Unknown methods and incomplete or inconsistent evidence cannot satisfy either policy.
 
 ---
 
 ## RegistrationChallenge
 
-Generated by the Requester to initiate registration. Deliberately minimal - the Resolver derives everything else from the Requester's published app-metadata.
+Generated by the Requester to initiate registration. The Resolver derives the callback destination from the Requester's published app-metadata.
 
 ```json
 {
@@ -268,11 +288,11 @@ Generated by the Requester to initiate registration. Deliberately minimal - the 
 }
 ```
 
-All fields are required.
+All fields are required. `challengeId` is a UUID v4, commonly written as 32 hexadecimal digits by the SDKs. A hyphenated UUID also works. Echo the original challenge ID spelling in the callback. This compatibility rule applies to challenge IDs. Participation requests use the canonical lowercase hyphenated UUID.
 
 ### Delivery
 
-The challenge is encoded as a base64url JSON string and delivered via an `ohpp://` URI:
+Encode the challenge using unpadded base64url of the UTF-8 JSON and deliver it in an `ohpp://` URI.
 
 ```
 ohpp://register?challenge={base64url-encoded challenge JSON}
@@ -303,7 +323,7 @@ Published by every Requester at `https://{appId}/.well-known/ohpp/app-metadata`.
 
 - Must be served over HTTPS at exactly `/.well-known/ohpp/app-metadata`
 - `appId` must match the serving domain (prevents hosting someone else's metadata)
-- `registrationCallback` is a relative path - the Resolver constructs `https://{appId}{registrationCallback}`
+- `registrationCallback` is a path starting at the Requester's domain root. Resolve it on `https://{appId}` and enforce the same HTTPS origin throughout delivery.
 - `resolutionCallback` (proposed for 1.1, optional) is a relative path the Resolver uses to notify the Requester the moment a request reaches a terminal state, so the Requester does not have to rely solely on polling. When absent, the Requester polls `participate_status` as today. See [Proposals: resolution webhook](05-proposals.md).
 - Resolvers should cache with appropriate TTL (recommended 24 hours)
 
@@ -326,7 +346,26 @@ Sent by the Resolver to the Requester's registration callback.
 
 All fields are required.
 
-After receiving this, the Requester stores `resolverBaseUrl`, `userId`, and `accessToken` per user. If the Resolver returns 401 on a future request, the Requester must re-register.
+After validating the callback, the Requester stores `resolverBaseUrl`, `userId`, `accessToken` and `registrationId` together for the local account. A later 401 requires re-registration.
+
+---
+
+## StatusResponse
+
+An authenticated status read returns the current lowercase `status`. Only `resolved` carries an actionable candidate, subject to verification. A resolved response has this shape.
+
+```json
+{
+  "status": "resolved",
+  "requestId": "optional canonical UUID",
+  "attestation": "AttestationEnvelope",
+  "selectedOption": "optional unsigned projection",
+  "selectedOptions": ["optional unsigned projection"],
+  "value": "optional unsigned projection"
+}
+```
+
+The reference Resolver omits the top-level `requestId` on status reads. If a Resolver includes it, it must match the polled ID. Always bind the signed `innerAttestation.requestId` to the original request. `pending`, `expired` and `cancelled` supply no decision. Read the [status and cancellation rules](02-ceremonies.md#polling-and-status) for the submission response and lifecycle.
 
 ---
 
@@ -373,21 +412,21 @@ Published by every Resolver at `/.well-known/ohpp/metadata`. This is one of the 
     "max": "string (e.g. '1.3')"
   },
   "endpoints": {
-    "participate": "string (URL for submitting requests)",
-    "participate_status": "string (status URL template containing {requestId})",
-    "keys": "string (URL to JWKS public keys)",
-    "federation": "string | null (URL for forwarded requests, null if unsupported)"
+    "participate": "string (same-origin URL or root-relative path for submitting requests)",
+    "participate_status": "string (same-origin URL or root-relative path template containing {requestId})",
+    "keys": "string (same-origin URL or root-relative path to JWKS)",
+    "federation": "string | null (reserved for proposed forwarding)"
   }
 }
 ```
 
 ### Rules
 
-- `/.well-known/ohpp/metadata` is fixed - all other URLs come from this document
+- Fetch `/.well-known/ohpp/metadata` on the registered Resolver origin. Resolve the advertised endpoint paths as described in [Ceremonies](02-ceremonies.md#discovery).
 - Requesters must perform discovery before any operation
 - Requesters should cache with appropriate TTL
 - `protocolVersion` defines the supported range - Requesters pick a version within it
-- If the desired version falls outside the range, select a [mutually supported version](04-versioning.md#requester-picks-a-version) only when it preserves all required semantics. Otherwise stop with a version mismatch.
+- Apply the [version selection and validation rules](04-versioning.md#requester-picks-a-version) before submission.
 
 ---
 
@@ -411,7 +450,7 @@ Served at the URL from `endpoints.keys`.
 }
 ```
 
-Follows RFC 7517 (JSON Web Key Set). Multiple keys supported for rotation. Old keys are retained during rotation for verifying existing attestations.
+Follows RFC 7517 (JSON Web Key Set). The common profile uses an EC P-256 signing key with `alg: "ES256"`, `use: "sig"` and unpadded base64url `x` and `y` coordinates of 32 bytes each. Use distinct key IDs when publishing multiple keys. See [key rotation](03-security.md#key-rotation) for historical verification.
 
 ---
 

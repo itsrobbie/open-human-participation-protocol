@@ -19,12 +19,22 @@ public sealed class HttpRegistrationCallbackSender : IRegistrationCallbackSender
 
     public async Task<bool> SendAsync(string appId, string callbackPath, RegistrationResponseData response, CancellationToken cancellationToken = default)
     {
+        // The requester publishes an origin-relative path. Only the configured
+        // app origin can receive the registration response.
+        if (!callbackPath.StartsWith('/') || callbackPath.StartsWith("//", StringComparison.Ordinal)
+            || callbackPath.Contains('\\') || callbackPath.Contains('#'))
+            return false;
+
         var baseUrl = _appIdResolver.ResolveBaseUrl(appId);
-        var url = $"{baseUrl.TrimEnd('/')}{callbackPath}";
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var requester)
+            || !Uri.TryCreate($"{requester.AbsoluteUri.TrimEnd('/')}{callbackPath}", UriKind.Absolute, out var destination)
+            || !string.Equals(requester.GetLeftPart(UriPartial.Authority),
+                destination.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+            return false;
 
         var client = _httpClientFactory.CreateClient(HttpClientName);
 
-        var httpResponse = await client.PostAsJsonAsync(url, new
+        using var httpResponse = await client.PostAsJsonAsync(destination, new
         {
             challengeId = response.ChallengeId,
             resolverBaseUrl = response.ResolverBaseUrl,

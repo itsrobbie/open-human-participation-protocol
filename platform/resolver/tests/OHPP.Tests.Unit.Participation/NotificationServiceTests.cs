@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
 using OHPP.Domain.Auth;
@@ -94,6 +95,35 @@ public class NotificationServiceTests
         // Must NOT be PascalCase:
         Assert.DoesNotContain("\"RequestId\"", capturedPayload);
         Assert.DoesNotContain("\"Summary\"", capturedPayload);
+    }
+
+    [Theory]
+    [InlineData("Canonical rationale", "Grouped choices", true)]
+    [InlineData(null, null, true)]
+    [InlineData(null, null, false)]
+    public async Task NotifyNewRequest_PreservesRationaleAndOptionalTransaction(
+        string? actionRationale, string? transactionLabel, bool hasTransaction)
+    {
+        var request = CreatePendingRequest();
+        var transactionId = Guid.NewGuid().ToString();
+        request.RequestPayload = JsonSerializer.Serialize(new
+        {
+            action = new { summary = "Choose", rationale = actionRationale },
+            rationale = "Legacy rationale",
+            transaction = hasTransaction ? new { id = transactionId, label = transactionLabel } : null
+        });
+        _deviceRepo.GetActiveByUserIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(Array.Empty<Device>());
+        string? sent = null;
+        await _channel.NotifyDevicesAsync(_userId, "new_request", Arg.Do<string>(payload => sent = payload),
+            Arg.Any<CancellationToken>());
+
+        await _sut.NotifyNewRequestAsync(_userId, request);
+
+        using var json = JsonDocument.Parse(sent!);
+        var message = json.RootElement;
+        Assert.Equal(actionRationale ?? "Legacy rationale", message.GetProperty("rationale").GetString());
+        Assert.Equal(hasTransaction ? transactionId : null, message.GetProperty("transactionId").GetString());
+        Assert.Equal(transactionLabel, message.GetProperty("transactionLabel").GetString());
     }
 
     [Fact]

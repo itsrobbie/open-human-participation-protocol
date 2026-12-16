@@ -34,6 +34,10 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (metadata is null)
             return ParticipationResult.Fail("Could not discover Resolver metadata");
 
+        var range = metadata.ProtocolVersion;
+        if (!ProtocolVersionCompatibility.IsSupported(request.Version, range?.Min, range?.Max))
+            return ParticipationResult.Fail("Request version is incompatible with the Resolver's advertised protocol version range");
+
         var payload = OhppJsonSerialiser.Serialise(request);
         var body = new { payload };
         var json = OhppJsonSerialiser.Serialise(body);
@@ -122,12 +126,17 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (metadata is null)
             return CancelResult.Fail("Could not discover Resolver metadata");
 
-        // The cancel endpoint pattern uses the status URL base with /cancel
-        var url = metadata.Endpoints.ParticipateStatus
-            .Replace("{requestId}", NormalizeRequestId(requestId))
-            .Replace("/status", "/cancel");
+        const string statusSegment = "/status";
+        var statusUrl = metadata.Endpoints.ParticipateStatus.Replace("{requestId}", NormalizeRequestId(requestId));
+        if (!Uri.TryCreate(statusUrl, UriKind.Absolute, out var statusUri)
+            || !statusUri.AbsolutePath.EndsWith(statusSegment, StringComparison.Ordinal))
+            return CancelResult.Fail("Resolver's participation status URL must end in /status to derive the cancel URL");
 
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
+        var cancelUrl = new UriBuilder(statusUri)
+        {
+            Path = statusUri.AbsolutePath[..^statusSegment.Length] + "/cancel"
+        }.Uri;
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, cancelUrl);
         httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
         var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
@@ -147,7 +156,21 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         string resolverBaseUrl,
         CancellationToken cancellationToken = default)
     {
-        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId: null, requireDeviceProof: false, cancellationToken);
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId: null,
+            requireDirect: false, requireDeviceProof: false, cancellationToken);
+    }
+
+    public async Task<VerificationResult> VerifyRequestAttestationAsync(
+        AttestationEnvelope envelope,
+        string expectedRequestId,
+        string resolverBaseUrl,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(expectedRequestId))
+            return VerificationResult.Invalid("Expected request ID is required for request-bound verification.");
+
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId,
+            requireDirect: false, requireDeviceProof: false, cancellationToken);
     }
 
     public async Task<VerificationResult> VerifyDirectDeviceAttestationAsync(
@@ -156,7 +179,8 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         string resolverBaseUrl,
         CancellationToken cancellationToken = default)
     {
-        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId, requireDeviceProof: true, cancellationToken);
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId,
+            requireDirect: false, requireDeviceProof: true, cancellationToken);
     }
 
     public async Task<VerificationResult> VerifyDirectAttestationAsync(
@@ -168,13 +192,15 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         // Request-bound direct-only: a blank expected ID can never bind.
         if (string.IsNullOrWhiteSpace(expectedRequestId))
             return VerificationResult.Invalid("Expected request ID is required for direct verification.");
-        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId, requireDeviceProof: false, cancellationToken);
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId,
+            requireDirect: true, requireDeviceProof: false, cancellationToken);
     }
 
     private async Task<VerificationResult> VerifyAsync(
         AttestationEnvelope envelope,
         string resolverBaseUrl,
         string? expectedRequestId,
+        bool requireDirect,
         bool requireDeviceProof,
         CancellationToken cancellationToken)
     {
@@ -245,18 +271,10 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
                 return VerificationResult.Invalid(delegatedError);
         }
 
-        // A request-bound verification (direct-device) must bind the
-        // expected request ID on every path, including results that
-        // carry no device proof or are not direct.
         if (expectedRequestId is not null && !RequestIdsMatch(expectedRequestId, envelope.InnerAttestation.RequestId))
             return VerificationResult.Invalid("Attestation request ID does not match the expected request ID.");
 
-        // Direct-only gate, applied only on the VerifyDirectAttestationAsync
-        // path (expectedRequestId set with device proof not required): the
-        // signed method must be direct. Automated, delegated and every
-        // other method are rejected even when their own proof verifies.
-        if (!requireDeviceProof && expectedRequestId is not null
-            && envelope.InnerAttestation.Resolution.Method != ResolutionMethod.Direct)
+        if (requireDirect && envelope.InnerAttestation.Resolution.Method != ResolutionMethod.Direct)
             return VerificationResult.Invalid("Resolution method is not direct.");
 
         if (envelope.DeviceAttestation is null)

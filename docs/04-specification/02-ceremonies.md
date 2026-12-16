@@ -1,34 +1,25 @@
 # Ceremonies
 
-OHPP defines four ceremonies. Two are core (Registration, Participation), one enables verification after the fact, and one describes cross-provider delegation as future work.
+The public 1.0 exchange covers registration, participation and verification. The sections on resolution notifications and federation describe proposals.
 
 ---
 
 ## Registration
 
-Links a Requester to a user's Resolver. Happens once per user-app pair.
+Links an account at a Requester to the provider the user selects. Repeat registration when the user changes providers or replaces credentials.
 
 ### Sequence
 
-```
-Requester                     Client App                    Resolver
-    │                              │                           │
-    │── 1. Generate challenge ─────│                           │
-    │                              │                           │
-    │── 2. Present ohpp:// link ───>│                           │
-    │                              │                           │
-    │                              │── 3. Forward challenge ──>│
-    │                              │                           │
-    │                              │                   4. Fetch app-metadata
-    │                              │                      GET https://{appId}/.well-known/ohpp/app-metadata
-    │                              │                           │
-    │<───── 5. POST RegistrationResponse to callback ─────────│
-    │                              │                           │
-    │── 6. Discover endpoints ────────────────────────────────>│
-    │      GET {resolverBaseUrl}/.well-known/ohpp/metadata      │
-    │                              │                           │
-    │── 7. Store credentials ──────│                           │
-    │      (resolverBaseUrl, userId, accessToken)              │
+```text
+Requester                 Client                     Resolver
+    |                         |                          |
+    |  1. Generate challenge  |                          |
+    |--- 2. Present link ---->|                          |
+    |                         |--- 3. Pass challenge --->|
+    |<----------- 4. GET app-metadata -------------------|
+    |<----------- 5. POST registration callback ---------|
+    |  6. Save binding        |                          |
+    |------------ 7. GET Resolver metadata ------------->|
 ```
 
 ### Step details
@@ -39,13 +30,13 @@ Requester                     Client App                    Resolver
 
 **Step 3** - The Client App receives the challenge and forwards it to its own Resolver. This is an internal call (provider-specific, not protocol-standardised).
 
-**Step 4** - The Resolver fetches `https://{requesterAppId}/.well-known/ohpp/app-metadata` over TLS. This is the anti-spoofing check: only the real domain owner can serve content at that URL. The Resolver reads the app name, icon, and callback path from this metadata.
+**Step 4** - The Resolver fetches `https://{requesterAppId}/.well-known/ohpp/app-metadata` over TLS. TLS authenticates the serving origin. The Resolver checks that the returned app ID matches the challenge domain and reads the app name, icon and callback path.
 
-**Step 5** - The Resolver constructs the callback URL as `https://{requesterAppId}{registrationCallback}` and POSTs a RegistrationResponse containing: `challengeId`, `resolverBaseUrl`, `userId`, `accessToken`, `registrationId`, `createdAt`.
+**Step 5** - The Resolver constructs the callback URL as `https://{requesterAppId}{registrationCallback}` and sends a JSON POST with the RegistrationResponse fields `challengeId`, `resolverBaseUrl`, `userId`, `accessToken`, `registrationId`, `createdAt`.
 
-**Step 6** - The Requester now knows the Resolver URL for the first time. It fetches `/.well-known/ohpp/metadata` to discover all endpoints.
+**Step 6** - The Requester matches the callback to an outstanding, unexpired challenge for the initiating local account. Validate the response and record the Resolver binding for that account while consuming the challenge once. Return a 2xx response after saving the binding. Reject a callback with an unknown, expired or consumed challenge. A relink establishes a new binding. Keep any still-open requests associated with the binding under which they were created.
 
-**Step 7** - The Requester stores the provider binding for this account, including `resolverBaseUrl`, `userId`, `accessToken` and `registrationId`. Registration is complete.
+**Step 7** - Discover the linked Resolver's endpoints using the stored `resolverBaseUrl`.
 
 ### Error handling
 
@@ -60,85 +51,73 @@ Requester                     Client App                    Resolver
 ### Security properties
 
 - The Requester never needs to know the Resolver URL beforehand
-- The Resolver verifies Requester identity by fetching metadata from the claimed domain over TLS
-- The callback URL is always constructed from the appId domain, so it cannot be redirected by an attacker
+- The Resolver verifies the Requester origin by fetching metadata over TLS
+- Metadata and callback delivery stay on the Requester domain over HTTPS. Reject redirects.
 - Challenge expiry limits the window for interception
 
 ---
 
+## Discovery
+
+Fetch `GET {resolverBaseUrl}/.well-known/ohpp/metadata` at the registered Resolver origin. An origin consists of the scheme, host and port. Use HTTPS for the public exchange. For new implementations, advertise absolute URLs on that origin or paths starting at its root. Use the discovered path and query for `participate`, `participate_status` and `keys` on the registered origin. The SDKs rebase paths from absolute endpoint URLs onto the selected origin for deployments with different hostnames. Keep credentials and key discovery on the selected Resolver origin. See [versioning](04-versioning.md) for how to use the advertised range.
+
 ## Participation
 
-The Resolver signs a record of the answer and how it was obtained. What this establishes about human participation depends on the evidence the Requester verifies. A delegated or automated answer can also carry a valid signature. How a rule or delegate is authorised is provider setup outside this exchange; the generic exchange carries only the signed result and its method evidence.
+The Resolver signs the answer and its reported method. Rules and delegations depend on user authorisation and provider setup. The exchange carries the signed result and method evidence.
 
 ### Sequence
 
-```
-Requester                         Resolver                      Attester (Client App)
-    │                                │                               │
-    │── 1. POST ParticipationRequest ──>│                            │
-    │   (Bearer token + validation.userId)                           │
-    │                                │                               │
-    │                        2. Validate request                     │
-    │                           - token valid?                       │
-    │                           - userId matches token?              │
-    │                           - schema valid?                      │
-    │                           - not expired?                       │
-    │                                │                               │
-    │                                │── 3. Route to device(s) ─────>│
-    │                                │                               │
-    │                                │                       4. Present to human
-    │                                │                          (summary, options)
-    │                                │                               │
-    │                                │                       5. Human participates
-    │                                │                          (biometric/PIN + decision)
-    │                                │                               │
-    │                                │<── 6. Signed attestation ─────│
-    │                                │                               │
-    │<── 7. Return ParticipationAttestation ─│                       │
-    │                                │                               │
-    │── 8. Verify signature ─────────│                               │
-    │      (fetch JWKS from endpoints.keys)                          │
+```text
+Requester                                      Resolver
+    |                                             |
+    |--- POST discovered participate endpoint -->|
+    |<-- requestId, pending ----------------------|
+    |                                             |  Route to compatible client
+    |                                             |  or evaluate provider policy
+    |                                             |  Store signed resolution
+    |--- GET discovered status URL -------------->|
+    |<-- status and envelope if resolved ---------|
+    |                                             |
+    |  Verify against the registered Resolver's keys
 ```
 
 ### Step details
 
 **Step 1** - Requester sends a ParticipationRequest (direct JSON body; see the legacy sole-`payload` wrapper in [Message schemas](01-message-schemas.md#participationrequest)) to the discovered `endpoints.participate` URL. Includes `Authorization: Bearer {accessToken}` header and top-level `validation.userId` in the body. Input constraints, when any, go in the separate top-level `inputValidation` field. The request `id` is a UUID v4 in canonical lowercase hyphenated form; that same spelling is the returned `requestId` and is used in the status/cancel URLs and the signed response.
 
-**Step 2** - Resolver validates: Bearer token is valid, token matches the userId in the body, request schema is correct, request hasn't expired, app is registered for this user, rate limits not exceeded. A duplicate request `id` fails atomically without overwriting the existing request.
+**Step 2** - Resolver validates: Bearer token is valid, token matches the userId in the body, request schema and version are supported, request is within its validity period, app is registered for this user, rate limits not exceeded. A duplicate request `id` fails atomically without overwriting the existing request.
 
-**Step 3** - Resolver delivers the request to the user's registered device(s). How this happens (push notification, WebSocket, polling, or another transport) is provider-specific and internal to the provider; this protocol does not standardise it, and changing requesters must not require client changes.
+**Step 3** - On acceptance the Resolver returns a success response with `requestId` and `status: "pending"`. A Resolver can accept intake before a client receives the request. Check the returned `requestId` against the submitted ID and retain the original request and binding.
 
-**Step 4** - Client App shows the request: app name, action summary, description (if provided), and options or input field based on the type.
+**Step 4** - The provider delivers the typed question to a compatible client or applies a rule or delegation the user has authorised. Client transport and configuration of rules and delegates belong to the provider. Switching Requesters requires no Requester-specific changes to a compatible client. Switching providers also requires compatible client transport.
 
-**Step 5** - Human authenticates (biometric, PIN, or other method chosen by the provider) and makes their decision. The authentication method is the provider's choice and is not itself evidence in the attestation.
+**Step 5** - The provider collects the decision and records the method. A direct client path presents the app name, action summary, any supplied details and the typed options or input. Local authentication is provider-specific.
 
-**Step 6** - For new direct device answers, the Client App builds a JSON object with `id` (new UUID v4), `requestId`, `version` (`"1.0"`), `decision` (`timestamp` and only the applicable `selectedOption`, `selectedOptions`, or `value` field), `resolution` (`method: "direct"`, `endpoint: { type: "device", id }` using the real registered device identifier), and `issuedAt` (the same UTC instant as `decision.timestamp`). The object omits the signature field. The Client App signs its exact UTF-8 bytes with the enrolled device key (ES256) and submits the object to the Resolver as the existing `attestationPayload` string together with the separate `deviceSignature` and `requestId`. Older payloads that contain only a decision field are the legacy form: the Resolver binds the actual pending request id into its representation without claiming device-signed context, and no signature over reconstructed bytes is claimed for them. The Resolver checks the registered key, the authenticated device and user, the submitted request/owner, direct method, times within the request lifetime, and that the typed answer uses allowed option keys or a `value`.
-
-The reference Resolver uses its stored acceptance time as the lower bound for device answers. It allows a device clock at most 30 seconds ahead of its own clock. The signed time must still fall between request creation and expiry. If a slow device clock places a fresh answer before creation, synchronise the clock and answer again while the request remains open.
+**Step 6** - For optional embedded device evidence, the client signs the original UTF-8 response bytes and the Resolver checks the signing key against the authenticated enrollment. See [DeviceAttestation](01-message-schemas.md#deviceattestation-optional-embedded-device-verification) for the evidence sent to the Requester. Clients on the shared demonstration transport submit `requestId`, the `attestationPayload` string and the separate `deviceSignature`. This submission is provider-specific. The reference checks the pending request and owner, typed decision, lifetime and clock skew. Its lower bound includes the stored acceptance time and it allows at most 30 seconds of device clock lead. Older decision-only client payloads on the reference path can yield Resolver-signed answers without embedded device evidence.
 
 **Step 7** - The Resolver countersigns and stores the existing envelope (`innerAttestation`, `outerSignature`, `issuedAt`). For a new direct device answer the inner attestation carries the same `id`, `requestId`, `version`, `decision`, `method`/`endpoint`, and `issuedAt`, plus the device signature block. When embedded proof is supplied, the Resolver also stores the optional sibling `deviceAttestation`, in which it signs the device public-key snapshot taken from authenticated enrollment. The Requester then reads the envelope via status polling (Step 8); any resolution notification is only a prompt to poll.
 
-**Step 8** - Requester polls status (below), fetches the Resolver's JWKS (from `endpoints.keys`), verifies `outerSignature` over `innerAttestation`, checks the signed method shape and any delegated signature for that method (see [Resolution methods](01-message-schemas.md#resolution-methods)), checks `innerAttestation.requestId` matches the submitted canonical id, and reads the typed answer from the verified inner attestation. The status projection fields beside the envelope are unsigned. Unknown, inconsistent, unauthenticated or incomplete method evidence must not drive action. A direct-only policy accepts only a verified direct result bound to the expected request. When the operation requires device proof, it additionally verifies `deviceAttestation` per [Message schemas](01-message-schemas.md#deviceattestation-optional-embedded-device-verification) and rejects the answer if that proof is missing or invalid; direct-device evidence is a separate check from the verified direct method. Only then does it apply its own business checks and act.
+**Step 8** - The Requester polls status and applies [verification](#verification). Use the verified signed answer only after checking the request context and applicable policy.
 
 ### Polling and status
 
-Requesters discover `endpoints.participate_status`, whose value contains a `{requestId}` placeholder, and substitute the canonical request id. For example, with the default path layout:
+Substitute the canonical request ID in `endpoints.participate_status`. Send `Authorization: Bearer {accessToken}` on the GET. The Resolver binds the read to the registration that owns the request. The following paths are examples.
 
+```text
+GET  {resolverBaseUrl}/questions/{requestId}/status
+POST {resolverBaseUrl}/questions/{requestId}/cancel
 ```
-GET  {resolverBaseUrl}/api/participate/{requestId}/status    (Bearer token required)
-POST {resolverBaseUrl}/api/participate/{requestId}/cancel    (Bearer token required)
-```
 
-- `pending` - waiting for human response
-- `resolved` - attestation envelope available at `attestation`
-- `expired` - request timed out (if `expiry` was set)
-- `cancelled` - Requester cancelled the request
+| Status | Requester behaviour |
+| --- | --- |
+| `pending` | Keep polling while the application is willing to wait. |
+| `resolved` | Require an envelope and verify it before using the signed answer. |
+| `expired` | The Resolver reports that the request's expiry was reached. Apply the application's failure policy. |
+| `cancelled` | Apply the application's cancellation policy. |
 
-To cancel a pending request, `POST` the cancel URL derived from the discovered status template by replacing the final `status` segment with `cancel`, with the same Bearer token. Always use the discovered URLs rather than assuming this layout.
+Unknown statuses, transport failures and malformed replies supply no usable decision. A Requester's local wait timeout supplies no information about whether the Resolver has reached a terminal state. Retry or reconcile according to application policy. A fresh request has its own unique ID.
 
-The supplied clients resolve advertised paths against the selected Resolver origin. They derive the cancel URL from the status path. A server configured with an unrelated cancel path needs another agreement with those clients.
-
-Polling is the baseline, always-available mechanism. It is simple and requires nothing of the Requester beyond a periodic `GET`, but it trades latency (the poll interval) for that simplicity, and it means a Requester that is not actively polling learns about a resolution late or not at all.
+Where cancellation is supported, POST with the same Bearer token and no request body to the status URL with only the final path segment `status` replaced by `cancel`. Preserve any earlier segments and the query. Cancellation applies to pending requests. If the request already reached a terminal state, read status to reconcile the outcome. The reference returns `{"status":"cancelled"}` on success and rejects cancellation of an already terminal request. Alternate also supports cancellation of pending requests. Both Requester SDKs derive the cancel URL from the final status segment.
 
 ### Resolution notification (proposed for 1.1)
 
@@ -180,6 +159,7 @@ The reference implementation distinguishes parsing from request validation. Exam
 | User reference differs from the registration | 400 Bad Request |
 | Duplicate request UUID | 409 Conflict |
 | Invalid request fields or already expired | 422 Unprocessable Entity |
+| Unknown or differently owned request on status read | 404 Not Found |
 
 The reference Resolver can store a pending request before a device is enrolled. Acceptance of a request does not establish delivery.
 
@@ -214,13 +194,11 @@ A valid outer (Resolver) signature proves the Resolver signed that inner attesta
 
 Neither result proves the identity of the human (identity verification is the provider's responsibility; `userId` is an opaque identifier on that Resolver), that the human carefully considered their decision, protected on-screen presentation, or physical presence. Resolver-to-client transport is provider-specific; changing the requester does not change the client, and changing the provider may change that transport.
 
-### What the current .NET checks establish
+### Check the expected request
 
-The .NET Requester SDK's `VerifyAttestationAsync` checks the outer ES256 signature against a published Resolver key, validates the signed method shape, verifies a delegated signature against that same key when the method is `delegated`, and verifies embedded device evidence when supplied. It can pass when that device evidence is absent, and it does not itself bind an expected request ID or enforce a direct-only policy; check the original request and policy before acting. Use `VerifyDirectAttestationAsync` to require a verified direct reply bound to the expected request ID, including an eligible browser reply. For direct device evidence, use `VerifyDirectDeviceAttestationAsync` with the expected request ID: it requires a direct result with valid device proof and binds the expected request ID on every path. The Node.js verifier and status client expose the direct-only choice explicitly (`requireDirect`); that choice checks the verified Resolver-signed method, not device evidence, and the status client also binds the polled request ID.
+Use [canonical signed JSON](01-message-schemas.md#canonical-signed-json) and [the security checks](03-security.md#verification). Compare the signed request ID and version with the original request. Check the signed method and any profile evidence it requires. Compare the decision type, values and decision time with the original request and evaluate the policy for that account and operation. The Requester applies these checks before any business effect. Only signed inner fields supply the decision.
 
-The baseline status answer fields (`selectedOption`, `selectedOptions`, `value`) are status projections the SDK returns alongside the attestation envelope. They are separate from the exact signed inner decision even after the outer signature verifies: the outer check covers the reserialised inner model, while the status fields come from the Resolver's status response, not from the signed bytes. A status field alone is a hint that the Resolver reports a resolution. Treat the signed inner decision as the outcome only after the attestation check above, under your own acceptance rules, and do not read a status projection as a substitute for it. Verification of a signature and acceptance of a decision stay separate decisions: a verified attestation still needs the application's own checks, and an application may decline an outcome even when the signature verifies.
-
-A separate in-process evidence API in the .NET Requester SDK lets a caller declare required claims, select one compatible method, and read verified claims with provenance and limits. That API is local to the SDK process. It is not wired into the baseline transport, status polling, or attestation verification above, and supplies zero claims from a legacy resolution. Only `RequirementsMet` satisfies the evidence prerequisite. A `RequiredClaimsUnverified` result retains the claims the method established and lists the required claims that are still unverified. Claims outside the requirement cannot satisfy a missing required claim. End-to-end strict transport for evidence is future work, described in [Proposals](05-proposals.md#evidence-requirements-and-strict-transport-future-work).
+The [Requester integration guide](../06-getting-started/02-integrate-requester.md#sdk-support) describes the SDK entry points. A separate in-process .NET evidence API appraises local claims and returns `RequirementsMet` only when the requested claims are established. The baseline HTTP messages do not carry that API's evidence requirements. [Strict evidence transport](05-proposals.md#evidence-requirements-and-strict-transport-future-work) is future work.
 
 ### Offline verification
 
@@ -290,7 +268,7 @@ The protocol does not define how delegation rules are configured. That's up to t
               |          |     | EXPIRED  |
               |          |     +----------+
               |          |
-              |          | human responds
+              |          | decision recorded
               |          v
               |     +----------+
               |     | RESOLVED |

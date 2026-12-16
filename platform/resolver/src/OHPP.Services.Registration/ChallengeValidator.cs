@@ -50,11 +50,18 @@ public class ChallengeValidator : IChallengeValidator
         if (challenge.ExpiresAt <= _clock.UtcNow)
             return Error.Validation("Challenge has expired", Array.Empty<ValidationFailure>());
 
+        if (challenge.CreatedAt == default || challenge.CreatedAt >= challenge.ExpiresAt)
+            return Error.Validation("createdAt must precede expiresAt", Array.Empty<ValidationFailure>());
+
+        if (!Guid.TryParseExact(challenge.ChallengeId, "N", out _) &&
+            !Guid.TryParseExact(challenge.ChallengeId, "D", out _))
+            return Error.Validation("challengeId must be a compact or hyphenated UUID", Array.Empty<ValidationFailure>());
+
         return challenge;
     }
 
     private static bool IsValidDomainFormat(string appId)
     {
-        return appId.Contains('.') && !appId.Contains(' ');
+        return appId.Contains('.') && Uri.CheckHostName(appId) == UriHostNameType.Dns;
     }
 }

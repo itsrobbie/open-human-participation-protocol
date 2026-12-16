@@ -227,3 +227,175 @@ test('registration binds the response and its signatures to the enrolled endpoin
   assert.equal(env.innerAttestation.signature.keyId, signedInner.publicKeyJwk.kid)
   assert.equal(signedInner.publicKeyJwk.kid, deviceId, 'enrolled endpoint must identify the device key')
 })
+
+const owner = { username: 'owner', password: 'synthetic-owner' }
+const delegate = { username: 'delegate', password: 'synthetic-delegate' }
+const appId = 'requester.test'
+const options = [{ key: 'blue', label: 'Blue' }, { key: 'green', label: 'Green' }]
+
+async function fixture(withChoice = false) {
+  let callback
+  // Keep the synthetic callback token out of test output.
+  const resolver = createAlternate(
+    {
+      origin: 'https://alternate.test', requesterId: appId, requesterOrigin: 'https://requester.test',
+      ...owner, ...(withChoice ? { participationChoice: { automation: true, delegate } } : {}),
+    },
+    async (url, init) => {
+      if (url.pathname === '/.well-known/ohpp/app-metadata')
+        return Response.json({ appId, endpoints: { registrationCallback: '/callback' } })
+      callback = JSON.parse(init.body)
+      return new Response(null, { status: 204 })
+    },
+  )
+  const call = (path, token, body, method = body === undefined ? 'GET' : 'POST') =>
+    resolver({ path, token, body, method })
+  const login = async (credentials) => (await call('/api/auth/login', undefined, credentials)).json.accessToken
+  const ownerToken = await login(owner)
+  const register = async () => {
+    const challengePayload = Buffer.from(JSON.stringify({
+      challengeId: crypto.randomUUID(), requesterAppId: appId,
+      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    })).toString('base64url')
+    assert.equal((await call('/api/registrations/process-challenge', ownerToken, { challengePayload })).status, 200)
+    return callback
+  }
+  const { userId, accessToken } = await register()
+  const metadata = (await call('/.well-known/ohpp/metadata')).json
+  const question = (type = 'select', category = 'manual') => ({
+    id: crypto.randomUUID(), version: '1.0', requester: { appId }, validation: { userId },
+    action: { summary: 'Choose a colour', category }, type,
+    ...(type === 'text' ? {} : { options }),
+    createdAt: new Date().toISOString(),
+  })
+  const statusPath = (id) => new URL(metadata.endpoints.participate_status.replace('{requestId}', id)).pathname
+  const submit = (q) => call(new URL(metadata.endpoints.participate).pathname, accessToken, q)
+  const status = async (q) => (await call(statusPath(q.id), accessToken)).json
+  const device = async () => {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    const { id, deviceToken } = (await call('/api/devices', ownerToken, { name: 'test' })).json
+    assert.equal((await call('/api/devices/me/keys', deviceToken, {
+      algorithm: 'ES256', publicKey: publicKey.export({ format: 'pem', type: 'spki' }),
+    })).status, 200)
+    return {
+      inbox: async () => (await call('/api/devices/me/pending', deviceToken)).json,
+      answer: async (q, decision) => {
+        const timestamp = new Date().toISOString()
+        const attestationPayload = JSON.stringify({
+          id: crypto.randomUUID(), requestId: q.id, version: q.version, decision: { timestamp, ...decision },
+          resolution: { method: 'direct', endpoint: { type: 'device', id } }, issuedAt: timestamp,
+        })
+        const deviceSignature = crypto.sign('sha256', Buffer.from(attestationPayload), {
+          key: privateKey, dsaEncoding: 'ieee-p1363',
+        }).toString('base64url')
+        const result = await call('/api/devices/me/attestations', deviceToken, {
+          requestId: q.id, attestationPayload, deviceSignature,
+        })
+        return { ...result, attestationPayload }
+      },
+    }
+  }
+  return { call, login, register, ownerToken, accessToken, question, statusPath, submit, status, device }
+}
+
+test('multiselect admits only a nonempty set of offered keys', async () => {
+  const f = await fixture()
+  const q = f.question('multiselect')
+  assert.equal((await f.submit(q)).status, 200)
+  const device = await f.device()
+  for (const selectedOptions of [[], ['blue', 'blue'], ['blue', 'unknown']])
+    assert.equal((await device.answer(q, { selectedOptions })).status, 400)
+  const selectedOptions = ['blue', 'green']
+  assert.equal((await device.answer(q, { selectedOptions })).status, 200)
+  assert.deepEqual((await f.status(q)).attestation.innerAttestation.decision.selectedOptions, selectedOptions)
+})
+
+test('text inbox preserves request metadata and signed evidence preserves original UTF-8 bytes', async () => {
+  const f = await fixture()
+  const q = f.question('text')
+  Object.assign(q.action, { description: 'A **short** label', rationale: 'For a sample' })
+  Object.assign(q, {
+    transaction: { id: crypto.randomUUID(), label: 'Sample' }, placeholder: 'Label', masked: true,
+    keyboard: 'default', inputValidation: { required: true },
+  })
+  assert.equal((await f.submit(q)).status, 200)
+  const device = await f.device()
+  const [item] = await device.inbox()
+  for (const key of ['type', 'transaction', 'placeholder', 'masked', 'keyboard', 'inputValidation'])
+    assert.deepEqual(item[key], q[key])
+  for (const key of ['summary', 'description', 'rationale', 'category'])
+    assert.deepEqual(item[key], q.action[key])
+  assert.equal((await device.answer(q, { value: 42 })).status, 400)
+  const answer = await device.answer(q, { value: 'café' })
+  assert.equal(answer.status, 200)
+  const { attestation } = await f.status(q)
+  assert.equal(attestation.innerAttestation.decision.value, 'café')
+  const proof = JSON.parse(Buffer.from(attestation.deviceAttestation.signedInner, 'base64url').toString('utf8'))
+  assert.equal(Buffer.from(proof.payload, 'base64url').toString('utf8'), answer.attestationPayload)
+})
+
+test('automation is opt-in, limited to the owner rule scope and removable', async () => {
+  const path = '/api/participation/rule'
+  const rule = { appId, category: 'routine', selectedOption: 'green' }
+  const regular = await fixture()
+  assert.equal((await regular.call(path, regular.ownerToken, rule, 'PUT')).status, 404)
+  const f = await fixture(true)
+  const delegateToken = await f.login(delegate)
+  assert.equal((await f.call(path, f.ownerToken, rule, 'PUT')).status, 200)
+  assert.equal((await f.call(path, delegateToken, undefined, 'DELETE')).status, 401)
+  const other = f.question()
+  assert.equal((await f.submit(other)).json.status, 'pending')
+  const unavailable = { ...f.question('select', 'routine'), options: [options[0], { key: 'red', label: 'Red' }] }
+  assert.equal((await f.submit(unavailable)).json.status, 'pending')
+  const q = f.question('select', 'routine')
+  await f.submit(q)
+  const { attestation } = await f.status(q)
+  assert.deepEqual(attestation.innerAttestation.decision.selectedOption, rule.selectedOption)
+  assert.equal(attestation.innerAttestation.resolution.method, 'auto-approved')
+  assert.match(attestation.innerAttestation.resolution.autoApproveRule, /routine/)
+  assert.equal(attestation.deviceAttestation, undefined)
+  assert.equal((await f.call(path, f.ownerToken, undefined, 'DELETE')).status, 200)
+  assert.equal((await f.submit(f.question('select', 'routine'))).json.status, 'pending')
+})
+
+test('only the distinct authorised delegate can answer a granted select request', async () => {
+  const f = await fixture(true)
+  const token = await f.login(delegate)
+  const { id: delegateId } = (await f.call('/api/users/me', token, {})).json
+  const q = f.question()
+  await f.submit(q)
+  const path = '/api/participation/' + q.id
+  const grant = () => f.call(path + '/delegate', f.ownerToken, { delegateId }, 'PUT')
+  const answer = (actor, selectedOption = 'blue') => f.call(path + '/answer', actor, { selectedOption })
+  assert.equal((await answer(token)).status, 404)
+  assert.equal((await f.call(path + '/delegate', token, { delegateId }, 'PUT')).status, 401)
+  assert.equal((await grant()).status, 200)
+  const device = await f.device()
+  assert.deepEqual(await device.inbox(), [])
+  assert.equal((await device.answer(q, { selectedOption: 'blue' })).status, 400)
+  assert.equal((await answer(f.ownerToken)).status, 401)
+  assert.equal((await answer(token, 'unknown')).status, 400)
+  assert.equal((await f.call(path + '/delegate', f.ownerToken, undefined, 'DELETE')).status, 200)
+  assert.equal((await answer(token)).status, 404)
+  assert.equal((await grant()).status, 200)
+  assert.equal((await answer(token)).status, 200)
+  const { attestation } = await f.status(q)
+  const { resolution, decision } = attestation.innerAttestation
+  assert.equal(resolution.method, 'delegated')
+  assert.equal(resolution.delegatedTo, delegateId)
+  assert.equal(resolution.delegatedAttestation.resolution.method, 'direct')
+  assert.deepEqual(resolution.delegatedAttestation.decision, decision)
+  assert.equal(attestation.deviceAttestation, undefined)
+})
+
+test('cancellation uses the discovered final segment and remains registration-bound', async () => {
+  const f = await fixture()
+  const q = f.question()
+  await f.submit(q)
+  const path = f.statusPath(q.id).replace(/\/status$/, '/cancel')
+  const foreign = await f.register()
+  assert.equal((await f.call(path, foreign.accessToken, undefined, 'POST')).status, 404)
+  assert.equal((await f.call(path, f.accessToken, undefined, 'POST')).status, 200)
+  assert.equal((await f.status(q)).status, 'cancelled')
+  assert.equal((await f.call(path, f.accessToken, undefined, 'POST')).status, 409)
+})

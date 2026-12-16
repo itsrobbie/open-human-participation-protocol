@@ -83,7 +83,8 @@ public static class OhppResolverEndpoints
             }
 
             // Validate the protocol payload
-            var errors = RequestValidationPipeline.Validate(payload, DateTimeOffset.UtcNow);
+            var errors = RequestValidationPipeline.Validate(
+                payload, DateTimeOffset.UtcNow, options.ProtocolVersionMin, options.ProtocolVersionMax);
             if (errors.Count > 0)
                 return Results.UnprocessableEntity(new { errors });
 

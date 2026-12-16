@@ -1,0 +1,463 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ohpp:schema:1.0",
+  "title": "OHPP 1.0 ES256 conformance message schemas",
+  "description": "Select the message to validate using its #/$defs/ fragment. These structural checks supplement the specification for the canonical 1.0 ES256 profile. Signature verification, trusted discovery, request binding, time and version-range comparisons, and evidence policy require separate checks. Unfamiliar optional members are permitted unless reserved by the message shape.",
+  "$defs": {
+    "NonBlank": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "UuidV4": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "ChallengeId": {
+      "description": "The registration SDKs also emit the compact spelling of a UUID v4.",
+      "anyOf": [
+        { "$ref": "#/$defs/UuidV4" },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$"
+        }
+      ]
+    },
+    "DomainName": {
+      "type": "string",
+      "format": "hostname"
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ProfileVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "AdvertisedVersion": {
+      "description": "Major 1 and a canonical nonnegative decimal minor through 2147483647. Compare the endpoints of a range numerically during discovery.",
+      "type": "string",
+      "pattern": "^1\\.(?:0|[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]|214748364[0-7])$"
+    },
+    "WebUrl": {
+      "description": "HTTP URL shape. The ceremony and deployment determine allowed schemes and origins.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://[^/?#\\s]+"
+    },
+    "OriginPath": {
+      "type": "string",
+      "format": "uri-reference",
+      "pattern": "^/(?![/\\\\])"
+    },
+    "DiscoveredEndpoint": {
+      "anyOf": [
+        { "$ref": "#/$defs/WebUrl" },
+        { "$ref": "#/$defs/OriginPath" }
+      ]
+    },
+    "InputValidation": {
+      "description": "Client input hints. Comparing bounds and applying them to an answer require context.",
+      "type": "object",
+      "properties": {
+        "required": { "type": "boolean" },
+        "min": { "type": ["number", "null"] },
+        "max": { "type": ["number", "null"] },
+        "pattern": { "type": ["string", "null"], "format": "regex" }
+      }
+    },
+    "RequestOption": {
+      "type": "object",
+      "required": ["key", "label"],
+      "properties": {
+        "key": { "$ref": "#/$defs/NonBlank" },
+        "label": { "$ref": "#/$defs/NonBlank", "maxLength": 100, "type": "string" },
+        "freeText": { "type": ["boolean", "null"] },
+        "placeholder": { "type": ["string", "null"] },
+        "validation": {
+          "anyOf": [{ "$ref": "#/$defs/InputValidation" }, { "type": "null" }]
+        }
+      }
+    },
+    "ParticipationRequest": {
+      "description": "The canonical direct request body. Check unique option keys, token ownership, request ID reuse and expiry at intake.",
+      "type": "object",
+      "required": ["id", "version", "requester", "validation", "action", "type", "createdAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UuidV4" },
+        "version": { "$ref": "#/$defs/ProfileVersion" },
+        "requester": {
+          "type": "object",
+          "required": ["appId"],
+          "properties": {
+            "appId": { "$ref": "#/$defs/DomainName" }
+          }
+        },
+        "validation": {
+          "type": "object",
+          "required": ["userId"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/NonBlank" }
+          },
+          "additionalProperties": false
+        },
+        "action": {
+          "type": "object",
+          "required": ["summary"],
+          "properties": {
+            "summary": { "$ref": "#/$defs/NonBlank", "type": "string", "maxLength": 200 },
+            "description": { "type": ["string", "null"], "maxLength": 2000 },
+            "rationale": { "type": ["string", "null"], "maxLength": 500 },
+            "category": { "type": ["string", "null"], "maxLength": 50 }
+          }
+        },
+        "type": {
+          "type": "string",
+          "enum": ["select", "multiselect", "text", "number", "date", "datetime", "signature"]
+        },
+        "options": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/RequestOption" }
+        },
+        "placeholder": { "type": ["string", "null"] },
+        "masked": { "type": ["boolean", "null"] },
+        "keyboard": {
+          "type": ["string", "null"],
+          "enum": ["default", "email", "phone", "url", "number", null]
+        },
+        "inputValidation": {
+          "anyOf": [{ "$ref": "#/$defs/InputValidation" }, { "type": "null" }]
+        },
+        "expiry": {
+          "anyOf": [{ "$ref": "#/$defs/Timestamp" }, { "type": "null" }]
+        },
+        "transaction": {
+          "type": ["object", "null"],
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/UuidV4" },
+            "label": { "type": ["string", "null"], "maxLength": 100 }
+          }
+        },
+        "createdAt": { "$ref": "#/$defs/Timestamp" },
+        "payload": false
+      },
+      "if": {
+        "properties": { "type": { "enum": ["select", "multiselect"] } }
+      },
+      "then": {
+        "required": ["options"],
+        "properties": { "options": { "type": "array", "minItems": 2 } }
+      },
+      "else": {
+        "properties": { "options": { "type": "null" } }
+      }
+    },
+    "Decision": {
+      "description": "The associated request supplies the type and allowed answers. Numeric, date, datetime and signature answers use a string in value; free text can accompany a choice.",
+      "type": "object",
+      "required": ["timestamp"],
+      "properties": {
+        "selectedOption": {
+          "anyOf": [{ "$ref": "#/$defs/NonBlank" }, { "type": "null" }]
+        },
+        "selectedOptions": {
+          "type": ["array", "null"],
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/NonBlank" }
+        },
+        "value": { "type": ["string", "null"] },
+        "timestamp": { "$ref": "#/$defs/Timestamp" }
+      },
+      "anyOf": [
+        { "required": ["selectedOption"], "properties": { "selectedOption": { "type": "string" } } },
+        { "required": ["selectedOptions"], "properties": { "selectedOptions": { "type": "array" } } },
+        { "required": ["value"], "properties": { "value": { "type": "string" } } }
+      ],
+      "not": {
+        "required": ["selectedOption", "selectedOptions"],
+        "properties": {
+          "selectedOption": { "type": "string" },
+          "selectedOptions": { "type": "array" }
+        }
+      }
+    },
+    "Endpoint": {
+      "description": "The type and identifier are reported by the Resolver. Only the optional evidence profiles constrain the type.",
+      "type": "object",
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "$ref": "#/$defs/NonBlank" },
+        "id": { "$ref": "#/$defs/NonBlank" }
+      }
+    },
+    "Resolution": {
+      "description": "Canonical signed methods. Historical automated spellings belong to separate compatibility readers.",
+      "type": "object",
+      "required": ["method", "endpoint"],
+      "properties": {
+        "method": { "enum": ["direct", "auto-approved", "delegated"] },
+        "endpoint": { "$ref": "#/$defs/Endpoint" },
+        "autoApproveRule": {
+          "anyOf": [{ "$ref": "#/$defs/NonBlank" }, { "type": "null" }]
+        },
+        "delegatedTo": {
+          "anyOf": [{ "$ref": "#/$defs/NonBlank" }, { "type": "null" }]
+        },
+        "delegatedAttestation": {
+          "anyOf": [{ "$ref": "#/$defs/DelegatedAttestation" }, { "type": "null" }]
+        },
+        "delegatedSignature": {
+          "anyOf": [{ "$ref": "#/$defs/Es256Signature" }, { "type": "null" }]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "method": { "const": "auto-approved" } } },
+          "then": {
+            "required": ["autoApproveRule"],
+            "properties": { "autoApproveRule": { "type": "string" } }
+          },
+          "else": { "properties": { "autoApproveRule": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "method": { "const": "delegated" } } },
+          "then": {
+            "required": ["delegatedTo", "delegatedAttestation", "delegatedSignature"],
+            "properties": {
+              "delegatedTo": { "type": "string" },
+              "delegatedAttestation": { "type": "object" },
+              "delegatedSignature": { "type": "object" }
+            }
+          },
+          "else": {
+            "properties": {
+              "delegatedTo": { "type": "null" },
+              "delegatedAttestation": { "type": "null" },
+              "delegatedSignature": { "type": "null" }
+            }
+          }
+        }
+      ]
+    },
+    "SignatureInfo": {
+      "description": "In an inner attestation without device proof, value can carry an opaque Resolver authentication marker.",
+      "type": "object",
+      "required": ["algorithm", "keyId", "value"],
+      "properties": {
+        "algorithm": { "const": "ES256" },
+        "keyId": { "$ref": "#/$defs/NonBlank" },
+        "value": { "$ref": "#/$defs/NonBlank" }
+      }
+    },
+    "Es256Signature": {
+      "$ref": "#/$defs/SignatureInfo",
+      "description": "Unpadded base64url encoding of 64 bytes (P1363). The reader verifies those bytes.",
+      "type": "object",
+      "properties": {
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$" }
+      }
+    },
+    "ParticipationAttestation": {
+      "type": "object",
+      "required": ["id", "requestId", "version", "decision", "resolution", "signature", "issuedAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/UuidV4" },
+        "requestId": { "$ref": "#/$defs/UuidV4" },
+        "version": { "$ref": "#/$defs/ProfileVersion" },
+        "decision": { "$ref": "#/$defs/Decision" },
+        "resolution": { "$ref": "#/$defs/Resolution" },
+        "signature": { "$ref": "#/$defs/SignatureInfo" },
+        "issuedAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "DelegatedAttestation": {
+      "$ref": "#/$defs/ParticipationAttestation",
+      "description": "One-hop same-Resolver profile. The reader checks the endpoint suffix, matching decisions and request, and the nested signature with the trusted Resolver key.",
+      "type": "object",
+      "properties": {
+        "resolution": {
+          "type": "object",
+          "properties": {
+            "method": { "const": "direct" },
+            "endpoint": {
+              "type": "object",
+              "properties": {
+                "type": { "const": "browser" },
+                "id": { "type": "string", "pattern": "^web:\\S" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "DeviceAttestation": {
+      "description": "Optional Resolver endorsement of the exact decoded signedInner bytes. Decoding, key matching, cross-checking the enclosed data and verifying signatures are reader responsibilities.",
+      "type": "object",
+      "required": ["signedInner", "outerSignature"],
+      "properties": {
+        "signedInner": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$"
+        },
+        "outerSignature": { "$ref": "#/$defs/Es256Signature" }
+      }
+    },
+    "AttestationEnvelope": {
+      "type": "object",
+      "required": ["innerAttestation", "outerSignature", "issuedAt"],
+      "properties": {
+        "innerAttestation": { "$ref": "#/$defs/ParticipationAttestation" },
+        "outerSignature": { "$ref": "#/$defs/Es256Signature" },
+        "issuedAt": { "$ref": "#/$defs/Timestamp" },
+        "deviceAttestation": {
+          "anyOf": [{ "$ref": "#/$defs/DeviceAttestation" }, { "type": "null" }]
+        }
+      },
+      "if": {
+        "required": ["deviceAttestation"],
+        "properties": { "deviceAttestation": { "type": "object" } }
+      },
+      "then": {
+        "properties": {
+          "innerAttestation": {
+            "type": "object",
+            "properties": {
+              "resolution": {
+                "type": "object",
+                "properties": {
+                  "method": { "const": "direct" },
+                  "endpoint": {
+                    "type": "object",
+                    "properties": { "type": { "const": "device" } }
+                  }
+                }
+              },
+              "signature": { "$ref": "#/$defs/Es256Signature" }
+            }
+          }
+        }
+      }
+    },
+    "StatusResponse": {
+      "description": "Some Resolvers omit the echoed requestId. Bind the signed requestId to the expected request independently. The decision fields by the envelope are unsigned projections.",
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "requestId": { "$ref": "#/$defs/UuidV4" },
+        "status": { "enum": ["pending", "resolved", "expired", "cancelled"] },
+        "attestation": {
+          "anyOf": [{ "$ref": "#/$defs/AttestationEnvelope" }, { "type": "null" }]
+        },
+        "selectedOption": { "type": ["string", "null"] },
+        "selectedOptions": { "type": ["array", "null"], "items": { "type": "string" } },
+        "value": { "type": ["string", "null"] }
+      },
+      "if": { "properties": { "status": { "const": "resolved" } } },
+      "then": {
+        "required": ["attestation"],
+        "properties": { "attestation": { "type": "object" } }
+      },
+      "else": { "properties": { "attestation": { "type": "null" } } }
+    },
+    "P256Coordinate": {
+      "description": "Unpadded base64url encoding of 32 bytes.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "Es256PublicKey": {
+      "type": "object",
+      "required": ["kty", "kid", "alg", "use", "crv", "x", "y"],
+      "properties": {
+        "kty": { "const": "EC" },
+        "kid": { "$ref": "#/$defs/NonBlank" },
+        "alg": { "const": "ES256" },
+        "use": { "const": "sig" },
+        "crv": { "const": "P-256" },
+        "x": { "$ref": "#/$defs/P256Coordinate" },
+        "y": { "$ref": "#/$defs/P256Coordinate" },
+        "d": false
+      }
+    },
+    "PublicKeySet": {
+      "description": "Public ES256 signing keys for the conformance profile. Trust in the key set comes from the Resolver discovery ceremony or an independently trusted offline copy.",
+      "type": "object",
+      "required": ["keys"],
+      "properties": {
+        "keys": { "type": "array", "items": { "$ref": "#/$defs/Es256PublicKey" } }
+      }
+    },
+    "ServiceMetadata": {
+      "type": "object",
+      "required": ["name", "protocolVersion", "endpoints"],
+      "properties": {
+        "name": { "$ref": "#/$defs/NonBlank" },
+        "protocolVersion": {
+          "type": "object",
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "$ref": "#/$defs/AdvertisedVersion" },
+            "max": { "$ref": "#/$defs/AdvertisedVersion" }
+          }
+        },
+        "endpoints": {
+          "type": "object",
+          "required": ["participate", "participate_status", "keys"],
+          "properties": {
+            "participate": { "$ref": "#/$defs/DiscoveredEndpoint" },
+            "participate_status": {
+              "type": "string",
+              "format": "uri-template",
+              "pattern": "^(?:https?://[^/?#\\s]+|/(?![/\\\\])).*\\{requestId\\}"
+            },
+            "keys": { "$ref": "#/$defs/DiscoveredEndpoint" },
+            "federation": {
+              "anyOf": [{ "$ref": "#/$defs/DiscoveredEndpoint" }, { "type": "null" }]
+            }
+          }
+        }
+      }
+    },
+    "RequesterAppMetadata": {
+      "type": "object",
+      "required": ["appId", "name", "endpoints", "version"],
+      "properties": {
+        "appId": { "$ref": "#/$defs/DomainName" },
+        "name": { "$ref": "#/$defs/NonBlank" },
+        "icon": { "type": ["string", "null"], "format": "uri" },
+        "endpoints": {
+          "type": "object",
+          "required": ["registrationCallback"],
+          "properties": {
+            "registrationCallback": { "$ref": "#/$defs/OriginPath" }
+          }
+        },
+        "version": { "$ref": "#/$defs/AdvertisedVersion" }
+      }
+    },
+    "RegistrationChallenge": {
+      "description": "Only the defined challenge fields supply input to registration. Discover the callback from the appId domain.",
+      "type": "object",
+      "required": ["challengeId", "requesterAppId", "expiresAt", "createdAt"],
+      "properties": {
+        "challengeId": { "$ref": "#/$defs/ChallengeId" },
+        "requesterAppId": { "$ref": "#/$defs/DomainName" },
+        "expiresAt": { "$ref": "#/$defs/Timestamp" },
+        "createdAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "RegistrationResponse": {
+      "type": "object",
+      "required": ["challengeId", "resolverBaseUrl", "userId", "accessToken", "registrationId", "createdAt"],
+      "properties": {
+        "challengeId": { "$ref": "#/$defs/ChallengeId" },
+        "resolverBaseUrl": { "$ref": "#/$defs/WebUrl" },
+        "userId": { "$ref": "#/$defs/NonBlank" },
+        "accessToken": { "$ref": "#/$defs/NonBlank" },
+        "registrationId": { "$ref": "#/$defs/UuidV4" },
+        "createdAt": { "$ref": "#/$defs/Timestamp" }
+      }
+    }
+  }
+}

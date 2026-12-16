@@ -38,7 +38,7 @@ test('unknown and orchestration inputs fail wide with only host tests in fast', 
     assert.equal(p.fallback, true)
     assert.ok(p.suites.includes('test'))
     assert.ok(p.fast.includes('test-contracts'))
-    assert.ok(p.fast.every(t => /^(test-unit-|test-contracts$|test-ios-strict-native-host$|flutter-test-unit$)/.test(t)))
+    assert.ok(p.fast.every(t => /^(conformance$|test-unit-|test-contracts$|test-ios-strict-native-host$|flutter-test-unit$)/.test(t)))
     assert.equal(new Set(p.suites).size, p.suites.length)
   }
 })
@@ -95,14 +95,18 @@ test('reject incomplete reports and surface skipped cases from each host runner'
   })).status, 'failed')
 })
 
+const schemaResults = '# pass 3\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0'
+const dotnetResults = 'Passed! - Failed: 0, Passed: 5, Skipped: 0, Total: 5'
+
 test('building Node consumers uses one fresh SDK and one coverage run', () => {
   const commands = []
   const result = run(plan(['sdks/node/src/index.ts']), (target, goals) => {
     commands.push(...goals)
-    return {status:0,stdout:'Tests  4 passed (4)'}
+    const stdout = target === 'conformance' ? schemaResults + '\n' + dotnetResults : 'Tests  4 passed (4)'
+    return {status:0,stdout}
   })
   assert.equal(result.status, 'passed')
-  assert.deepEqual(commands, ['coverage-floors','build-node-sdk','test-unit-pizza','test-unit-marketplace'])
+  assert.deepEqual(commands, ['conformance','BUNDLE=','coverage-floors','test-unit-pizza','test-unit-marketplace'])
 })
 
 test('cross-language fixture consumers and explicit bridge tests cannot disappear into ordinary widget discovery', () => {
@@ -120,4 +124,29 @@ test('cross-language fixture consumers and explicit bridge tests cannot disappea
 test('scripted agent logic runs with contracts, browser wiring only for implementation changes', () => {
   assert.deepEqual(selected(['demo/agent/tests/logic.test.js']), ['test-contracts'])
   assert.deepEqual(selected(['demo/agent/src/main.js']), ['test-contracts', 'test'])
+})
+
+test('offline conformance inputs select only their standalone host check and existing consumers', () => {
+  for (const [file, expected] of [
+    ['conformance/schema.test.mjs', ['conformance']],
+    ['demo/interop/alternate/conformance.mjs', ['conformance']],
+    ['demo/interop/alternate/requester-metadata.json', ['conformance']],
+    ['demo/interop/alternate/alternate.mjs', ['test-contracts', 'conformance']],
+    ['docs/04-specification/schemas/ohpp-1.0.schema.json', ['test-unit-site', 'conformance']],
+    ['docs/04-specification/examples/conformance.json', ['test-unit-site', 'conformance']],
+    ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ConformanceBundleTests.cs', ['conformance']],
+  ]) assert.deepEqual(selected([file]), expected, file)
+})
+
+test('working-tree conformance runs the default bundle and requires results from both test runners', () => {
+  const selection = plan(['conformance/check.mjs'])
+  const report = run(selection, (target, goals) => {
+    assert.equal(target, 'conformance')
+    assert.deepEqual(goals, ['conformance', 'BUNDLE='])
+    return {status:0, stdout:schemaResults + '\n' + dotnetResults}
+  })
+  assert.equal(report.status, 'passed')
+  assert.equal(report.results[0].passed, 8)
+  for (const stdout of [schemaResults, dotnetResults, schemaResults.replace('# skipped 0', '# skipped 1') + '\n' + dotnetResults])
+    assert.equal(run(selection, () => ({status:0, stdout})).status, 'failed')
 })

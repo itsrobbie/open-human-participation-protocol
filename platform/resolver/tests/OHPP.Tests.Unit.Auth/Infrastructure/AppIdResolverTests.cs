@@ -31,13 +31,13 @@ public class AppIdResolverTests
     }
 
     [Fact]
-    public void DevModeResolver_NoOverride_FallsBackToHttp()
+    public void DevModeResolver_NoOverride_UsesHttps()
     {
         var overrides = new Dictionary<string, string>();
         var sut = new DevModeAppIdResolver(overrides);
 
         var result = sut.ResolveBaseUrl("unknown.test");
 
-        result.Should().Be("http://unknown.test");
+        result.Should().Be("https://unknown.test");
     }
 }

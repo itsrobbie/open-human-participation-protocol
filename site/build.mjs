@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { chapters, sources, vector } from './inputs.mjs'
+import { chapters, sources, downloads } from './inputs.mjs'
 import { render, repo, escape as esc } from './render.mjs'
 import { homepage } from './home.mjs'
 
@@ -17,7 +17,7 @@ fs.cpSync('assets', 'dist/assets', {
 })
 const write = (file, data) => fs.writeFileSync('dist/' + file, data)
 const read = (file) => fs.readFileSync('../' + file)
-write('reference/device-attestation.json', read(vector))
+for (const [source, destination] of downloads) write(destination, read(source))
 const go = (href, label, style = '') =>
   `<a class="go ${style}" href="${href}">${label}<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="${href.startsWith('https:') ? 'M4 16 16 4M5 4h11v11' : 'M3 10h14M11 4l6 6-6 6'}" stroke="currentColor" stroke-width="1.8"/></svg></a>`
 const eyebrow = (t) => `<p class="micro tag">${t}</p>`
@@ -59,6 +59,10 @@ const metadata = {
   versioning: [
     'Protocol versioning',
     'See how OHPP handles message versions, compatibility and changes to the protocol.',
+  ],
+  conformance: [
+    'Test your OHPP implementation',
+    'Compare signed replies across the Node.js and .NET SDKs, download test cases and check which combinations have been demonstrated.',
   ],
   proposals: [
     'Protocol proposals',
@@ -162,11 +166,13 @@ for (const [source, file] of sources) {
     <a href="${origin}sdks/node/README.md">Node.js SDK ↗</a>`
     : `<p class="micro">Specification</p>${chapterLinks(slug)}
     <p class="micro">Resources</p>
-    <a href="reference/device-attestation.json">Signed example</a>
+    <a href="reference/ohpp-1.0.schema.json">JSON Schema</a>
+    <a href="reference/conformance.json">Signed test cases</a>
+    <a href="reference/device-attestation.json">Device example</a>
     <a href="start.html">Browser demo</a>`
   const next = chapters[chapters.findIndex(([name]) => name === slug) + 1]
   const onward =
-    slug === 'versioning'
+    slug === 'conformance'
       ? go('start.html', 'Try the browser demo')
       : start || !next
         ? go('specification.html', 'Read the specification')

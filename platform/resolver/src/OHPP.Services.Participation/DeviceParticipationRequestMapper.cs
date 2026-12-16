@@ -10,6 +10,8 @@ public static class DeviceParticipationRequestMapper
         using var document = JsonDocument.Parse(request.RequestPayload);
         var root = document.RootElement;
         var action = root.TryGetProperty("action", out var actionElement) ? actionElement : default;
+        var transaction = root.TryGetProperty("transaction", out var transactionElement) ? transactionElement : default;
+        var transactionId = ReadString(transaction, "id");
 
         return new DeviceParticipationRequest
         {
@@ -17,12 +19,14 @@ public static class DeviceParticipationRequestMapper
             AppId = request.AppId,
             Summary = ReadString(action, "summary") ?? request.ActionSummary,
             Description = ReadString(action, "description"),
-            Rationale = ReadString(root, "rationale"),
+            Rationale = ReadString(action, "rationale") ?? ReadString(root, "rationale"),
             Category = ReadString(action, "category"),
             Type = request.Type,
             Options = ReadOptions(root),
             Expiry = request.ExpiresAt,
             ReceivedAt = request.CreatedAt,
+            TransactionId = transactionId,
+            TransactionLabel = transactionId is null ? null : ReadString(transaction, "label"),
             RequiresDevice = request.RequiresDevice
         };
     }

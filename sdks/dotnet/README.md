@@ -66,6 +66,8 @@ var decision = envelope.InnerAttestation.Decision;
 
 If pending, schedule another status read for the same ID up to expiry. Send the request only once. Before acting, check the signed choice against the original options, the expiry and your own policy.
 
+`GetStatusAsync` retrieves the envelope. For policies that permit all supported methods, call `VerifyRequestAttestationAsync(envelope, request.Id, resolverUrl)` before reading the signed answer. For direct responses use `VerifyDirectAttestationAsync` or the device check above. Check the signed version against the submitted version. [Compare the results across SDKs](../../docs/04-specification/06-conformance.md).
+
 ### Local evidence API (in-process only)
 
 `OHPP.Sdk` also ships a synchronous, local evidence API. It is not wired into `SendRequestAsync`, status polling, or `VerifyAttestationAsync`, and a legacy resolution supplies zero evidence claims to it. There is no HTTP transport, default verifier, or plugin loader behind it: you supply the method catalog and the trust inputs yourself, in trusted local code.

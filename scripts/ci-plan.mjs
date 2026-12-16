@@ -8,9 +8,10 @@ import { plan } from './verify.mjs'
 const jobFlags = new Map([
   ['contracts', null], ['coverage-floors', 'coverage'], ['e2e', 'e2e'], ['dotnet', 'dotnet'],
   ['bank-ui', 'bank_ui'], ['portal', 'portal'], ['native', 'native'], ['flutter', 'flutter'],
-  ['strict', 'strict'], ['site', 'site'], ['pages-deploy', 'site'],
+  ['strict', 'strict'], ['site', 'site'], ['pages-deploy', 'site'], ['conformance', 'conformance'],
 ])
 const flags = [...new Set(jobFlags.values())].filter(Boolean)
+const independentlyRoutedAdditions = new Set(['site', 'pages-deploy', 'conformance'])
 const workflowPath = /^\.github\/workflows\/[^/]+\.ya?ml$/
 const laneSuites = {
   host: ['test-unit-sdk', 'test-unit-lab', 'test-unit-bank', 'test-unit-bank-offline', 'test-unit-resolver'],
@@ -44,7 +45,7 @@ export function selectJobs(paths, changedWorkloads) {
   }
   for (const file of paths) {
     jobs.site ||= siteInput(file)
-    if ((/\.md$/i.test(file) && !file.startsWith('docs/')) || file.startsWith('.github/workflows/') ||
+    if ((/\.md$/i.test(file) && !file.startsWith('docs/') && !file.startsWith('conformance/')) || file.startsWith('.github/workflows/') ||
         ['scripts/verify.mjs', 'scripts/ci-plan.mjs'].includes(file)) continue
     if (file === 'scripts/check-coverage-floors.mjs') {
       jobs.coverage = true
@@ -62,8 +63,9 @@ export function selectJobs(paths, changedWorkloads) {
     if (selection.fallback) return fallback('shared or unknown changed input')
     const suites = new Set(selection.suites)
     jobs.coverage ||= suites.has('test-unit-node-sdk')
+    jobs.conformance ||= suites.has('conformance')
     jobs.e2e ||= suites.has('test') || suites.has('test-integration') ||
-      file.startsWith('demo/interop/alternate/')
+      file === 'demo/interop/alternate/alternate.mjs'
     for (const lane of dotnetLanes)
       if (laneSuites[lane].some(name => suites.has(name))) lanes.add(lane)
     jobs.bank_ui ||= suites.has('test-unit-bank-ui')
@@ -164,8 +166,8 @@ export function planEvent(env, runGit = git, parseWorkflows = parseYAML) {
   try {
     const before = workflowJobs(baseline, runGit, parseWorkflows)
     const after = workflowJobs(checkout, runGit, parseWorkflows)
-    // New publication jobs own no application runners. Removals still fail wide.
-    if ([...after.keys()].some(id => !before.has(id) && jobFlags.get(id) !== 'site') ||
+    // These jobs can be added without changing other runners. Removals fail wide.
+    if ([...after.keys()].some(id => !before.has(id) && !independentlyRoutedAdditions.has(id)) ||
         [...before.keys()].some(id => !after.has(id)))
       return fallback('workflow job IDs changed')
     const changed = [...after.keys()].filter(id => !isDeepStrictEqual(before.get(id), after.get(id)))
