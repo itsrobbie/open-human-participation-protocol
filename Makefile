@@ -17,7 +17,7 @@
 # Mixed invocations still initialise it if any target needs the stack.
 _BANK_OFFLINE_ONLY :=
 ifneq ($(MAKECMDGOALS),)
-ifeq ($(filter-out help help-all test-unit flutter-test flutter-test-golden coverage-floors coverage-node-sdk build-node-sdk _check-phone-export verify verify-plan verify-json test-contracts test-unit-sdk test-unit-resolver test-unit-cli test-unit-insurance test-unit-node-sdk test-unit-marketplace test-unit-pizza test-unit-portal flutter-test-unit test-unit-bank test-unit-bank-ui test-integration-bank test-bank-phone-tls install-bank-ui test-unit-bank-offline test-unit-bank-base-offline test-unit-bank-lab-fence test-integration-bank-lab-fence test-ios-strict-native-host test-phone-host build-ios-strict-native-generic test-unit-lab test-resolver-http test-lab-composition test-lab-journey test-lab-strict-tls,$(MAKECMDGOALS)),)
+ifeq ($(filter-out help help-all conformance test-unit flutter-test flutter-test-golden coverage-floors coverage-node-sdk build-node-sdk _check-phone-export verify verify-plan verify-json test-contracts test-unit-sdk test-unit-resolver test-unit-cli test-unit-insurance test-unit-node-sdk test-unit-marketplace test-unit-pizza test-unit-portal flutter-test-unit test-unit-bank test-unit-bank-ui test-integration-bank test-bank-phone-tls install-bank-ui test-unit-bank-offline test-unit-bank-base-offline test-unit-bank-lab-fence test-integration-bank-lab-fence test-ios-strict-native-host test-phone-host build-ios-strict-native-generic test-unit-lab test-resolver-http test-lab-composition test-lab-journey test-lab-strict-tls,$(MAKECMDGOALS)),)
 _BANK_OFFLINE_ONLY := 1
 endif
 endif
@@ -49,6 +49,7 @@ help: ## Show the getting-started guide and common commands
 	@printf '    make cli              \033[2mRun the terminal attester simulator\033[0m\n'
 	@printf '\n'
 	@printf '  \033[1mTEST\033[0m\n'
+	@printf '    make conformance      \033[2mTest OHPP responses against both SDKs without a stack\033[0m\n'
 	@printf '    make verify           \033[2mCheck affected host suites and list separate gates\033[0m\n'
 	@printf '    make verify-plan      \033[2mPreview affected targets as JSON without running them\033[0m\n'
 	@printf '    make verify-json      \033[2mRun affected host checks with JSON output\033[0m\n'
@@ -403,6 +404,7 @@ test-contracts: ## Validate Makefile and Compose developer surfaces
 
 test-unit: ## Run all unit tests (SDKs + resolver + CLI + bank + insurance + node apps)
 	$(MAKE) test-contracts
+	$(MAKE) conformance
 	$(MAKE) test-unit-sdk
 	$(MAKE) test-unit-resolver
 	$(MAKE) test-unit-bank
@@ -417,16 +419,42 @@ test-unit: ## Run all unit tests (SDKs + resolver + CLI + bank + insurance + nod
 	$(MAKE) test-unit-marketplace
 
 # One concrete project per invocation. Empty filters and skipped cases are failures.
+# An optional second argument prepares inputs in the same temporary directory.
 define checked_project
 @dir=$$(mktemp -d) || exit 1; trap 'rm -rf "$$dir"' EXIT; \
-dotnet test $(1) --logger 'trx;LogFileName=results.trx' --results-directory "$$dir" -- RunConfiguration.TreatNoTestsAsError=true && \
+$(2) dotnet test $(1) --logger 'trx;LogFileName=results.trx' --results-directory "$$dir" -- RunConfiguration.TreatNoTestsAsError=true && \
 grep -Eq '<Counters .*executed="[1-9][0-9]*".*notExecuted="0"' "$$dir/results.trx" || \
 { echo "Expected a successful, nonempty test run without skips" >&2; exit 1; }
 endef
 
+# Use a fresh Alternate capture by default. BUNDLE selects another producer's
+# local, public test output. Both readers see the same bytes in either mode.
+define prepare_capture
+set -eu; if [ -n "$${BUNDLE:-}" ]; then \
+  cp -- "$$BUNDLE" "$$dir/replies.json"; \
+else \
+  node demo/interop/alternate/conformance.mjs > "$$dir/replies.json"; \
+fi; \
+node conformance/check.mjs "$$dir/replies.json"; \
+export OHPP_CONFORMANCE_BUNDLE="$$dir/replies.json";
+endef
+
+.PHONY: conformance
+conformance: conformance/node_modules/.package-lock.json sdks/node/node_modules/.package-lock.json ## Check the public OHPP 1.0 examples and a provider capture
+	$(MAKE) build-node-sdk
+	node --test --test-reporter=tap conformance/*.test.mjs
+	node conformance/check.mjs docs/04-specification/examples/conformance.json
+	$(call checked_project,sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/OHPP.Sdk.Tests.Unit.csproj --filter FullyQualifiedName~ConformanceBundleTests,$(prepare_capture))
+
+conformance/node_modules/.package-lock.json: conformance/package.json conformance/package-lock.json
+	npm ci --prefix conformance --ignore-scripts --no-fund --no-audit
+
+sdks/node/node_modules/.package-lock.json: sdks/node/package.json sdks/node/package-lock.json
+	npm ci --prefix sdks/node --ignore-scripts --no-fund --no-audit
+
 test-unit-sdk: ## Run protocol, requester SDK, and server SDK unit tests
 	$(call checked_project,sdks/dotnet/tests/OHPP.Protocol.Tests.Unit/OHPP.Protocol.Tests.Unit.csproj)
-	$(call checked_project,sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/OHPP.Sdk.Tests.Unit.csproj)
+	$(call checked_project,sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/OHPP.Sdk.Tests.Unit.csproj --filter 'FullyQualifiedName!~ConformanceBundleTests')
 	$(call checked_project,sdks/dotnet/tests/OHPP.Sdk.Server.Tests.Unit/OHPP.Sdk.Server.Tests.Unit.csproj)
 
 test-unit-resolver: ## Run resolver unit tests only

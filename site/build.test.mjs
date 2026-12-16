@@ -27,12 +27,13 @@ test('linked headings keep a single, labelled link', () => {
   assert.match(rendered, /id="guide"/)
 })
 
-test('the homepage links to the participation choices walkthrough', () => {
+test('the homepage links to conformance and participation choices', () => {
   const html = homepage({
     full: 'Open Human Participation Protocol',
     eyebrow: (label) => label,
     go: (href, label) => `<a href="${href}">${label}</a>`,
     origin: '',
   })
+  assert.match(html, /href="conformance\.html"/)
   assert.match(html, /href="start\.html#try-participation-choices-with-marketplace"/)
 })

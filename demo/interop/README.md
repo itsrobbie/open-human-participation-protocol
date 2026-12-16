@@ -43,8 +43,24 @@ The requester explicitly trusts two development origins. It follows registration
 | `participate_status` | `/responses/{requestId}/status` | `/api/participate/{requestId}/status` |
 | `keys` | `/keys` | `/.well-known/ohpp/keys` |
 
-Alternate is a separate Node implementation for one synthetic user, one configured requester and single-choice requests with simple option keys. It accepts the [published message shape](../../docs/04-specification/01-message-schemas.md) and the .NET SDK's JSON `payload` wrapper. It has its own state and signing key. Insurance checks the request ID, the provider signature and the enclosed device signature. Only Insurance interprets the selected key.
+In this walkthrough, Alternate is a separate Node implementation serving one synthetic user and one configured requester. The CLI answers single-choice requests with simple option keys. It accepts the [published message shape](../../docs/04-specification/01-message-schemas.md) and the .NET SDK's JSON `payload` wrapper. It has its own state and signing key. Insurance checks the request ID, the provider signature and the enclosed device signature. Only Insurance interprets the selected key.
 
 The two providers deliberately support a compatible client transport. The CLI uses the provider login and profile endpoints, enrolls a device and ES256 key, forwards a challenge, polls the device inbox and submits signed UTF-8 JSON. These device endpoints remain provider-specific. The base protocol stays generic.
 
 This exercise demonstrates explicit relinking for one compatible request type. Third-party support, federation, automatic migration, device identity, protected display and physical human participation remain untested. Both clients here use software keys. The host driver automates the interaction.
+
+## Capture Alternate conformance cases
+
+From the repository root, run `node demo/interop/alternate/conformance.mjs > bundle.json` with Node 20 or later. The driver creates a fresh in-memory Alternate instance, a synthetic requester registration and separate owner, device and delegate credentials. It uses the provider handler and an in-process requester callback transport. No listener, external services or installed packages are required.
+
+| Case | Request | Resolution evidence |
+| --- | --- | --- |
+| `direct-select` | Single choice | Direct with ES256 device evidence |
+| `direct-multiselect` | Multiple choices | Direct with ES256 device evidence |
+| `direct-text` | Text | Direct with ES256 device evidence |
+| `automatic-select` | Single choice | Owner's rule for the configured requester and category |
+| `delegated-select` | Single choice | Owner's per-request grant and the separate local delegate's answer, signed by the same Resolver |
+
+The capture contains the advertised public JWKS, submitted requests and resolved status responses from the same run. Registration credentials and private keys stay in memory. Alternate advertises OHPP 1.0 and supports requester cancellation of pending requests at the URL derived from the discovered status endpoint.
+
+The driver opts into provider-specific participation controls. The owner can replace or remove the rule and grant or revoke a pending select assignment. Automation applies only when the configured choice is offered. The owner device cannot answer while a delegate holds the grant. The substitution CLI uses the direct select path. This fixture supports simple option keys and string text values. It carries input hints and constraints for presentation. It does not implement free-text choice overrides or enforce optional text constraints.

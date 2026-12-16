@@ -1,0 +1,6 @@
+{
+  "appId": "requester.test",
+  "name": "Example Requester",
+  "version": "1.0",
+  "endpoints": { "registrationCallback": "/registrations" }
+}

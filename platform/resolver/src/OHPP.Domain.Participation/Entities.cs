@@ -31,6 +31,8 @@ public sealed class DeviceParticipationRequest
     public IReadOnlyList<DeviceRequestOption>? Options { get; init; }
     public DateTimeOffset? Expiry { get; init; }
     public DateTimeOffset ReceivedAt { get; init; }
+    public string? TransactionId { get; init; }
+    public string? TransactionLabel { get; init; }
     public bool RequiresDevice { get; init; }
 }
 

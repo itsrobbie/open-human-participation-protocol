@@ -15,10 +15,18 @@ function plan(...goals) {
 }
 
 test('validation schedules each test runner once and consumes the same coverage', () => {
-  const steps = plan('validate').split('\n')
+  // A dry run must not try to read this nonexistent capture.
+  const steps = plan('validate', 'BUNDLE=unused-during-planning.json').split('\n')
   const commands = steps.flatMap(line =>
     line.match(/dotnet test [^;&]+|^node --test .+|^npm (?:exec |--prefix ).+/g) ?? [])
-  assert.equal(commands.filter(line => line.startsWith('dotnet test sdks/dotnet/')).length, 3)
+  const sdk = commands.filter(line => line.startsWith('dotnet test sdks/dotnet/'))
+  assert.equal(sdk.length, 4)
+  // The two invocations of the Requester project must run disjoint tests.
+  const requester = sdk.filter(line => line.includes('/OHPP.Sdk.Tests.Unit/'))
+  assert.equal(requester.length, 2)
+  assert.ok(requester.some(line => line.includes('FullyQualifiedName~ConformanceBundleTests')))
+  assert.ok(requester.some(line => line.includes('FullyQualifiedName!~ConformanceBundleTests')))
+  assert.equal(commands.filter(line => line.includes('conformance/*.test.mjs')).length, 1)
   assert.ok(commands.length > 0)
   const duplicates = commands.filter((line, i) => commands.indexOf(line) !== i)
   assert.deepEqual(duplicates, [])

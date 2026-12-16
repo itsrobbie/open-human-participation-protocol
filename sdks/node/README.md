@@ -18,6 +18,8 @@ Use `ResolutionMethod` for new messages. Write `auto-approved` for an automated 
 
 ## Connect a service
 
+`sendRequest` checks the selected protocol version against the advertised range. Compare the signed version and answer to the original request after verification. [Check the same five exchanges in both SDKs](../../docs/04-specification/06-conformance.md).
+
 1. Create [client options](src/domain/config.ts) with your app ID, name, base URL, callback path, Resolver URL and a [credential store](src/domain/interfaces.ts).
 2. Expose the metadata and registration callback described in the [Requester guide](../../docs/06-getting-started/02-integrate-requester.md). Express users can import `ohppAppMetadataMiddleware` and `ohppCallbackMiddleware` from `@ohpp/sdk/express`.
 3. Use [OhppRequesterClient](src/services/ohpp-requester-client.ts) to call `sendRequest`. Store the returned request ID and the original question. Use `getStatus` to poll or `cancelRequest` to withdraw the question.

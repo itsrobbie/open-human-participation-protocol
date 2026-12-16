@@ -19,6 +19,8 @@ public interface IOhppRequesterClient
 
     /// <summary>
     /// Polls the Resolver for the current status of a participation request.
+    /// The result is a transport response. Verify a resolved attestation separately
+    /// and use the signed inner decision.
     /// </summary>
     Task<RequestStatusResult> GetStatusAsync(
         string requestId,
@@ -44,6 +46,21 @@ public interface IOhppRequesterClient
         AttestationEnvelope envelope,
         string resolverBaseUrl,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Verifies the signed attestation and any supplied device proof against the Resolver's
+    /// JWKS, binding the signed request ID to <paramref name="expectedRequestId"/>.
+    /// Accepts any supported resolution method with valid evidence.
+    /// </summary>
+    Task<VerificationResult> VerifyRequestAttestationAsync(
+        AttestationEnvelope envelope,
+        string expectedRequestId,
+        string resolverBaseUrl,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(VerificationResult.Invalid(
+            "VerifyRequestAttestationAsync is not implemented by this client; request binding cannot be verified."));
+    }
 
     /// <summary>
     /// Verifies an attestation envelope and requires direct-device proof

@@ -13,6 +13,6 @@ public sealed class DevModeAppIdResolver : IAppIdResolver
     {
         return _overrides.TryGetValue(appId, out var baseUrl)
             ? baseUrl
-            : $"http://{appId}";
+            : $"https://{appId}";
     }
 }

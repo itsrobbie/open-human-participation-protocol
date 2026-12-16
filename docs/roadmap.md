@@ -54,8 +54,16 @@ A service should be able to say what evidence it needs before asking a question.
 
 We want people to have accessible ways to participate without biometrics and to benefit from new device capabilities as they become available.
 
-## Independent implementations working together
+## Milestone 1 — Protocol conformance
+
+**Available to try**
+
+Teams can [test their own implementation](04-specification/06-conformance.md) against published schemas and signed examples. The Node.js and .NET SDKs read five replies from a separate Resolver covering single choice, multiple choice and text. Both refuse automated and delegated replies when a service requires direct participation or device evidence.
+
+The [compatibility matrix](04-specification/06-conformance.md#compatibility-matrix) distinguishes these offline checks from live exchanges. The examples use software keys. We have yet to test a provider built outside this project.
+
+## Milestone 2 — Changing providers
 
 **Next goal**
 
-We want teams building independently from the specification to exchange more kinds of questions across providers and devices. That means checking what happens when a person answers directly, delegates a decision or sets a rule, and when a service requires evidence the provider cannot supply. We’ll report which combinations work and where people still have to relink accounts.
+Show what happens when someone switches providers or delegates to someone on another provider. We want people to know which services need relinking, which choices carry over and where each provider’s responsibility ends.

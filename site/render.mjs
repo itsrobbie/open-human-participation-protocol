@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { marked } from 'marked'
-import { sources, vector } from './inputs.mjs'
+import { sources, downloads } from './inputs.mjs'
 
 export const repo = 'https://github.com/itsrobbie/open-human-participation-protocol'
 export const escape = (text) =>
@@ -17,10 +17,7 @@ export function render(source, md, revision) {
     if (target.startsWith('../') || !existsSync('../' + target))
       throw Error(`Missing link from ${source} to ${target}`)
     const kind = target.endsWith('/') ? 'tree' : 'blob'
-    const dest =
-      target === vector
-        ? 'reference/device-attestation.json'
-        : (sources.get(target) ?? `${repo}/${kind}/${revision}/${target}`)
+    const dest = downloads.get(target) ?? sources.get(target) ?? `${repo}/${kind}/${revision}/${target}`
     return dest + (fragment ? '#' + fragment : '')
   }
   const rendered = marked

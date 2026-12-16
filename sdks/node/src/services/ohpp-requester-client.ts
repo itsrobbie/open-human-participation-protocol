@@ -29,9 +29,14 @@ interface ParticipateResponse {
 interface StatusResponse {
   status?: string;
   attestation?: AttestationEnvelope;
-  selectedOption?: string;
-  selectedOptions?: string[];
-  value?: string;
+}
+
+function parseVersionMinor(version: unknown): number | null {
+  const match = typeof version === 'string' && /^1\.(0|[1-9][0-9]{0,9})$/.exec(version);
+  if (!match) return null;
+
+  const minor = Number(match[1]);
+  return minor <= 2_147_483_647 ? minor : null;
 }
 
 /**
@@ -80,6 +85,16 @@ export class OhppRequesterClient {
     const metadata = await this.discovery.getMetadata(this.options.resolverUrl);
     if (!metadata) {
       return { success: false, error: 'Resolver unreachable' };
+    }
+
+    const selectedMinor = parseVersionMinor(this.protocolVersion);
+    const minMinor = parseVersionMinor(metadata.protocolVersion?.min);
+    const maxMinor = parseVersionMinor(metadata.protocolVersion?.max);
+    if (
+      selectedMinor === null || minMinor === null || maxMinor === null ||
+      selectedMinor < minMinor || selectedMinor > maxMinor
+    ) {
+      return { success: false, error: 'Protocol version mismatch with Resolver metadata' };
     }
 
     // Build request
@@ -157,7 +172,7 @@ export class OhppRequesterClient {
       return { success: false, error: 'Could not parse status response' };
     }
 
-    const status = statusResponse.status as StatusResult['status'];
+    const status = statusResponse?.status;
 
     // A resolved result is only actionable when a valid Resolver-signed
     // envelope for the polled request verifies. The typed decision inside
@@ -217,14 +232,10 @@ export class OhppRequesterClient {
       };
     }
 
-    return {
-      success: true,
-      status,
-      attestation: statusResponse.attestation,
-      selectedOption: statusResponse.selectedOption,
-      selectedOptions: statusResponse.selectedOptions,
-      value: statusResponse.value,
-    };
+    if (status === 'pending' || status === 'expired' || status === 'cancelled') {
+      return { success: true, status };
+    }
+    return { success: false, error: 'Unrecognized participation status' };
   }
 
   /**
@@ -241,12 +252,19 @@ export class OhppRequesterClient {
       return { success: false, error: 'Resolver unreachable' };
     }
 
-    // Build cancel URL from status URL pattern
-    const url = metadata.endpoints.participate_status
-      .replace('{requestId}', normalizeRequestId(requestId))
-      .replace('/status', '/cancel');
+    let url: URL;
+    try {
+      url = new URL(metadata.endpoints.participate_status.replace('{requestId}', normalizeRequestId(requestId)));
+    } catch {
+      return { success: false, error: 'Invalid participation status URL' };
+    }
+    const cancelPath = url.pathname.replace(/\/status$/, '/cancel');
+    if (cancelPath === url.pathname) {
+      return { success: false, error: 'Participation status URL must end with a status path segment' };
+    }
+    url.pathname = cancelPath;
 
-    const response = await this.httpClient.post(url, '', {
+    const response = await this.httpClient.post(url.href, '', {
       Authorization: `Bearer ${credentials.accessToken}`,
     });
 

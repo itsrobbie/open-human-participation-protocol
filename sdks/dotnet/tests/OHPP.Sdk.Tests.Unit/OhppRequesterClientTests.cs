@@ -16,14 +16,15 @@ public sealed class OhppRequesterClientTests
 {
     private static readonly string ResolverBaseUrl = "https://resolver.test";
 
-    private static ServiceMetadata CreateMetadata() => new()
+    private static ServiceMetadata CreateMetadata(
+        string min = "1.0", string max = "1.0", string? statusPath = null) => new()
     {
         Name = "Test Resolver",
-        ProtocolVersion = new ProtocolVersionRange { Min = "1.0", Max = "1.0" },
+        ProtocolVersion = new ProtocolVersionRange { Min = min, Max = max },
         Endpoints = new ServiceEndpoints
         {
             Participate = $"{ResolverBaseUrl}/api/participate",
-            ParticipateStatus = $"{ResolverBaseUrl}/api/participate/{{requestId}}/status",
+            ParticipateStatus = $"{ResolverBaseUrl}{statusPath ?? "/api/participate/{requestId}/status"}",
             Keys = $"{ResolverBaseUrl}/.well-known/ohpp/keys"
         }
     };
@@ -85,16 +86,16 @@ public sealed class OhppRequesterClientTests
     }
 
     [Fact]
-    public async Task SendRequestAsync_BaselineRequest_PreservesPayloadWrapperAndVersion()
+    public async Task SendRequestAsync_SupportedMinorVersion_PreservesPayloadWrapperAndVersion()
     {
-        var request = CreateRequest();
+        var request = CreateRequest("1.10");
         var expectedPayload = OhppJsonSerialiser.Serialise(request);
         var capturedRequests = new List<HttpRequestMessage>();
         var capturedBodies = new List<string>();
         var handler = new MultiResponseHandler(
             new Dictionary<string, (string body, HttpStatusCode status)>
             {
-                ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata()), HttpStatusCode.OK),
+                ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata("1.2", "1.10")), HttpStatusCode.OK),
                 ["/api/participate"] = ("{\"requestId\":\"__echo__\"}", HttpStatusCode.OK)
             },
             capturedRequests,
@@ -123,8 +124,7 @@ public sealed class OhppRequesterClientTests
 
         using var payloadDoc = JsonDocument.Parse(payload!);
         var payloadRoot = payloadDoc.RootElement;
-        payloadRoot.GetProperty("version").GetString().Should().Be("1.0");
-        payloadRoot.GetProperty("version").GetString().Should().Be(ProtocolConstants.Version);
+        payloadRoot.GetProperty("version").GetString().Should().Be("1.10");
         payloadRoot.GetProperty("id").GetString().Should().Be(request.Id);
         payloadRoot.GetProperty("requester").GetProperty("appId").GetString().Should().Be("requester.test");
         payloadRoot.GetProperty("validation").GetProperty("userId").GetString().Should().Be("demo-user");
@@ -155,21 +155,57 @@ public sealed class OhppRequesterClientTests
             .Should().NotContain(name => name.Contains("Evidence", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task CancelRequest_Success_ReturnsSuccessfulResult()
+    [Theory]
+    [InlineData("1.1", "1.2", "1.9")]
+    [InlineData("1.10", "1.2", "1.9")]
+    [InlineData("2.0", "2.0", "2.0")]
+    [InlineData("1.2", "1.0", "2.0")]
+    [InlineData("1.2", "1.3", "1.2")]
+    [InlineData("1.2", "1.02", "1.3")]
+    [InlineData("1.2", "1.0", "1.2147483648")]
+    [InlineData("01.2", "1.0", "1.3")]
+    [InlineData("1.02", "1.0", "1.3")]
+    [InlineData("1.+2", "1.0", "1.3")]
+    [InlineData("1.2 ", "1.0", "1.3")]
+    [InlineData("1.2.0", "1.0", "1.3")]
+    [InlineData("1.２", "1.0", "1.3")]
+    public async Task SendRequest_IncompatibleVersion_DoesNotSubmit(string version, string min, string max)
     {
-        var metadataJson = OhppJsonSerialiser.Serialise(CreateMetadata());
+        var requests = new List<HttpRequestMessage>();
+        using var http = new HttpClient(new MultiResponseHandler(
+            new Dictionary<string, (string, HttpStatusCode)>
+            {
+                ["/.well-known/ohpp/metadata"] = (OhppJsonSerialiser.Serialise(CreateMetadata(min, max)), HttpStatusCode.OK),
+                ["/api/participate"] = ("{\"requestId\":\"__echo__\"}", HttpStatusCode.OK)
+            },
+            requests, []));
+        var client = new OhppRequesterClient(http, new EndpointDiscovery(http));
+
+        var result = await client.SendRequestAsync(CreateRequest(version), ResolverBaseUrl, "synthetic-token");
+
+        result.Success.Should().BeFalse();
+        result.Error.Should().Contain("version");
+        requests.Select(r => r.Method).Should().Equal(HttpMethod.Get);
+    }
+
+    [Fact]
+    public async Task CancelRequest_ReplacesOnlyFinalStatusPathSegment()
+    {
+        var metadataJson = OhppJsonSerialiser.Serialise(CreateMetadata(statusPath: "/status/api/{requestId}/status?source=/status&detail=1"));
+        var requests = new List<HttpRequestMessage>();
         var handler = new MultiResponseHandler(new Dictionary<string, (string body, HttpStatusCode status)>
         {
             ["/.well-known/ohpp/metadata"] = (metadataJson, HttpStatusCode.OK),
-            ["/api/participate/request-123/cancel"] = ("", HttpStatusCode.OK)
-        });
+            ["/status/api/request-123/cancel"] = ("", HttpStatusCode.OK)
+        }, requests, []);
         var httpClient = new HttpClient(handler) { BaseAddress = new Uri(ResolverBaseUrl) };
         var client = new OhppRequesterClient(httpClient, new EndpointDiscovery(httpClient));
 
         var result = await client.CancelRequestAsync("request-123", ResolverBaseUrl, "app-token");
 
         result.Success.Should().BeTrue();
+        var cancel = requests.Single(r => r.Method == HttpMethod.Post);
+        cancel.RequestUri!.Query.Should().Be("?source=/status&detail=1");
     }
 
     [Fact]
@@ -757,12 +793,16 @@ public sealed class OhppRequesterClientTests
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static ParticipationRequest CreateRequest() => new ParticipationRequestBuilder()
-        .ForUser("demo-user")
-        .FromApp("requester.test")
-        .WithSummary("Test request")
-        .OfType(RequestType.Text)
-        .Build();
+    private static ParticipationRequest CreateRequest(string version = ProtocolConstants.Version) => new()
+    {
+        Id = Guid.NewGuid().ToString(),
+        Version = version,
+        Validation = new ValidationInfo { UserId = "demo-user" },
+        Requester = new RequesterInfo { AppId = "requester.test" },
+        Action = new ActionInfo { Summary = "Test request" },
+        Type = RequestType.Text,
+        CreatedAt = DateTimeOffset.UtcNow
+    };
 
     private static AttestationEnvelope CreateEnvelope(string keyId, SignatureAlgorithm algorithm = SignatureAlgorithm.ES256)
     {

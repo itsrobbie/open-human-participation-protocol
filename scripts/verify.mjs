@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from 'node:util'
 
 import { siteInput } from '../site/inputs.mjs'
 
-const fast = ['test-contracts', 'test-unit-site', ...[
+const fast = ['test-contracts', 'test-unit-site', 'conformance', ...[
   'sdk','lab','bank-ui','bank','bank-offline','resolver','insurance',
   'cli','portal','node-sdk','pizza','marketplace',
 ].map(name => 'test-unit-' + name), 'flutter-test-unit', 'test-ios-strict-native-host']
@@ -23,8 +23,12 @@ const nodeApps = ['test-unit-pizza','test-unit-marketplace']
 const bankRoot = 'demo/mock-apps/dotnet/bank/'
 
 const sharedTestInputs = new Map([
+  ['docs/04-specification/examples/conformance.json', ['conformance']],
+  ['demo/interop/alternate/conformance.mjs', ['conformance']],
+  ['demo/interop/alternate/requester-metadata.json', ['conformance']],
+  ['sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/ConformanceBundleTests.cs', ['conformance']],
   ['docs/06-getting-started/02-integrate-requester.md', ['test-unit-sdk']],
-  ['docs/04-specification/examples/device-attestation.json', ['test-unit-sdk', 'test-unit-node-sdk']],
+  ['docs/04-specification/examples/device-attestation.json', ['conformance', 'test-unit-sdk', 'test-unit-node-sdk']],
 ])
 
 // First matching owner. Keep shared fixture consumers ahead of local rules.
@@ -32,6 +36,8 @@ const owners = [
   ['demo/agent/tests/', ['test-contracts']],
   ['demo/agent/', web],
   ['demo/interop/alternate/', ['test-contracts']],
+  ['conformance/', ['conformance']],
+  ['docs/04-specification/schemas/', ['conformance']],
   ['tests/contracts/', ['test-contracts']],
   ['tests/e2e/', ['test']],
   ['platform/lab/OHPP.Lab.Tests.Unit/', ['test-unit-lab']],
@@ -80,11 +86,29 @@ const owners = [
   ['platform/client-app/', ['test-contracts',...mobile]],
 ]
 
+// The standalone SDK checks reuse production readers and their build inputs.
+const conformanceSdkSources = [
+  'sdks/node/src/',
+  'sdks/dotnet/src/OHPP.Sdk/',
+  'sdks/dotnet/src/OHPP.Protocol/',
+]
+const conformanceInputs = new Set([
+  'demo/interop/alternate/alternate.mjs',
+  'sdks/node/package.json',
+  'sdks/node/package-lock.json',
+  'sdks/node/tsconfig.json',
+  'sdks/node/tests/unit/attestation-verification.test.ts',
+  ...['OHPP.Sdk.Tests.Unit.csproj', 'ResolutionMethodVerificationTests.cs', 'DeviceAttestationTests.cs']
+    .map(file => 'sdks/dotnet/tests/OHPP.Sdk.Tests.Unit/' + file),
+])
+
 export function plan(paths) {
   const selected = new Set()
   const unknown = []
   for (const file of paths) {
     if (siteInput(file)) selected.add('test-unit-site')
+    if (conformanceInputs.has(file) || conformanceSdkSources.some(prefix => file.startsWith(prefix)))
+      selected.add('conformance')
     if (file.startsWith('site/')) continue
     if (/^platform\/portal\/src\/.*\.test\.tsx?$/.test(file)) {
       selected.add('test-unit-portal')
@@ -125,9 +149,20 @@ export function changes(cwd, base, env = process.env) {
   return [...new Set(names.flatMap(s => s.split('\0')).filter(Boolean))].sort()
 }
 
-export function totals(output) {
+function nodeTotals(text) {
+  const node = text.match(/^# pass (\d+)\n# fail 0\n# cancelled 0\n# skipped (\d+)\n# todo (\d+)/m)
+  return node ? {passed:+node[1], skipped:Number(node[2])+Number(node[3])} : null
+}
+
+export function totals(output, target) {
   const text = stripVTControlCharacters(output)
   const dotnet = [...text.matchAll(/Passed!\s*- Failed:\s*0, Passed:\s*(\d+), Skipped:\s*(\d+)/g)]
+  if (target === 'conformance') {
+    const node = nodeTotals(text)
+    if (!node?.passed || !dotnet.length || dotnet.some(match => Number(match[1]) === 0)) return null
+    return dotnet.reduce((s,m) =>
+      ({passed:s.passed + Number(m[1]), skipped:s.skipped + Number(m[2])}), node)
+  }
   if (dotnet.length) return dotnet.reduce((s,m) =>
     ({passed:s.passed + Number(m[1]), skipped:s.skipped + Number(m[2])}), {passed:0,skipped:0})
   const vitest = text.match(/\bTests\s+(\d+) passed[^\n]*?\((\d+)\)/)
@@ -136,8 +171,7 @@ export function totals(output) {
   if (flutter) return {passed:+flutter[1],skipped:Number(flutter[2]||0)}
   const swift = [...text.matchAll(/Executed (\d+) tests?, (?:with )?(?:(\d+) tests? skipped and )?0 failures/g)].at(-1)
   if (swift) return {passed:swift[1]-Number(swift[2]||0),skipped:Number(swift[2]||0)}
-  const node = text.match(/^# pass (\d+)\n# fail 0\n# cancelled 0\n# skipped (\d+)\n# todo (\d+)/m)
-  return node ? {passed:+node[1], skipped:Number(node[2])+Number(node[3])} : null
+  return nodeTotals(text)
 }
 
 function invoke(target, goals) {
@@ -156,13 +190,17 @@ export function run(selection, execute = invoke) {
     const target = remaining.shift()
     const start = performance.now()
     const goals = target === 'test-unit-site' ? ['-C', 'site', target] : [target === 'test-unit-node-sdk' ? 'coverage-floors' : target]
+    if (target === 'conformance') {
+      goals.push('BUNDLE=')
+      buildSdk = false
+    }
     if (buildSdk && nodeApps.includes(target)) {
       goals.unshift('build-node-sdk')
       buildSdk = false
     }
     const response = execute(target, goals)
     const durationMs = Math.round(performance.now()-start)
-    const counts = totals(response.stdout || '')
+    const counts = totals(response.stdout || '', target)
     const expected = {'test-unit-sdk':3, 'test-unit-resolver':7}[target]
     const complete = !expected || (response.stdout?.match(/Passed!\s*- Failed:/g) ?? []).length >= expected
     const ok = complete && response.status === 0 && counts?.passed > 0 && counts.skipped === 0
