@@ -22,9 +22,10 @@ export const PORTAL_URL = host(port('PORTAL', 3000))
 export const RESOLVER_URL = host(port('RESOLVER_HTTP', 5050))
 export const BANK_URL = host(port('BANK', 5010))
 export const INSURANCE_URL = host(port('INSURANCE', 5020))
+export const AGENT_URL = host(port('AGENT', 5060))
 export const PIZZA_URL = host(port('PIZZA', 5030))
 export const MARKETPLACE_URL = host(port('MARKETPLACE', 5040))
-export const KEYCLOAK_URL = host(port('KEYCLOAK', 8080))
+export const KEYCLOAK_URL = host(8080) // Shared by all stacks.
 
 /** Tempo query API (shared backing; STACK_ID-invariant). */
 export const TEMPO_URL = host(port('TEMPO', 3200))

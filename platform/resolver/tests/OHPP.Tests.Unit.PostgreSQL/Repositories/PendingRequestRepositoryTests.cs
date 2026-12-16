@@ -199,6 +199,40 @@ public sealed class PendingRequestRepositoryTests
     }
 
     [Fact]
+    public async Task Delegation_StoresOneGrantAndOneTerminalRecord()
+    {
+        using var ctx = TestDbContextFactory.Create();
+        var sut = new PendingRequestRepository(ctx);
+        var now = DateTimeOffset.UtcNow;
+        var request = await sut.CreateAsync(CreateRequest(expiresAt: now.AddMinutes(1)));
+        var delegateUserId = Guid.NewGuid();
+        var replacement = Guid.NewGuid();
+
+        (await sut.TryDelegateAsync(request.Id, request.UserId, delegateUserId, now)).Should().BeTrue();
+        (await sut.TryDelegateAsync(request.Id, request.UserId, replacement, now)).Should().BeFalse();
+        (await sut.TryUpdateStatusAsync(request.Id, "Pending", "Resolved", now)).Should().BeFalse();
+        (await sut.GetDelegatedPendingAsync(delegateUserId, now)).Should().ContainSingle(r => r.Id == request.Id);
+        (await sut.GetDelegatedPendingAsync(replacement, now)).Should().BeEmpty();
+
+        var completion = new ParticipationRecord
+        {
+            Id = Guid.NewGuid(), RequestId = request.Id, UserId = request.UserId,
+            AppRegistrationId = request.AppRegistrationId, AppId = request.AppId, AppName = request.AppId,
+            ActionSummary = request.ActionSummary, Type = request.Type, Status = "Resolved",
+            CreatedAt = request.CreatedAt, ResolvedAt = now
+        };
+
+        (await sut.TryCompleteAsync(completion, replacement, now)).Should().BeFalse();
+        (await sut.TryCompleteAsync(completion, delegateUserId, now.AddMinutes(1))).Should().BeFalse();
+        ctx.ParticipationRecords.Should().BeEmpty();
+        (await sut.TryCompleteAsync(completion, delegateUserId, now)).Should().BeTrue();
+        (await sut.TryCompleteAsync(completion, delegateUserId, now)).Should().BeFalse();
+        ctx.ParticipationRecords.Should().ContainSingle(r => r.Id == completion.Id);
+        (await sut.GetByIdAsync(request.Id))!.Status.Should().Be("Resolved");
+        (await sut.GetDelegatedPendingAsync(delegateUserId, now)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task CancelAllForAppRegistrationAsync_CancelsPendingOnly()
     {
         using var ctx = TestDbContextFactory.Create();

@@ -135,7 +135,7 @@ check: ## Check the tools you need are installed (run this first)
 COMPOSE = docker compose --progress quiet -p $(OHPP_PROJECT) -f docker-compose.apps.yml --profile apps
 COMPOSE_BACKING = docker compose --progress quiet -p ohpp-backing -f docker-compose.backing.yml --profile backing
 BACKING_SERVICES = cert-init postgres keycloak redis otel-collector loki tempo prometheus grafana glitchtip-init glitchtip glitchtip-worker
-APP_SERVICES = resolver portal bank insurance-claims pizza marketplace landing
+APP_SERVICES = resolver portal bank insurance-claims pizza agent marketplace landing
 
 backing-db-init: dev-backing-up ## Initialize shared/global DB objects ONCE (cluster roles + observability DBs). Not per tenant.
 	$(COMPOSE_BACKING) up -d --wait postgres
@@ -245,6 +245,7 @@ urls: ## Print every service URL (the landing page at :8888 shows these too)
 	@echo "  Bank:             http://localhost:$(OHPP_PORT_BANK)"
 	@echo "  Insurance Claims: http://localhost:$(OHPP_PORT_INSURANCE)"
 	@echo "  Pizza:            http://localhost:$(OHPP_PORT_PIZZA)"
+	@echo "  Agent:            http://localhost:$(OHPP_PORT_AGENT)"
 	@echo "  Marketplace:      http://localhost:$(OHPP_PORT_MARKETPLACE)"
 	@echo "  --- Platform (tenant stack $(STACK_ID)) ---"
 	@echo "  Portal:           http://localhost:$(OHPP_PORT_PORTAL)"
@@ -297,6 +298,7 @@ dev-build: ## Rebuild and restart ONLY our code (force-recreate apps)
 	@echo "  Bank:            http://localhost:$(OHPP_PORT_BANK)"
 	@echo "  Insurance Claims: http://localhost:$(OHPP_PORT_INSURANCE)"
 	@echo "  Pizza:           http://localhost:$(OHPP_PORT_PIZZA)"
+	@echo "  Agent:           http://localhost:$(OHPP_PORT_AGENT)"
 	@echo "  Marketplace:     http://localhost:$(OHPP_PORT_MARKETPLACE)"
 	@echo "  Portal:          http://localhost:$(OHPP_PORT_PORTAL)"
 	@echo "  Resolver:        http://localhost:$(OHPP_PORT_RESOLVER_HTTP)/swagger"
@@ -397,7 +399,7 @@ validate: ## Run the layered validation suite in order (Docker for integration a
 
 CONTRACT_REPORTER ?= dot
 test-contracts: ## Validate Makefile and Compose developer surfaces
-	node --test --test-reporter=$(CONTRACT_REPORTER) tests/contracts/*.test.mjs demo/interop/alternate/*.test.mjs
+	node --test --test-reporter=$(CONTRACT_REPORTER) tests/contracts/*.test.mjs demo/interop/alternate/*.test.mjs demo/agent/tests/*.test.js
 
 test-unit: ## Run all unit tests (SDKs + resolver + CLI + bank + insurance + node apps)
 	$(MAKE) test-contracts
@@ -888,7 +890,7 @@ clean-all: ## Nuclear option: stop everything, remove all images/volumes/cache
 TEST_COMPOSE = $(COMPOSE)
 TEST_COMPOSE_BACKING = $(COMPOSE_BACKING)
 TEST_BACKING_SERVICES = postgres keycloak otel-collector tempo
-TEST_APP_SERVICES = resolver portal bank insurance-claims pizza marketplace
+TEST_APP_SERVICES = resolver portal bank insurance-claims pizza agent marketplace
 
 test-backing-up: ## Ensure the shared backing tier is up (same one dev uses)
 	@python3 scripts/gen-keycloak-redirects.py >/dev/null

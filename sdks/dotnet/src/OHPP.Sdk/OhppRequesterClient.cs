@@ -5,6 +5,7 @@ using System.Text.Json;
 using OHPP.Protocol;
 using OHPP.Protocol.Models;
 using OHPP.Protocol.Serialisation;
+using OHPP.Protocol.Validation;
 
 namespace OHPP.Sdk;
 
@@ -158,6 +159,18 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId, requireDeviceProof: true, cancellationToken);
     }
 
+    public async Task<VerificationResult> VerifyDirectAttestationAsync(
+        AttestationEnvelope envelope,
+        string expectedRequestId,
+        string resolverBaseUrl,
+        CancellationToken cancellationToken = default)
+    {
+        // Request-bound direct-only: a blank expected ID can never bind.
+        if (string.IsNullOrWhiteSpace(expectedRequestId))
+            return VerificationResult.Invalid("Expected request ID is required for direct verification.");
+        return await VerifyAsync(envelope, resolverBaseUrl, expectedRequestId, requireDeviceProof: false, cancellationToken);
+    }
+
     private async Task<VerificationResult> VerifyAsync(
         AttestationEnvelope envelope,
         string resolverBaseUrl,
@@ -215,6 +228,37 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (!isValid)
             return VerificationResult.Invalid("Outer signature verification failed");
 
+        // Signed method shape: the method label alone never qualifies.
+        // Unknown, inconsistent or incomplete shapes cannot drive action.
+        var shapeErrors = ResolutionInfoValidator.Validate(envelope.InnerAttestation);
+        if (shapeErrors.Count > 0)
+            return VerificationResult.Invalid($"Resolution method shape is invalid: {shapeErrors[0]}");
+
+        // Delegated results additionally require the same issuer's
+        // signature over the nested delegate attestation. This is
+        // verified against the outer signer's JWKS key only; no other
+        // provider is fetched and no cross-issuer chain is accepted.
+        if (envelope.InnerAttestation.Resolution.Method == ResolutionMethod.Delegated)
+        {
+            var delegatedError = VerifyDelegatedSignature(envelope, matchingKey);
+            if (delegatedError is not null)
+                return VerificationResult.Invalid(delegatedError);
+        }
+
+        // A request-bound verification (direct-device) must bind the
+        // expected request ID on every path, including results that
+        // carry no device proof or are not direct.
+        if (expectedRequestId is not null && !RequestIdsMatch(expectedRequestId, envelope.InnerAttestation.RequestId))
+            return VerificationResult.Invalid("Attestation request ID does not match the expected request ID.");
+
+        // Direct-only gate, applied only on the VerifyDirectAttestationAsync
+        // path (expectedRequestId set with device proof not required): the
+        // signed method must be direct. Automated, delegated and every
+        // other method are rejected even when their own proof verifies.
+        if (!requireDeviceProof && expectedRequestId is not null
+            && envelope.InnerAttestation.Resolution.Method != ResolutionMethod.Direct)
+            return VerificationResult.Invalid("Resolution method is not direct.");
+
         if (envelope.DeviceAttestation is null)
         {
             return requireDeviceProof
@@ -226,10 +270,42 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         if (deviceError is not null)
             return VerificationResult.Invalid(deviceError);
 
-        if (expectedRequestId is not null && !RequestIdsMatch(expectedRequestId, envelope.InnerAttestation.RequestId))
-            return VerificationResult.Invalid("Attestation request ID does not match the expected request ID.");
-
         return VerificationResult.Verified();
+    }
+
+    private static string? VerifyDelegatedSignature(AttestationEnvelope envelope, Jwk outerKey)
+    {
+        var resolution = envelope.InnerAttestation.Resolution;
+        var delegatedSignature = resolution.DelegatedSignature;
+        var nested = resolution.DelegatedAttestation;
+        if (delegatedSignature is null || nested is null)
+            return "Delegated proof is incomplete.";
+        if (delegatedSignature.Algorithm != SignatureAlgorithm.ES256)
+            return "Delegated signature algorithm is not ES256.";
+        if (!string.Equals(delegatedSignature.KeyId, envelope.OuterSignature.KeyId, StringComparison.Ordinal))
+            return "Delegated signature key does not match the Resolver key.";
+        // Parity with Node strictBase64urlDecode: only canonical unpadded
+        // base64url is accepted, so padded, standard-alphabet, whitespace
+        // and non-canonical trailing-bit spellings of the same ES256
+        // bytes are rejected.
+        if (!TryDecodeBase64Url(delegatedSignature.Value, out var delegatedBytes))
+        {
+            return "Delegated signature is not valid base64url.";
+        }
+        if (delegatedBytes.Length != 64)
+            return "Delegated signature is not a valid ES256 signature.";
+        byte[]? nestedPayload;
+        try
+        {
+            nestedPayload = Encoding.UTF8.GetBytes(OhppJsonSerialiser.SerialiseCanonical(nested));
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return "Delegated attestation could not be serialised for verification.";
+        }
+        return VerifySignature(nestedPayload, delegatedBytes, outerKey, SignatureAlgorithm.ES256)
+            ? null
+            : "Delegated signature verification failed.";
     }
 
     private static string? VerifyDeviceAttestation(AttestationEnvelope envelope, JwkSet jwks)
@@ -430,12 +506,19 @@ public sealed class OhppRequesterClient : IOhppRequesterClient
         try
         {
             bytes = Base64UrlDecode(value);
-            return true;
+            return IsCanonicalBase64Url(value, bytes);
         }
         catch (FormatException)
         {
             return false;
         }
+    }
+
+    private static bool IsCanonicalBase64Url(string value, byte[] bytes)
+    {
+        var reencoded = Convert.ToBase64String(bytes)
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return string.Equals(reencoded, value, StringComparison.Ordinal);
     }
 
     public async Task<ServiceMetadata?> DiscoverMetadataAsync(

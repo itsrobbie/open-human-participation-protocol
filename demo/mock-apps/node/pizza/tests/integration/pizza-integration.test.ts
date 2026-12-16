@@ -8,7 +8,7 @@ import { StandardOrderService } from '../../src/services/standard-order-service.
 import { OhppPizzaFlowController } from '../../src/services/ohpp-pizza-flow-controller.js';
 import type { IOrderStore, IMenuStore, IOhppPizzaFlowStore, IClock } from '../../src/domain/interfaces.js';
 import type { Order, OhppPizzaFlow, MenuItem, Topping } from '../../src/domain/types.js';
-import type { OhppRequesterClient, CredentialStore, RegistrationCredentials } from '@ohpp/sdk';
+import type { OhppRequesterClient, CredentialStore, RegistrationCredentials, AttestationEnvelope } from '@ohpp/sdk';
 
 // --- In-memory stores ---
 
@@ -28,6 +28,17 @@ function createInMemoryOrderStore(): IOrderStore {
     updateStatus: vi.fn(async (id: string, status: string, updatedAt: string) => {
       const o = orders.find((x) => x.id === id);
       if (o) { o.status = status as Order['status']; o.updatedAt = updatedAt; }
+    }),
+    transitionIfStatus: vi.fn(async (
+      id: string, userId: string, expectedStatus: Order['status'], newStatus: Order['status'],
+      participationStatus: Order['participationStatus'], updatedAt: string,
+    ) => {
+      const o = orders.find((x) => x.id === id && x.userId === userId);
+      if (!o || o.status !== expectedStatus) return null;
+      o.status = newStatus;
+      if (participationStatus !== undefined) o.participationStatus = participationStatus;
+      o.updatedAt = updatedAt;
+      return { ...o };
     }),
   };
 }
@@ -71,13 +82,52 @@ function createMockRegistrationStore(hasReg: boolean = true) {
 }
 
 let requestCounter = 0;
-function createSequentialOhppClient(responses: Array<{ status: string; selectedOption?: string; selectedOptions?: string[]; value?: string }>) {
-  let pollIndex = 0;
+
+/** A direct signed confirm envelope as the SDK returns after verification. */
+function directConfirmAttestation(requestId: string): AttestationEnvelope {
   return {
-    sendRequest: vi.fn(async () => ({ success: true, requestId: `req-${++requestCounter}` })),
+    innerAttestation: {
+      id: 'att-1',
+      requestId,
+      version: '1.0',
+      decision: { selectedOption: 'confirm', timestamp: '2026-08-01T12:00:00.000Z' },
+      resolution: { method: 'direct', endpoint: { type: 'browser', id: 'web:user-1' } },
+      signature: { algorithm: 'ES256', value: 'c2ln', keyId: 'key-1' },
+      issuedAt: '2026-08-01T12:00:00.000Z',
+    },
+    outerSignature: { algorithm: 'ES256', value: 'b3V0ZXI', keyId: 'key-1' },
+    issuedAt: '2026-08-01T12:00:00.000Z',
+  };
+}
+
+interface SequentialResponse {
+  status: string;
+  selectedOption?: string;
+  selectedOptions?: string[];
+  value?: string;
+  attestationFor?: (requestId: string) => AttestationEnvelope;
+}
+
+function createSequentialOhppClient(responses: SequentialResponse[]) {
+  let pollIndex = 0;
+  let lastRequestId = '';
+  return {
+    sendRequest: vi.fn(async () => {
+      lastRequestId = `req-${++requestCounter}`;
+      return { success: true, requestId: lastRequestId };
+    }),
     getStatus: vi.fn(async () => {
       const resp = responses[pollIndex] ?? { status: 'pending' };
       pollIndex++;
+      if (resp.attestationFor) {
+        const attestation = resp.attestationFor(lastRequestId);
+        return {
+          success: true,
+          status: resp.status,
+          attestation,
+          selectedOption: attestation.innerAttestation.decision.selectedOption,
+        };
+      }
       return { success: true, ...resp };
     }),
     cancelRequest: vi.fn(async () => ({ success: true })),
@@ -90,7 +140,7 @@ describe('Pizza Integration', () => {
       const orderStore = createInMemoryOrderStore();
       const clock = createMockClock();
       const regStore = createMockRegistrationStore(true);
-      const ohppClient = createSequentialOhppClient([{ status: 'resolved', selectedOption: 'confirm' }]);
+      const ohppClient = createSequentialOhppClient([{ status: 'resolved', attestationFor: directConfirmAttestation }]);
 
       const orderService = new OrderService(orderStore, clock);
       const standardService = new StandardOrderService(orderService, ohppClient, regStore);

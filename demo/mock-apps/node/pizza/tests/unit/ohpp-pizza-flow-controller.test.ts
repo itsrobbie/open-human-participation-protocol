@@ -43,6 +43,7 @@ function mockOrderStore(): IOrderStore {
     getByUserId: vi.fn(async () => []),
     getByParticipationRequestId: vi.fn(async () => null),
     updateStatus: vi.fn(),
+    transitionIfStatus: vi.fn(async () => null),
   };
 }
 

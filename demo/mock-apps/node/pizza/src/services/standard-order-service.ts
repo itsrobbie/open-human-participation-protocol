@@ -19,6 +19,12 @@ export interface CheckoutResult {
 
 /**
  * Handles standard checkout with optional single OHPP select confirmation.
+ *
+ * A linked (OHPP-connected) order starts pending. The SDK's getStatus only
+ * succeeds for a resolved request with a verified, request-bound
+ * attestation, so Pizza confirms only when that verified attestation has a
+ * direct resolution and a signed "confirm" selection. Any other resolved
+ * outcome denies (cancels) the order; transient errors leave it pending.
  */
 export class StandardOrderService {
   constructor(
@@ -114,7 +120,7 @@ export class StandardOrderService {
     for (const order of orders) {
       if (order.status === 'pending_confirmation' && order.participationRequestId) {
         // resolveOrder is a no-op when still pending, and settles the order
-        // (confirmed/cancelled/expired) once the request has been answered.
+        // (confirmed/cancelled) once the request has been answered.
         await this.resolveOrder(order.id, userId);
       }
     }
@@ -131,7 +137,7 @@ export class StandardOrderService {
     }
 
     if (order.status !== 'pending_confirmation') {
-      return { success: true, order }; // Already resolved
+      return { success: true, order }; // Already resolved; a stale poll never changes a terminal order.
     }
 
     // Get the Resolver's userId for status polling
@@ -150,29 +156,40 @@ export class StandardOrderService {
     }
 
     if (status.status === 'expired') {
-      const cancelResult = await this.orderService.updateStatus(orderId, userId, 'cancelled');
-      if (cancelResult.order) {
-        cancelResult.order.participationStatus = 'expired';
-      }
-      return cancelResult;
+      return this.settlePendingOrder(order, 'cancelled', 'expired');
+    }
+
+    if (status.status === 'cancelled') {
+      return this.settlePendingOrder(order, 'cancelled', 'denied');
     }
 
     if (status.status === 'resolved') {
-      if (status.selectedOption === 'confirm') {
-        const confirmResult = await this.orderService.updateStatus(orderId, userId, 'confirmed');
-        if (confirmResult.order) {
-          confirmResult.order.participationStatus = 'confirmed';
-        }
-        return confirmResult;
-      } else {
-        const denyResult = await this.orderService.updateStatus(orderId, userId, 'cancelled');
-        if (denyResult.order) {
-          denyResult.order.participationStatus = 'denied';
-        }
-        return denyResult;
-      }
+      // The SDK only returns a successful resolved result with a verified,
+      // request-bound attestation. Confirm only a direct resolution whose
+      // signed selection is "confirm"; every other resolved outcome (any
+      // other method or selection, or no attestation) is a denial.
+      const inner = status.attestation?.innerAttestation;
+      const confirmed =
+        inner?.resolution?.method === 'direct' && inner?.decision?.selectedOption === 'confirm';
+      return confirmed
+        ? this.settlePendingOrder(order, 'confirmed', 'confirmed')
+        : this.settlePendingOrder(order, 'cancelled', 'denied');
     }
 
     return { success: true, order };
+  }
+
+  /**
+   * Moves a still-pending order to its terminal state exactly once. The
+   * store applies the transition only from `pending_confirmation`, writing
+   * the participation outcome with the status; if a cancellation or a
+   * competing poll lands first, that winning state is returned unchanged.
+   */
+  private async settlePendingOrder(
+    order: Order,
+    status: 'confirmed' | 'cancelled',
+    participationStatus: 'confirmed' | 'denied' | 'expired',
+  ): Promise<CheckoutResult> {
+    return this.orderService.settlePending(order.id, order.userId, status, participationStatus);
   }
 }

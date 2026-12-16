@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using OHPP.Domain.Attestation;
 using OHPP.Domain.Auth;
 using OHPP.Domain.Participation;
 using OHPP.Domain.Registration;
@@ -81,6 +82,225 @@ public class ParticipationRequestServiceTests
         result.Value.ActionSummary.Should().Be("Approve payment");
         await _pendingRequestRepo.Received(1).CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
         await _notificationService.Received(1).NotifyNewRequestAsync(_userId, Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("unknown", false)]
+    [InlineData("nonmatching", true)]
+    [InlineData("strongAuth", false)]
+    [InlineData("scope", false)]
+    [InlineData("invalidAnswer", false)]
+    [InlineData("disabled", false)]
+    public async Task SubmitRequest_OnlyAnEligibleWinningRuleSignsAndCompletes(string? restriction, bool autoApproved)
+    {
+        var rules = Substitute.For<IRuleRepository>();
+        var signer = Substitute.For<ICounterSigningService>();
+        var users = Substitute.For<IUserRepository>();
+        var provider = new ProviderParticipationService(_pendingRequestRepo, rules, users, signer, _clock, Substitute.For<IDeviceTokenRepository>());
+        var service = new ParticipationRequestService(
+            _pendingRequestRepo, _deviceTokenRepo, _appRegistrationRepo,
+            _rateLimitStore, _notificationService, _notificationChannel,
+            _requestValidator, _requestDeserialiser, _clock, provider);
+        var json = SerialiseValidRequest(options: new[]
+        {
+            new RequestOption { Key = "yes", Label = "Yes" },
+            new RequestOption { Key = "no", Label = "No" }
+        }, overrideDefaultOptions: true);
+        SetupDefaultDeserialiser(json);
+        var rule = new ParticipationRule
+        {
+            Id = Guid.NewGuid(), UserId = _userId, Name = "Always choose yes",
+            Priority = 1, AppId = AppId, AuthLevel = "none", AutoRespondEnabled = true, AutoRespondOption = "yes",
+            Conditions = new List<RuleCondition> { new() { Field = "type", Operator = "equals", Value = "select" } }
+        };
+        var ruleList = new List<ParticipationRule> { rule };
+
+        switch (restriction)
+        {
+            case "unknown":
+            case "nonmatching":
+            case "strongAuth":
+                ruleList.Add(new ParticipationRule
+                {
+                    Id = Guid.NewGuid(), UserId = _userId, Name = "Higher priority",
+                    Priority = 0, AppId = AppId, AuthLevel = "biometric",
+                    Conditions = restriction == "strongAuth" ? new List<RuleCondition>() : new List<RuleCondition>
+                    {
+                        new() { Field = restriction == "unknown" ? "numericValue" : "type", Operator = "equals", Value = "text" }
+                    }
+                });
+                break;
+            case "scope":
+                rule.AppId = null;
+                break;
+            case "invalidAnswer":
+                rule.AutoRespondOption = "unavailable";
+                break;
+            case "disabled":
+                rule.Enabled = false;
+                break;
+        }
+
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>()).Returns(ruleList);
+        signer.SignRuleAsync(Arg.Any<Guid>(), Arg.Any<DecisionInfo>(), rule.Id, rule.Name, Arg.Any<CancellationToken>())
+            .Returns(Result<string>.Success("signed-rule-envelope"));
+        _pendingRequestRepo.TryCompleteAsync(Arg.Any<ParticipationRecord>(), null, Now, Arg.Any<CancellationToken>())
+            .Returns(true);
+
+        var result = await service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        var request = result.Value!;
+        if (autoApproved)
+        {
+            Received.InOrder(() =>
+            {
+                _pendingRequestRepo.CreateAsync(Arg.Is<PendingRequest>(p => p.Id == request.Id), Arg.Any<CancellationToken>());
+                signer.SignRuleAsync(request.Id, Arg.Is<DecisionInfo>(d => d.SelectedOption == "yes" && d.Timestamp == Now),
+                    rule.Id, rule.Name, Arg.Any<CancellationToken>());
+                _pendingRequestRepo.TryCompleteAsync(Arg.Is<ParticipationRecord>(r =>
+                    r.RequestId == request.Id && r.UserId == _userId && r.AppRegistrationId == _appRegistrationId &&
+                    r.AttestationPayload == "signed-rule-envelope" && r.ResolutionMethod == "AutoApproved"),
+                    null, Now, Arg.Any<CancellationToken>());
+            });
+            await _notificationService.DidNotReceiveWithAnyArgs().NotifyNewRequestAsync(default, default!, default);
+        }
+        else
+        {
+            await signer.DidNotReceiveWithAnyArgs().SignRuleAsync(default, default!, default, default!, default);
+            await _notificationService.Received(1).NotifyNewRequestAsync(_userId, request, Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Fact]
+    public async Task SubmitRequest_RuleLookupFailsAfterCreate_PreservesIdNotifiesAndDoesNotDuplicate()
+    {
+        var (service, rules, _) = CreateServiceWithProvider();
+        var json = SerialiseValidRequest(options: new[]
+        {
+            new RequestOption { Key = "yes", Label = "Yes" },
+            new RequestOption { Key = "no", Label = "No" }
+        }, overrideDefaultOptions: true);
+        SetupDefaultDeserialiser(json);
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("rule store unavailable"));
+        _pendingRequestRepo.GetByIdForAppAsync(Arg.Any<Guid>(), _appRegistrationId, Arg.Any<CancellationToken>())
+            .Returns(ReloadedRow("Pending"));
+
+        var result = await service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Id.Should().NotBe(Guid.Empty);
+        await _pendingRequestRepo.Received(1).CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+        await _notificationService.Received(1).NotifyNewRequestAsync(_userId,
+            Arg.Is<PendingRequest>(r => r.Id == result.Value!.Id), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SubmitRequest_RuleCompletionFailsAfterCommit_DoesNotNotify()
+    {
+        var (service, rules, signer) = CreateServiceWithProvider();
+        var json = SerialiseValidRequest(options: new[]
+        {
+            new RequestOption { Key = "yes", Label = "Yes" },
+            new RequestOption { Key = "no", Label = "No" }
+        }, overrideDefaultOptions: true);
+        SetupDefaultDeserialiser(json);
+        var rule = CreateWinningRule();
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>())
+            .Returns(new List<ParticipationRule> { rule });
+        signer.SignRuleAsync(Arg.Any<Guid>(), Arg.Any<DecisionInfo>(), rule.Id, rule.Name, Arg.Any<CancellationToken>())
+            .Returns(Result<string>.Success("signed-rule-envelope"));
+        _pendingRequestRepo.TryCompleteAsync(Arg.Any<ParticipationRecord>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("connection lost after commit"));
+        _pendingRequestRepo.GetByIdForAppAsync(Arg.Any<Guid>(), _appRegistrationId, Arg.Any<CancellationToken>())
+            .Returns(ReloadedRow("Resolved"));
+
+        var result = await service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Id.Should().NotBe(Guid.Empty);
+        await _pendingRequestRepo.Received(1).CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+        await _notificationService.DidNotReceiveWithAnyArgs().NotifyNewRequestAsync(default, default!, default);
+    }
+
+    [Fact]
+    public async Task SubmitRequest_RuleCompletionFailsWhileStillPending_Notifies()
+    {
+        var (service, rules, signer) = CreateServiceWithProvider();
+        var json = SerialiseValidRequest(options: new[]
+        {
+            new RequestOption { Key = "yes", Label = "Yes" },
+            new RequestOption { Key = "no", Label = "No" }
+        }, overrideDefaultOptions: true);
+        SetupDefaultDeserialiser(json);
+        var rule = CreateWinningRule();
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>())
+            .Returns(new List<ParticipationRule> { rule });
+        signer.SignRuleAsync(Arg.Any<Guid>(), Arg.Any<DecisionInfo>(), rule.Id, rule.Name, Arg.Any<CancellationToken>())
+            .Returns(Result<string>.Success("signed-rule-envelope"));
+        _pendingRequestRepo.TryCompleteAsync(Arg.Any<ParticipationRecord>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("completion write failed"));
+        _pendingRequestRepo.GetByIdForAppAsync(Arg.Any<Guid>(), _appRegistrationId, Arg.Any<CancellationToken>())
+            .Returns(ReloadedRow("Pending"));
+
+        var result = await service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Id.Should().NotBe(Guid.Empty);
+        await _pendingRequestRepo.Received(1).CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+        await _notificationService.Received(1).NotifyNewRequestAsync(_userId,
+            Arg.Is<PendingRequest>(r => r.Id == result.Value!.Id), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SubmitRequest_RuleReloadInconclusive_PreservesIdAndNotifies()
+    {
+        var (service, rules, signer) = CreateServiceWithProvider();
+        var json = SerialiseValidRequest(options: new[]
+        {
+            new RequestOption { Key = "yes", Label = "Yes" },
+            new RequestOption { Key = "no", Label = "No" }
+        }, overrideDefaultOptions: true);
+        SetupDefaultDeserialiser(json);
+        var rule = CreateWinningRule();
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>())
+            .Returns(new List<ParticipationRule> { rule });
+        signer.SignRuleAsync(Arg.Any<Guid>(), Arg.Any<DecisionInfo>(), rule.Id, rule.Name, Arg.Any<CancellationToken>())
+            .Returns(Result<string>.Success("signed-rule-envelope"));
+        _pendingRequestRepo.TryCompleteAsync(Arg.Any<ParticipationRecord>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("completion write failed"));
+        _pendingRequestRepo.GetByIdForAppAsync(Arg.Any<Guid>(), _appRegistrationId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("read unavailable"));
+
+        var result = await service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Id.Should().NotBe(Guid.Empty);
+        await _pendingRequestRepo.Received(1).CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+        await _notificationService.Received(1).NotifyNewRequestAsync(_userId,
+            Arg.Is<PendingRequest>(r => r.Id == result.Value!.Id), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SubmitRequest_RuleEvaluationCancelled_PropagatesCancellationWithoutNotify()
+    {
+        var (service, rules, _) = CreateServiceWithProvider();
+        var json = SerialiseValidRequest(options: new[]
+        {
+            new RequestOption { Key = "yes", Label = "Yes" },
+            new RequestOption { Key = "no", Label = "No" }
+        }, overrideDefaultOptions: true);
+        SetupDefaultDeserialiser(json);
+        rules.GetByUserIdAsync(_userId, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new OperationCanceledException());
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => service.SubmitRequestAsync(_appRegistrationId, _userId, AppId, json));
+
+        await _pendingRequestRepo.Received(1).CreateAsync(Arg.Any<PendingRequest>(), Arg.Any<CancellationToken>());
+        await _notificationService.DidNotReceiveWithAnyArgs().NotifyNewRequestAsync(default, default!, default);
     }
 
     [Fact]
@@ -426,6 +646,33 @@ public class ParticipationRequestServiceTests
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("VALIDATION_ERROR");
     }
+
+    private (ParticipationRequestService Service, IRuleRepository Rules, ICounterSigningService Signer) CreateServiceWithProvider()
+    {
+        var rules = Substitute.For<IRuleRepository>();
+        var signer = Substitute.For<ICounterSigningService>();
+        var users = Substitute.For<IUserRepository>();
+        var provider = new ProviderParticipationService(_pendingRequestRepo, rules, users, signer, _clock, Substitute.For<IDeviceTokenRepository>());
+        var service = new ParticipationRequestService(
+            _pendingRequestRepo, _deviceTokenRepo, _appRegistrationRepo,
+            _rateLimitStore, _notificationService, _notificationChannel,
+            _requestValidator, _requestDeserialiser, _clock, provider);
+        return (service, rules, signer);
+    }
+
+    private ParticipationRule CreateWinningRule() => new()
+    {
+        Id = Guid.NewGuid(), UserId = _userId, Name = "Always choose yes",
+        Priority = 1, AppId = AppId, AuthLevel = "none", AutoRespondEnabled = true, AutoRespondOption = "yes",
+        Conditions = new List<RuleCondition> { new() { Field = "type", Operator = "equals", Value = "select" } }
+    };
+
+    private PendingRequest ReloadedRow(string status) => new()
+    {
+        Id = Guid.NewGuid(), AppRegistrationId = _appRegistrationId, UserId = _userId, Status = status,
+        RequestPayload = "{}", AppId = AppId, ActionSummary = "Approve payment", Type = "Select",
+        CreatedAt = Now, ExpiresAt = Now.AddMinutes(5)
+    };
 
     private string SerialiseValidRequest(
         string? userId = null,

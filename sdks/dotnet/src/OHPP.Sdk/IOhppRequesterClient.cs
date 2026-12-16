@@ -63,6 +63,29 @@ public interface IOhppRequesterClient
     }
 
     /// <summary>
+    /// Verifies an attestation envelope for a request-bound direct-only
+    /// policy, binding it to <paramref name="expectedRequestId"/>. A
+    /// verified signed <c>direct</c> result (for example a Resolver-trusted
+    /// authenticated browser response with no device proof) satisfies it;
+    /// automated, delegated, unknown, mismatched or blank-ID results are
+    /// rejected. When the envelope carries device proof, that proof must
+    /// also verify; a supplied invalid proof is rejected with no fallback.
+    /// No device proof is required.
+    /// </summary>
+    Task<VerificationResult> VerifyDirectAttestationAsync(
+        AttestationEnvelope envelope,
+        string expectedRequestId,
+        string resolverBaseUrl,
+        CancellationToken cancellationToken = default)
+    {
+        // Fail closed: only a concrete implementation that verifies the
+        // signed method, the request binding and any supplied device proof
+        // may succeed here, mirroring VerifyDirectDeviceAttestationAsync.
+        return Task.FromResult(VerificationResult.Invalid(
+            "VerifyDirectAttestationAsync is not implemented by this client; direct-only proof cannot be verified."));
+    }
+
+    /// <summary>
     /// Discovers the Resolver's service metadata from /.well-known/ohpp/metadata.
     /// </summary>
     Task<ServiceMetadata?> DiscoverMetadataAsync(

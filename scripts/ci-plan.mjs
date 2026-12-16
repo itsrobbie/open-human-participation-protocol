@@ -111,6 +111,16 @@ function workflowJobs(revision, runGit, parseWorkflows) {
   return jobs
 }
 
+// A Makefile normally affects every runner. Ignore only literal Compose
+// service lists, local address output and extra demo contract test globs
+// when comparing the rest of the recipes. Contracts always run first.
+function outsideWebStack(source) {
+  return source
+    .replace(/^((?:TEST_)?APP_SERVICES =)(?: [a-z][a-z0-9-]*)+$/gm, '$1')
+    .replace(/^\t@echo " +[A-Za-z ]+: +http:\/\/localhost:\$\(OHPP_PORT_[A-Z_]+\)"\n/gm, '')
+    .replace(/^(\tnode --test --test-reporter=\$\(CONTRACT_REPORTER\) tests\/contracts\/\*\.test\.mjs)(?: demo\/[a-z/-]+\/\*\.test\.m?js)+$/gm, '$1')
+}
+
 export function planEvent(env, runGit = git, parseWorkflows = parseYAML) {
   let baseline
   let checkout
@@ -139,6 +149,17 @@ export function planEvent(env, runGit = git, parseWorkflows = parseYAML) {
     return fallback('invalid changed-path output')
   if (!diff) return fallback('empty event comparison')
   const paths = diff.slice(0, -1).split('\0')
+  const makefile = paths.indexOf('Makefile')
+  if (makefile >= 0) {
+    try {
+      const before = runGit('show', `${baseline}:Makefile`)
+      const after = runGit('show', `${checkout}:Makefile`)
+      if (before !== after && outsideWebStack(before) === outsideWebStack(after))
+        paths[makefile] = 'docker-compose.apps.yml'
+    } catch {
+      return fallback('Makefile comparison unavailable')
+    }
+  }
   if (!paths.some(file => workflowPath.test(file))) return selectJobs(paths)
   try {
     const before = workflowJobs(baseline, runGit, parseWorkflows)

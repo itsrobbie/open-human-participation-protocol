@@ -116,3 +116,8 @@ test('cross-language fixture consumers and explicit bridge tests cannot disappea
   assert.deepEqual(handoff.results,[])
   assert.ok(handoff.deferred.includes('flutter-test-e2e'))
 })
+
+test('scripted agent logic runs with contracts, browser wiring only for implementation changes', () => {
+  assert.deepEqual(selected(['demo/agent/tests/logic.test.js']), ['test-contracts'])
+  assert.deepEqual(selected(['demo/agent/src/main.js']), ['test-contracts', 'test'])
+})

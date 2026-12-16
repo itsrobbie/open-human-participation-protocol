@@ -72,13 +72,10 @@ public class ParticipationPropertyTests
         clock.UtcNow.Returns(Now);
 
         var pendingRequestRepo = Substitute.For<IPendingRequestRepository>();
-        var recordRepo = Substitute.For<IParticipationRecordRepository>();
         var expiryService = Substitute.For<IExpiryEnforcementService>();
         var channel = Substitute.For<INotificationChannel>();
 
         expiryService.CheckAndExpireIfNeeded(Arg.Any<PendingRequest>()).Returns(false);
-        recordRepo.CreateAsync(Arg.Any<ParticipationRecord>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => callInfo.Arg<ParticipationRecord>());
 
         var appRegId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
@@ -101,7 +98,9 @@ public class ParticipationPropertyTests
         pendingRequestRepo.GetByIdForAppAsync(requestId, appRegId, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<PendingRequest?>(request));
 
-        var sut = new RequestLifecycleManager(pendingRequestRepo, recordRepo, expiryService, channel, clock);
+        pendingRequestRepo.TryCompleteAsync(Arg.Any<ParticipationRecord>(), null, Now, Arg.Any<CancellationToken>())
+            .Returns(true);
+        var sut = new RequestLifecycleManager(pendingRequestRepo, expiryService, channel, clock);
         var result = sut.CancelRequestAsync(requestId, appRegId, CancellationToken.None).GetAwaiter().GetResult();
 
         if (status == "Pending")
@@ -118,10 +117,9 @@ public class ParticipationPropertyTests
         clock.UtcNow.Returns(Now);
 
         var pendingRequestRepo = Substitute.For<IPendingRequestRepository>();
-        var recordRepo = Substitute.For<IParticipationRecordRepository>();
         var channel = Substitute.For<INotificationChannel>();
 
-        var sut = new ExpiryEnforcementService(pendingRequestRepo, recordRepo, channel, clock);
+        var sut = new ExpiryEnforcementService(pendingRequestRepo, channel, clock);
 
         var request = new PendingRequest
         {

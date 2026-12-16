@@ -7,20 +7,17 @@ namespace OHPP.Services.Participation;
 public sealed class RequestLifecycleManager : IRequestLifecycleManager
 {
     private readonly IPendingRequestRepository _pendingRequestRepo;
-    private readonly IParticipationRecordRepository _recordRepo;
     private readonly IExpiryEnforcementService _expiryService;
     private readonly INotificationChannel _channel;
     private readonly IClock _clock;
 
     public RequestLifecycleManager(
         IPendingRequestRepository pendingRequestRepo,
-        IParticipationRecordRepository recordRepo,
         IExpiryEnforcementService expiryService,
         INotificationChannel channel,
         IClock clock)
     {
         _pendingRequestRepo = pendingRequestRepo;
-        _recordRepo = recordRepo;
         _expiryService = expiryService;
         _channel = channel;
         _clock = clock;
@@ -39,9 +36,13 @@ public sealed class RequestLifecycleManager : IRequestLifecycleManager
         // Lazy expiry check
         if (_expiryService.CheckAndExpireIfNeeded(request))
         {
-            await _pendingRequestRepo.UpdateStatusAsync(request.Id, "Expired", _clock.UtcNow, cancellationToken);
+            var now = _clock.UtcNow;
+            if (!await _pendingRequestRepo.TryUpdateStatusAsync(request.Id, "Pending", "Expired", now, cancellationToken))
+                return await _pendingRequestRepo.GetByIdForAppAsync(requestId, appRegistrationId, cancellationToken)
+                    ?? Result<PendingRequest>.Failure(Error.NotFound("Request not found"));
+
             request.Status = "Expired";
-            request.ResolvedAt = _clock.UtcNow;
+            request.ResolvedAt = now;
         }
 
         return request;
@@ -63,11 +64,11 @@ public sealed class RequestLifecycleManager : IRequestLifecycleManager
         // Check lazy expiry before proceeding
         if (_expiryService.CheckAndExpireIfNeeded(request))
         {
-            await _pendingRequestRepo.UpdateStatusAsync(request.Id, "Expired", _clock.UtcNow, cancellationToken);
+            await _pendingRequestRepo.TryUpdateStatusAsync(request.Id, "Pending", "Expired", _clock.UtcNow, cancellationToken);
             return Error.Conflict("Cannot cancel request in 'Expired' state");
         }
 
-        await _pendingRequestRepo.UpdateStatusAsync(request.Id, "Cancelled", _clock.UtcNow, cancellationToken);
+        var now = _clock.UtcNow;
 
         var record = new ParticipationRecord
         {
@@ -82,10 +83,11 @@ public sealed class RequestLifecycleManager : IRequestLifecycleManager
             Type = request.Type,
             ResolutionMethod = "AppCancelled",
             CreatedAt = request.CreatedAt,
-            ResolvedAt = _clock.UtcNow
+            ResolvedAt = now
         };
 
-        await _recordRepo.CreateAsync(record, cancellationToken);
+        if (!await _pendingRequestRepo.TryCompleteAsync(record, request.DelegatedToUserId, now, cancellationToken))
+            return Error.Conflict("The request is no longer available for cancellation");
 
         try
         {

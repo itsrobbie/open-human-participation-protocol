@@ -36,10 +36,11 @@ The repository contains a **1.0 protocol specification under development** and a
 | Question | What the reference system demonstrates |
 | --- | --- |
 | Can one app serve unrelated organisations? | [Pizza and Insurance](docs/06-getting-started/01-quick-start.md#try-one-flutter-client-with-pizza-and-insurance) used one iPhone enrollment for seven order steps and a claim decision. All eight signed responses verified against the same enrolled key. |
+| Can a service stop an agent and ask me? | In the [order demo](docs/06-getting-started/01-quick-start.md#watch-an-agent-wait-for-you), Pizza lets a scripted agent order, then requires a direct reply once you link OHPP. |
 | Can I change provider or client? | The [local interoperability demo](demo/interop/README.md) changes one at a time, with explicit relinking. It uses two provider implementations, two clients and a single-choice question. |
 | What did the phone sign? | The [signed example](docs/04-specification/examples/device-attestation.json) illustrates the device evidence for a direct reply using synthetic keys. |
 
-The protocol also defines [rule-based and delegated answers](docs/04-specification/01-message-schemas.md#resolution-methods). These demonstrations cover direct replies. The Requester decides which methods and supporting evidence it accepts.
+The reference Resolver can report a [direct reply, an automatic rule or a delegated answer](docs/04-specification/01-message-schemas.md#resolution-methods). Delegation currently supports one handoff within a single Resolver. Both SDKs let a Requester require a verified direct reply for a specific request. Evidence from a device is a separate requirement.
 
 The open interface connects Requesters to Resolvers. Each provider chooses how to communicate with its clients. Cross-provider federation and automatic account migration are outside these demonstrations.
 

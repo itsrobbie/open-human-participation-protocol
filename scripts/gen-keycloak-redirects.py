@@ -70,14 +70,18 @@ def main():
         path = REPO / rel
         text = path.read_text()
         ports = ports_for(vars_)
-        redirect = json.dumps([f"http://localhost:{p}/*" for p in ports])
-        origins = json.dumps([f"http://localhost:{p}" for p in ports])
-
-        # Replace the value of the redirectUris / webOrigins keys only, keeping
-        # the key's leading whitespace and the trailing comma. The arrays are on
-        # single lines in these exports.
-        new = re.sub(r'("redirectUris":\s*)\[[^\]]*\]', lambda m: m.group(1) + redirect, text)
-        new = re.sub(r'("webOrigins":\s*)\[[^\]]*\]', lambda m: m.group(1) + origins, new)
+        # A realm may contain more than one app. Keep callbacks scoped to
+        # each client without reformatting unrelated fields in the export.
+        chunks = re.split(r'(?="clientId":)', text)
+        for i, chunk in enumerate(chunks):
+            agent = re.match(r'"clientId":\s*"ohpp-order-agent"', chunk)
+            client_ports = ports_for(["OHPP_PORT_AGENT"]) if agent else ports
+            suffix = "/callback" if agent else "/*"
+            origins = [f"http://localhost:{p}" for p in client_ports]
+            redirect = json.dumps([origin + suffix for origin in origins])
+            chunk = re.sub(r'("redirectUris":\s*)\[[^\]]*\]', lambda m: m.group(1) + redirect, chunk)
+            chunks[i] = re.sub(r'("webOrigins":\s*)\[[^\]]*\]', lambda m: m.group(1) + json.dumps(origins), chunk)
+        new = "".join(chunks)
 
         # Validate the result still parses as JSON before touching disk.
         json.loads(new)

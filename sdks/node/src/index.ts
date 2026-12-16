@@ -45,7 +45,10 @@ export {
 
 // Services
 export { AttestationVerifier } from './services/attestation-verifier.js';
-export type { VerifyDeviceAttestationOptions } from './services/attestation-verifier.js';
+export type {
+  VerifyDeviceAttestationOptions,
+  VerifyOptions,
+} from './services/attestation-verifier.js';
 export { OhppRequesterClient } from './services/ohpp-requester-client.js';
 export { ChallengeGenerator } from './services/challenge-generator.js';
 export { CallbackHandler } from './services/callback-handler.js';

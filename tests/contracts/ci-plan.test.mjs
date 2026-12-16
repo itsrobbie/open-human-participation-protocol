@@ -156,3 +156,21 @@ test('public site inputs rebuild Pages without selecting application runners', (
   assert.deepEqual(names(selectJobs(['docs/05-use-cases/04-enterprise.md'])), [])
   assert.deepEqual(names(selectJobs(['.github/workflows/playwright-e2e.yml'], ['site','pages-deploy'])), ['site'])
 })
+
+test('local app lists, displayed URLs and contract globs need the web stack only', () => {
+  const services = 'APP_SERVICES = resolver portal pizza\n'
+  const contracts = '\tnode --test --test-reporter=$(CONTRACT_REPORTER) tests/contracts/*.test.mjs'
+  const before = services + contracts
+  const after = services.trimEnd() + ' agent\n\t@echo "  Agent:   http://localhost:$(OHPP_PORT_AGENT)"\n' +
+    contracts + ' demo/agent/tests/*.test.js'
+  for (const [source, expected] of [[after, ['e2e']], [after + '\n\t$(MAKE) flutter-test-unit', all]]) {
+    const read = gitFixture([
+      [['rev-parse', 'HEAD'], check],
+      [['show', '-s', '--format=%P', check], `${base} ${head}\n`],
+      [pathDiff(base, check), 'Makefile\0'],
+      [['show', `${base}:Makefile`], before],
+      [['show', `${check}:Makefile`], source],
+    ])
+    assert.deepEqual(names(planEvent(pr, read)), expected)
+  }
+})

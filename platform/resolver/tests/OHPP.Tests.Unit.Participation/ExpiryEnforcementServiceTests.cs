@@ -10,7 +10,6 @@ namespace OHPP.Tests.Unit.Participation;
 public class ExpiryEnforcementServiceTests
 {
     private readonly IPendingRequestRepository _pendingRequestRepo = Substitute.For<IPendingRequestRepository>();
-    private readonly IParticipationRecordRepository _recordRepo = Substitute.For<IParticipationRecordRepository>();
     private readonly INotificationChannel _channel = Substitute.For<INotificationChannel>();
     private readonly IClock _clock = Substitute.For<IClock>();
     private readonly ExpiryEnforcementService _sut;
@@ -20,10 +19,7 @@ public class ExpiryEnforcementServiceTests
     public ExpiryEnforcementServiceTests()
     {
         _clock.UtcNow.Returns(Now);
-        _recordRepo.CreateAsync(Arg.Any<ParticipationRecord>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => callInfo.Arg<ParticipationRecord>());
-
-        _sut = new ExpiryEnforcementService(_pendingRequestRepo, _recordRepo, _channel, _clock);
+        _sut = new ExpiryEnforcementService(_pendingRequestRepo, _channel, _clock);
     }
 
     [Fact]
@@ -34,14 +30,19 @@ public class ExpiryEnforcementServiceTests
         _pendingRequestRepo.GetExpiredPendingAsync(Now, Arg.Any<CancellationToken>())
             .Returns(new List<PendingRequest> { expired1, expired2 });
 
+        _pendingRequestRepo.TryCompleteAsync(
+            Arg.Is<ParticipationRecord>(r => r.RequestId == expired1.Id && r.Status == "Expired"),
+            null, Now, Arg.Any<CancellationToken>()).Returns(true);
+
         var count = await _sut.EnforceExpiredRequestsAsync();
 
-        count.Should().Be(2);
-        await _pendingRequestRepo.Received(1).UpdateStatusAsync(expired1.Id, "Expired", Now, Arg.Any<CancellationToken>());
-        await _pendingRequestRepo.Received(1).UpdateStatusAsync(expired2.Id, "Expired", Now, Arg.Any<CancellationToken>());
-        await _recordRepo.Received(2).CreateAsync(
-            Arg.Is<ParticipationRecord>(r => r.Status == "Expired"),
-            Arg.Any<CancellationToken>());
+        count.Should().Be(1);
+        await _pendingRequestRepo.Received(2).TryCompleteAsync(
+            Arg.Is<ParticipationRecord>(r => r.Status == "Expired"), null, Now, Arg.Any<CancellationToken>());
+        await _channel.Received(1).NotifyDevicesAsync(
+            expired1.UserId, "request_expired", Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _channel.DidNotReceive().NotifyDevicesAsync(
+            expired2.UserId, "request_expired", Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -53,7 +54,7 @@ public class ExpiryEnforcementServiceTests
         var count = await _sut.EnforceExpiredRequestsAsync();
 
         count.Should().Be(0);
-        await _pendingRequestRepo.DidNotReceive().UpdateStatusAsync(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>());
+        await _pendingRequestRepo.DidNotReceiveWithAnyArgs().TryCompleteAsync(default!, default, default, default);
     }
 
     [Fact]

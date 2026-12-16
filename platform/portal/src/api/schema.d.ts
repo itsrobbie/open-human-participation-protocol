@@ -469,6 +469,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/web-approvals/{requestId}/delegate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["DelegateWebApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/web-approvals/{requestId}/resolve": {
         parameters: {
             query?: never;
@@ -814,6 +830,10 @@ export interface components {
             autoRespondValue?: string | null;
             enabled?: boolean | null;
             conditions?: components["schemas"]["ConditionDto"][] | null;
+        };
+        WebDelegateRequest: {
+            /** Format: uuid */
+            delegateUserId?: string;
         };
         WebResolveRequest: {
             selectedOption?: string | null;
@@ -1479,6 +1499,32 @@ export interface operations {
         responses: {
             /** @description OK */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DelegateWebApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WebDelegateRequest"];
+                "text/json": components["schemas"]["WebDelegateRequest"];
+                "application/*+json": components["schemas"]["WebDelegateRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

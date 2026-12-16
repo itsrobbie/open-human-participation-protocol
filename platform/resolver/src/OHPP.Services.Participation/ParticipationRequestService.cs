@@ -16,6 +16,7 @@ public sealed class ParticipationRequestService : IParticipationRequestService
     private readonly IRequestValidator _requestValidator;
     private readonly IRequestDeserialiser _requestDeserialiser;
     private readonly IClock _clock;
+    private readonly ProviderParticipationService? _providerParticipation;
 
     private const int MaxPendingRequestsPerUser = 50;
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
@@ -29,7 +30,8 @@ public sealed class ParticipationRequestService : IParticipationRequestService
         INotificationChannel notificationChannel,
         IRequestValidator requestValidator,
         IRequestDeserialiser requestDeserialiser,
-        IClock clock)
+        IClock clock,
+        ProviderParticipationService? providerParticipation = null)
     {
         _pendingRequestRepo = pendingRequestRepo;
         _deviceTokenRepo = deviceTokenRepo;
@@ -40,6 +42,7 @@ public sealed class ParticipationRequestService : IParticipationRequestService
         _requestValidator = requestValidator;
         _requestDeserialiser = requestDeserialiser;
         _clock = clock;
+        _providerParticipation = providerParticipation;
     }
 
     public async Task<Result<PendingRequest>> SubmitRequestAsync(
@@ -128,6 +131,33 @@ public sealed class ParticipationRequestService : IParticipationRequestService
 
         // Increment rate limit counter
         await _rateLimitStore.IncrementAsync(rateLimitKey, RateLimitWindow, cancellationToken);
+
+        if (_providerParticipation is not null)
+        {
+            try
+            {
+                if (await _providerParticipation.TryApplyRuleAsync(pendingRequest, cancellationToken))
+                    return pendingRequest;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The request was accepted before the optional rule ran. A
+                // completion may have committed even if its response failed.
+                try
+                {
+                    // Read fresh storage, not the same tracked pending entity.
+                    var saved = await _pendingRequestRepo.GetByIdForAppAsync(
+                        pendingRequest.Id, appRegistrationId, cancellationToken);
+                    if (saved is not null && saved.Status != "Pending")
+                        return pendingRequest;
+                }
+                catch (Exception readError) when (readError is not OperationCanceledException)
+                {
+                    // If storage is unavailable, still deliver a best-effort
+                    // notification. Clients read the current state on open.
+                }
+            }
+        }
 
         // Notify devices (fire-and-forget — failure is non-fatal)
         try

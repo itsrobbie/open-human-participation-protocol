@@ -122,7 +122,11 @@ function base64urlEncode(buf: Buffer): string {
 }
 
 function makeSignedEnvelope(
-  overrides: { requestId?: string; decision?: Partial<ParticipationAttestation['decision']> } = {},
+  overrides: {
+    requestId?: string;
+    decision?: Partial<ParticipationAttestation['decision']>;
+    resolution?: ParticipationAttestation['resolution'];
+  } = {},
 ): AttestationEnvelope {
   const inner: ParticipationAttestation = {
     id: 'att-1',
@@ -133,7 +137,7 @@ function makeSignedEnvelope(
       timestamp: '2026-01-01T00:00:00Z',
       ...overrides.decision,
     },
-    resolution: { method: 'direct', endpoint: { type: 'web', id: 'dev-1' } },
+    resolution: overrides.resolution ?? { method: 'direct', endpoint: { type: 'web', id: 'dev-1' } },
     signature: { algorithm: 'ES256', value: 'inner-sig', keyId: 'device-key-1' },
     issuedAt: '2026-01-01T00:00:00Z',
   };
@@ -500,6 +504,177 @@ describe('OhppRequesterClient', () => {
       expect(result.valid).toBe(false);
     });
 
+    it('verifyAttestation_expectedRequestIdMismatch_returnsInvalid', async () => {
+      await store.store(makeCredentials());
+      const envelope = makeSignedEnvelope({ requestId: '11111111-1111-4111-8111-111111111111' });
+      mockMetadataAndJwks(jwksJson);
+      const result = await client.verifyAttestation(envelope, {
+        expectedRequestId: '22222222-2222-4222-8222-222222222222',
+      });
+      expect(result.valid).toBe(false);
+    });
+
+    it('verifyAttestation_requireDirectAutoApproved_returnsInvalid', async () => {
+      await store.store(makeCredentials());
+      const envelope = makeSignedEnvelope({
+        requestId: '11111111-1111-4111-8111-111111111111',
+        resolution: {
+          method: 'auto-approved',
+          endpoint: { type: 'web', id: 'dev-1' },
+          autoApproveRule: 'pizza-night-rule',
+        },
+      });
+      mockMetadataAndJwks(jwksJson);
+      const result = await client.verifyAttestation(envelope, { requireDirect: true });
+      expect(result.valid).toBe(false);
+    });
+
+    it('getStatus_autoApprovedRequireDirect_returnsFailureWithNoActionableFields', async () => {
+      await store.store(makeCredentials());
+      const envelope = makeSignedEnvelope({
+        requestId: '11111111-1111-4111-8111-111111111111',
+        resolution: {
+          method: 'auto-approved',
+          endpoint: { type: 'web', id: 'dev-1' },
+          autoApproveRule: 'pizza-night-rule',
+        },
+      });
+      mockFetchResponses(
+        { status: 200, body: metadataJson },
+        { status: 200, body: JSON.stringify({ status: 'resolved', attestation: envelope }) },
+        { status: 200, body: jwksJson },
+      );
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1', {
+        requireDirect: true,
+      });
+      expectNoActionableFields(result);
+      expect(result.error).toBeDefined();
+    });
+
+    it('getStatus_autoApprovedWithoutRequireDirect_returnsDecision', async () => {
+      await store.store(makeCredentials());
+      const envelope = makeSignedEnvelope({
+        requestId: '11111111-1111-4111-8111-111111111111',
+        resolution: {
+          method: 'auto-approved',
+          endpoint: { type: 'web', id: 'dev-1' },
+          autoApproveRule: 'pizza-night-rule',
+        },
+      });
+      mockFetchResponses(
+        { status: 200, body: metadataJson },
+        { status: 200, body: JSON.stringify({ status: 'resolved', attestation: envelope }) },
+        { status: 200, body: jwksJson },
+      );
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1');
+      expect(result.success).toBe(true);
+      expect(result.selectedOption).toBe('confirm');
+    });
+
+    it('getStatus_delegatedWithoutRequireDirect_returnsDecision', async () => {
+      await store.store(makeCredentials());
+      const nested: ParticipationAttestation = {
+        id: 'att-nested',
+        requestId: '11111111-1111-4111-8111-111111111111',
+        version: '1.0',
+        decision: { selectedOption: 'confirm', timestamp: '2026-01-01T00:00:00Z' },
+        resolution: { method: 'direct', endpoint: { type: 'browser', id: 'web:delegate-1' } },
+        signature: { algorithm: 'ES256', value: 'nested-sig', keyId: 'web:delegate-1' },
+        issuedAt: '2026-01-01T00:00:00Z',
+      };
+      const nestedSigner = createSign('SHA256');
+      nestedSigner.update(JSON.stringify(nested));
+      const delegatedSignature = base64urlEncode(
+        nestedSigner.sign({ key: resolverPriv, dsaEncoding: 'ieee-p1363' }),
+      );
+      const envelope = makeSignedEnvelope({
+        requestId: '11111111-1111-4111-8111-111111111111',
+        resolution: {
+          method: 'delegated',
+          endpoint: { type: 'web', id: 'dev-1' },
+          delegatedTo: 'delegate-1',
+          delegatedAttestation: nested,
+          delegatedSignature: { algorithm: 'ES256', value: delegatedSignature, keyId: 'resolver-key-1' },
+        },
+      });
+      mockFetchResponses(
+        { status: 200, body: metadataJson },
+        { status: 200, body: JSON.stringify({ status: 'resolved', attestation: envelope }) },
+        { status: 200, body: jwksJson },
+      );
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1');
+      expect(result.success).toBe(true);
+      expect(result.selectedOption).toBe('confirm');
+    });
+
+    it('getStatus_delegatedRequireDirect_returnsFailureWithNoActionableFields', async () => {
+      await store.store(makeCredentials());
+      const nested: ParticipationAttestation = {
+        id: 'att-nested',
+        requestId: '11111111-1111-4111-8111-111111111111',
+        version: '1.0',
+        decision: { selectedOption: 'confirm', timestamp: '2026-01-01T00:00:00Z' },
+        resolution: { method: 'direct', endpoint: { type: 'browser', id: 'web:delegate-1' } },
+        signature: { algorithm: 'ES256', value: 'nested-sig', keyId: 'web:delegate-1' },
+        issuedAt: '2026-01-01T00:00:00Z',
+      };
+      const nestedSigner = createSign('SHA256');
+      nestedSigner.update(JSON.stringify(nested));
+      const delegatedSignature = base64urlEncode(
+        nestedSigner.sign({ key: resolverPriv, dsaEncoding: 'ieee-p1363' }),
+      );
+      const envelope = makeSignedEnvelope({
+        requestId: '11111111-1111-4111-8111-111111111111',
+        resolution: {
+          method: 'delegated',
+          endpoint: { type: 'web', id: 'dev-1' },
+          delegatedTo: 'delegate-1',
+          delegatedAttestation: nested,
+          delegatedSignature: { algorithm: 'ES256', value: delegatedSignature, keyId: 'resolver-key-1' },
+        },
+      });
+      mockFetchResponses(
+        { status: 200, body: metadataJson },
+        { status: 200, body: JSON.stringify({ status: 'resolved', attestation: envelope }) },
+        { status: 200, body: jwksJson },
+      );
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1', {
+        requireDirect: true,
+      });
+      expectNoActionableFields(result);
+      expect(result.error).toBeDefined();
+    });
+
+    it('getStatus_delegatedMissingDelegatedSignature_returnsFailureWithNoActionableFields', async () => {
+      await store.store(makeCredentials());
+      const nested: ParticipationAttestation = {
+        id: 'att-nested',
+        requestId: '11111111-1111-4111-8111-111111111111',
+        version: '1.0',
+        decision: { selectedOption: 'confirm', timestamp: '2026-01-01T00:00:00Z' },
+        resolution: { method: 'direct', endpoint: { type: 'browser', id: 'web:delegate-1' } },
+        signature: { algorithm: 'ES256', value: 'nested-sig', keyId: 'web:delegate-1' },
+        issuedAt: '2026-01-01T00:00:00Z',
+      };
+      const envelope = makeSignedEnvelope({
+        requestId: '11111111-1111-4111-8111-111111111111',
+        resolution: {
+          method: 'delegated',
+          endpoint: { type: 'web', id: 'dev-1' },
+          delegatedTo: 'delegate-1',
+          delegatedAttestation: nested,
+        },
+      });
+      mockFetchResponses(
+        { status: 200, body: metadataJson },
+        { status: 200, body: JSON.stringify({ status: 'resolved', attestation: envelope }) },
+        { status: 200, body: jwksJson },
+      );
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1');
+      expectNoActionableFields(result);
+      expect(result.error).toBeDefined();
+    });
+
     it('getStatus_nFormatRequestId_normalizesToCanonicalForPolling', async () => {
       await store.store(makeCredentials());
       const envelope = makeSignedEnvelope({ requestId: '11111111-1111-4111-8111-111111111111' });
@@ -512,6 +687,19 @@ describe('OhppRequesterClient', () => {
       const result = await client.getStatus(nForm, 'user-1');
       expect(result.success).toBe(true);
       expect(capturedUrls.some((u) => u.includes('/api/participate/11111111-1111-4111-8111-111111111111/status'))).toBe(true);
+    });
+
+    it('getStatus_signedCompactRequestId_matchesHyphenPoll', async () => {
+      await store.store(makeCredentials());
+      const envelope = makeSignedEnvelope({ requestId: '11111111111141118111111111111111' });
+      mockFetchResponses(
+        { status: 200, body: metadataJson },
+        { status: 200, body: JSON.stringify({ status: 'resolved', attestation: envelope }) },
+        { status: 200, body: jwksJson },
+      );
+      const result = await client.getStatus('11111111-1111-4111-8111-111111111111', 'user-1');
+      expect(result.success).toBe(true);
+      expect(result.selectedOption).toBe('confirm');
     });
 
 

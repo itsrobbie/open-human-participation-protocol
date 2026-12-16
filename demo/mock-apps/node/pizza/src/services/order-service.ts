@@ -16,6 +16,7 @@ export interface CreateOrderParams {
 }
 
 export interface OrderResult {
+  conflict?: boolean;
   success: boolean;
   order?: Order;
   error?: string;
@@ -88,10 +89,53 @@ export class OrderService {
       return { success: false, error: `Cannot cancel order in ${order.status} status` };
     }
 
+    // A pending order settles through the same atomic predicate as a
+    // decision, so a decision landing first is never overwritten here.
+    // Participation status is left untouched: an ordinary cancellation is
+    // not a participation outcome.
+    if (order.status === 'pending_confirmation') {
+      const result = await this.settlePending(orderId, userId, 'cancelled', order.participationStatus);
+      if (result.success && result.order?.status !== 'cancelled') {
+        return { success: false, conflict: true, error: 'Order changed before cancellation. Refresh and try again.' };
+      }
+      return result;
+    }
+
     order.status = 'cancelled';
     order.updatedAt = this.clock.isoNow();
     await this.orderStore.save(order);
     return { success: true, order };
+  }
+
+  /**
+   * Settle a still-pending order exactly once. The store applies the
+   * transition only while the order is in `pending_confirmation`, writing
+   * the participation outcome with the new status. If another transition
+   * (an ordinary cancellation, or a competing decision poll) lands first,
+   * the current stored order is returned unchanged.
+   */
+  async settlePending(
+    orderId: string,
+    userId: string,
+    newStatus: 'confirmed' | 'cancelled',
+    participationStatus: Order['participationStatus'],
+  ): Promise<OrderResult> {
+    const settled = await this.orderStore.transitionIfStatus(
+      orderId,
+      userId,
+      'pending_confirmation',
+      newStatus,
+      participationStatus,
+      this.clock.isoNow(),
+    );
+    if (settled) {
+      return { success: true, order: settled };
+    }
+    const current = await this.orderStore.getById(orderId, userId);
+    if (!current) {
+      return { success: false, error: 'Order not found' };
+    }
+    return { success: true, order: current };
   }
 
   async updateStatus(orderId: string, userId: string, newStatus: OrderStatus): Promise<OrderResult> {

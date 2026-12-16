@@ -9,6 +9,10 @@ public interface IPendingRequestRepository
     Task<IReadOnlyList<PendingRequest>> GetPendingByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<PendingRequest>> GetExpiredPendingAsync(DateTimeOffset now, CancellationToken cancellationToken = default);
     Task<PendingRequest> CreateAsync(PendingRequest request, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<PendingRequest>> GetDelegatedPendingAsync(Guid delegateUserId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<bool> TryDelegateAsync(Guid requestId, Guid ownerId, Guid delegateUserId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    // Commit the terminal state and record together, provided the pending request and its grant still match.
+    Task<bool> TryCompleteAsync(ParticipationRecord record, Guid? expectedDelegateUserId, DateTimeOffset now, CancellationToken cancellationToken = default);
     Task UpdateStatusAsync(Guid id, string status, DateTimeOffset? resolvedAt, CancellationToken cancellationToken = default);
     Task<bool> TryUpdateStatusAsync(Guid id, string expectedStatus, string status, DateTimeOffset? resolvedAt, CancellationToken cancellationToken = default);
     Task CancelAllForAppRegistrationAsync(Guid appRegistrationId, CancellationToken cancellationToken = default);

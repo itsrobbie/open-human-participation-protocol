@@ -13,6 +13,7 @@ public sealed class PendingRequest
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ExpiresAt { get; set; }
     public DateTimeOffset? ResolvedAt { get; set; }
+    public Guid? DelegatedToUserId { get; set; }
 }
 
 public sealed class DeviceParticipationRequest

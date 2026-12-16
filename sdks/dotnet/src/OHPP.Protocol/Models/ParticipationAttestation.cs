@@ -26,6 +26,7 @@ public sealed class ResolutionInfo
     public string? AutoApproveRule { get; init; }
     public string? DelegatedTo { get; init; }
     public ParticipationAttestation? DelegatedAttestation { get; init; }
+    public SignatureInfo? DelegatedSignature { get; init; }
 }
 
 public sealed class EndpointInfo

@@ -153,6 +153,12 @@ export interface ResolutionInfo {
   autoApproveRule?: string;
   delegatedTo?: string;
   delegatedAttestation?: ParticipationAttestation;
+  /**
+   * The Resolver's ES256 signature over `delegatedAttestation`, using the
+   * same key as the envelope outer signature. Present only for delegated
+   * resolutions.
+   */
+  delegatedSignature?: SignatureInfo;
 }
 
 export interface SignatureInfo {

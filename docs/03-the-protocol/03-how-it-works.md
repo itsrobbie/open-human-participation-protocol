@@ -35,7 +35,7 @@ The customer picks the afternoon slot. The app signs an answer and the provider 
 | --- | --- |
 | Did this Resolver sign the result? | Verify the outer signature with a trusted key from that Resolver. |
 | Does it answer this question? | Match the signed request ID to the open request and check the answer against the original choices and validity window. |
-| How was it resolved? | Check `resolution.method`. A rule or a delegate cannot fulfil a direct-only requirement. |
+| How was it resolved? | Check `resolution.method` and its evidence. A rule or a delegate cannot fulfil a direct-only requirement, and a direct label alone is not device proof. |
 | Did an enrolled device key sign it? | Require and verify the [embedded proof](../04-specification/01-message-schemas.md#deviceattestation-optional-embedded-device-verification) if the decision depends on it. |
 
 The shop uses the signed option key `afternoon`. It still has to check slot availability and avoid creating a second booking on a retry. If the question expires unanswered, the shop can offer a new choice.
