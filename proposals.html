@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protocol proposals · OHPP</title>
+<meta name="description" content="Explore proposed changes to OHPP and see how they relate to the current specification.">
+<link rel="canonical" href="https://itsrobbie.github.io/open-human-participation-protocol/proposals.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Protocol proposals · OHPP">
+<meta property="og:description" content="Explore proposed changes to OHPP and see how they relate to the current specification.">
+<meta property="og:url" content="https://itsrobbie.github.io/open-human-participation-protocol/proposals.html">
+<meta property="og:image" content="https://itsrobbie.github.io/open-human-participation-protocol/assets/share.png">
+<meta property="og:image:alt" content="OHPP · The open protocol for human participation">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="assets/site.js"></script>
+</head><body><header class="frame top"><a class="skip" href="#main">Skip to content</a><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-light.svg" width="307" height="72" alt="OHPP"></a>
+<nav class="links" aria-label="Main"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a></nav><a class="go git" href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a>
+<details class="mobile"><summary>Menu <i></i></summary><nav aria-label="Mobile"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="index.html#examples">Examples</a><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a></nav></details></header>
+<main tabindex="-1" id="main"><div class="frame reader"><aside><nav aria-label="Guide"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a aria-current="page" href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></aside>
+ <details class="jump"><summary>Browse chapters</summary><nav aria-label="Chapters"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a aria-current="page" href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></details>
+ <article><div class="byline"><p class="micro tag">Proposals · Future work</p></div>
+ <p class="notice">These proposals are outside the baseline exchange.</p>
+ <div class="prose"><h1>Proposals</h1>
+<p>Forward-looking additions under discussion. Nothing here is part of OHPP 1.0. Each proposal states its intended version, its compatibility impact, and a reference implementation path so it can be evaluated before it becomes normative.</p>
+<hr>
+<h2 id="resolution-webhook-resolver-to-requester"><a href="#resolution-webhook-resolver-to-requester">Resolution webhook (resolver to requester)</a></h2>
+<p><strong>Status:</strong> proposed for 1.1. Optional, backward compatible (MINOR change).</p>
+<h3 id="the-gap"><a href="#the-gap">The gap</a></h3>
+<p>After a human answers a participation request, the request reaches a terminal state (<code>resolved</code>, <code>expired</code>, or <code>cancelled</code>) on the Resolver. Today the only way a Requester learns this is by <strong>polling</strong> <code>participate_status</code>. See <a href="ceremonies.html#polling-and-status">Ceremonies: polling and status</a>.</p>
+<p>The protocol already has a resolver-to-requester push for exactly one event: <strong>registration</strong> (<code>registrationCallback</code>). There is no equivalent for <strong>resolution</strong>. That asymmetry is the gap: registration is event-driven, but resolution is poll-only.</p>
+<p>Polling is fine as a baseline, but it has real costs:</p>
+<ul>
+<li><strong>Latency.</strong> The Requester learns the outcome no sooner than its next poll. For an interactive experience this is visible lag.</li>
+<li><strong>Missed-while-away.</strong> A Requester that is not actively polling at the moment of resolution (for example, because the relevant screen is closed, or the process was idle) does not find out until something else happens to poll. In practice this shows up as work that silently stalls.</li>
+<li><strong>Waste.</strong> Every Requester polling every pending request is a lot of empty round-trips for events that are, individually, rare.</li>
+</ul>
+<p>This surfaced concretely in the demo pizza app&#39;s multi-step ordering flow. Each step is an independent participation request; the app must send step N+1 only after step N resolves. With poll-only delivery, the flow only advanced while the user sat on the ordering screen (the only thing polling), so answering a step on the phone and navigating away froze the flow. See the reference alternative below.</p>
+<h3 id="the-proposal"><a href="#the-proposal">The proposal</a></h3>
+<p>Generalise the registration-callback pattern to resolution.</p>
+<ol>
+<li>A Requester MAY publish an optional <code>resolutionCallback</code> relative path in its <a href="messages.html#requesterappmetadata"><code>RequesterAppMetadata.endpoints</code></a>. This is discovered by the Resolver at registration, exactly like <code>registrationCallback</code> - neither party needs build-time knowledge of the other; the link is a URL derived from published metadata plus the <code>appId</code> the Resolver already stores on every request.</li>
+<li>When a request reaches a terminal state, the Resolver POSTs a small, signed <a href="messages.html#resolutionnotification-proposed"><code>ResolutionNotification</code></a> to <code>https://{appId}{resolutionCallback}</code>.</li>
+<li>On receipt, the Requester reads the outcome over its authenticated channel (<code>GET participate_status</code> / the attestation) and verifies the attestation against the JWKS - the same steps it does when polling.</li>
+</ol>
+<pre tabindex="0"><code>Requester                              Resolver
+    │  (request already PENDING)          │
+    │                             human answers on device
+    │                                     │  request -&gt; RESOLVED
+    │&lt;── POST ResolutionNotification ─────│   (doorbell: requestId + status,
+    │     (signed; no attestation)        │    NOT the attestation)
+    │── GET participate_status ──────────&gt;│
+    │&lt;── attestation ─────────────────────│
+    │── verify signature (JWKS) ──────────│
+</code></pre>
+<h3 id="design-principles"><a href="#design-principles">Design principles</a></h3>
+<ul>
+<li><strong>Doorbell, not payload.</strong> The notification carries only <code>requestId</code>, <code>status</code>, and optionally <code>transactionId</code>. It never carries the decision or attestation. The Requester always fetches and verifies the attestation over its authenticated channel, so the security model is identical to polling. A forged, replayed, or tampered notification can at most cause a redundant status fetch; it can never fabricate an outcome.</li>
+<li><strong>Signed.</strong> The notification is signed with the Resolver&#39;s JWKS key, and includes the <code>registrationId</code>, so a Requester can reject bogus calls cheaply before doing any work.</li>
+<li><strong>Complements polling; never replaces it.</strong> Webhooks get lost. Delivery is best-effort: the Resolver retries with backoff, and the Requester keeps polling (or a periodic reconcile) as a backstop. A dropped notification self-heals on the next poll.</li>
+<li><strong>Idempotent by contract.</strong> The same <code>requestId</code> may be delivered more than once, and may arrive after the Requester already learned the outcome by polling. Handlers must treat repeat deliveries as no-ops.</li>
+<li><strong>No lifecycle or sequencing change.</strong> Each request stays independent. This proposal does not introduce multi-step, sequential, or conversational requests; any &quot;flow&quot; remains application-level orchestration layered on single request/attestation exchanges. The webhook only shortens the time between &quot;human answered&quot; and &quot;Requester knows.&quot;</li>
+</ul>
+<h3 id="security-considerations"><a href="#security-considerations">Security considerations</a></h3>
+<ul>
+<li>The callback endpoint is an unauthenticated inbound POST from the public internet. Treat every field as untrusted. The signature check plus the mandatory re-fetch-and-verify are what make it safe to act on.</li>
+<li>Requesters should rate-limit and de-duplicate by <code>requestId</code>/<code>notificationId</code> to blunt spam and replay.</li>
+<li>Resolvers must only notify the Requester that owns the request, and must not include any other user&#39;s or request&#39;s data.</li>
+</ul>
+<h3 id="compatibility-and-versioning"><a href="#compatibility-and-versioning">Compatibility and versioning</a></h3>
+<p>This is a MINOR change per <a href="versioning.html">Versioning</a>: it adds one optional metadata field and one optional message, and adds nothing required. A Resolver that does not implement it, or a Requester that does not publish <code>resolutionCallback</code>, behaves exactly as 1.0 (poll-only). Older clients ignore what they do not recognise.</p>
+<h3 id="reference-alternative-available-today-app-level"><a href="#reference-alternative-available-today-app-level">Reference alternative (available today, app-level)</a></h3>
+<p>Until/unless this is adopted, a Requester can achieve device-driven behaviour purely on its own side, within the current protocol, by running its own poll-and-advance loop server-side rather than depending on a user-facing screen to poll. The demo pizza app does this: a background sequencer periodically polls each in-progress flow&#39;s current step and, on resolution, sends the next request. This is the &quot;Option A&quot; pattern - fully spec-compliant (the Requester simply polls, as the protocol intends) and it does not require any resolver change.</p>
+<p>Even if the resolution webhook is adopted, this app-side reconcile remains valuable as the backstop that covers missed notifications. The two compose: the webhook removes latency in the common case; the periodic reconcile guarantees eventual consistency when a notification is dropped.</p>
+<hr>
+<h2 id="evidence-requirements-and-strict-transport-future-work"><a href="#evidence-requirements-and-strict-transport-future-work">Evidence requirements and strict transport (future work)</a></h2>
+<p><strong>Status:</strong> future work. Not part of OHPP 1.0, and not part of the baseline transport. Strict transport and evidence method contracts still need design and review before any peer can require them.</p>
+<h3 id="why-baseline-ignore-unknown-is-not-enough"><a href="#why-baseline-ignore-unknown-is-not-enough">Why baseline ignore-unknown is not enough</a></h3>
+<p>Baseline behaviour ignores unknown fields when ignoring them preserves the signed interpretation and permission. That rule cannot carry a requirement. A field an old peer is allowed to ignore cannot make that peer require evidence, and a new 1.x field, an ignorable header, or a version bump alone has the same problem on a path where unknown fields are dropped and the request is projected again before handling.</p>
+<p>A requirement the sender depends on needs a boundary an old peer demonstrably cannot complete: explicit negotiation, separate routing, or mandatory refusal on unknown critical fields. Until that boundary exists, an evidence requirement stated over the baseline transport is a statement the receiving peer may never enforce.</p>
+<h3 id="capability-and-policy-admission"><a href="#capability-and-policy-admission">Capability and policy admission</a></h3>
+<p>Under this future work, a Requester states its floor before discovery completes: a policy ID with a version, one profile ID with a version, an ordered list of allowed method IDs with versions, and a nonempty set of required claim IDs. A peer offer counts only after the caller has authenticated it and checked issuer, intended recipient or scope, freshness, and required options under that policy. An offer alone installs no verifier and contributes no verified claim.</p>
+<p>Selection is exact. Profile, method, and version must match exactly, in policy order, with the first eligible entry winning. Peer ordering and higher versions confer no priority, and matching never guesses version compatibility. One selected method must cover the whole floor through a locally configured verifier. If no entry qualifies, there is no selection. Selection establishes compatibility only; it proves nothing about the evidence itself.</p>
+<h3 id="binding"><a href="#binding">Binding</a></h3>
+<p>The caller holds exact expected-context bytes defined by the selected profile, with the same meaning for every method the profile permits. The context binds the action snapshot, requester and intended recipient or scope, the caller&#39;s policy and floor, a fresh attempt, and expiry. A method checks its authenticated selection, the reviewed action, and the actual decision against that context, using original bytes rather than a reserialised DTO as signing input. The same context meaning across methods is what lets a replacement method be challenged and reviewed at the same or a stronger floor, instead of quietly lowering it.</p>
+<h3 id="verdict-semantics"><a href="#verdict-semantics">Verdict semantics</a></h3>
+<p>A method verifier reports one outcome per attempt: <code>Checked</code> with source-specific claims, <code>Invalid</code>, <code>Unsupported</code>, or <code>Indeterminate</code> when trusted context is unavailable. From that report the Requester derives a verdict:</p>
+<ul>
+<li><code>RequirementsMet</code> is the only outcome that satisfies the evidence prerequisite. It requires a checked report whose claim IDs cover the entire floor.</li>
+<li><code>RequiredClaimsUnverified</code> means a valid checked subset was established, with provenance and limits for each claim, but part of the floor remains unverified.</li>
+<li><code>Missing</code>, <code>Invalid</code>, <code>Unsupported</code>, and <code>Indeterminate</code> carry zero verified claims. A malformed or contradictory report, duplicate or undeclared claims, or claims attached to a non-checked status collapses to <code>Invalid</code> with zero claims exposed.</li>
+</ul>
+<p>Unverified required claims are always the floor minus the verified IDs. A verdict supplies no selected option, no validity flag for the underlying ceremony, no business allowance, and no inference about identity, comprehension, device posture, or protected presentation. The application still makes its own decision and checks current authority before acting. Verification and acceptance remain separate checks.</p>
+<h3 id="critical-fields"><a href="#critical-fields">Critical fields</a></h3>
+<p>Optional fields can be ignored only when ignoring them preserves signed interpretation and permission. A field that carries critical semantics must be refused by a peer that does not understand it, on a boundary that peer cannot complete. That refusal, plus authenticated capability offers scoped to the caller and operation, is the admission rule this future work needs. Retro-fitting it onto a 1.x ignore-unknown path would silently drop the requirement, so strict traffic needs its own negotiated boundary.</p>
+<h3 id="current-net-state"><a href="#current-net-state">Current .NET state</a></h3>
+<p>The .NET Requester SDK ships a local, in-process slice of this design: callers declare an <code>EvidenceRequirement</code>, select a method with <code>ParticipationEvidence.SelectMethod</code>, and check original evidence with <code>ParticipationEvidence.Verify</code>, reading <code>VerifiedClaims</code> and <code>UnverifiedRequiredClaims</code> from the result. The slice has no HTTP client, transport adapter, default verifier, plugin loader, or persistence, and a legacy resolution supplies zero evidence claims to it. The repository also contains separate <a href="https://github.com/itsrobbie/open-human-participation-protocol/tree/03c0b9a2cf5288db8565ce5b0567c520df2318f5/sdks/dotnet/src/OHPP.Protocol.StrictCrypto/">strict cryptography</a> and <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/06-getting-started/05-development.md#running-tests">isolated lab exercises</a>. These do not establish a mandatory interoperable evidence profile. The <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/sdks/dotnet/README.md">SDK guide</a> shows the local calling pattern.</p>
+<hr>
+<h2 id="next"><a href="#next">Next</a></h2>
+<ul>
+<li><a href="messages.html">Message Schemas</a></li>
+<li><a href="ceremonies.html">Ceremonies</a></li>
+<li><a href="security.html">Security</a></li>
+<li><a href="versioning.html">Versioning</a></li>
+</ul>
+</div>
+ <div class="next"><a class="go " href="specification.html">Back to the specification<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h14M11 4l6 6-6 6" stroke="currentColor" stroke-width="1.8"/></svg></a></div><p class="credit">Adapted from the OHPP documentation at revision 03c0b9a. Links and formatting follow this web edition.</p><div class="sources"><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/05-proposals.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/05-proposals.md">Raw Markdown ↗</a><span>Revision 03c0b9a</span></div></article>
+ <aside class="right"><nav aria-label="Page sections"><p class="micro">On this page</p><a href="#resolution-webhook-resolver-to-requester">Resolution webhook (resolver to requester)</a><a href="#evidence-requirements-and-strict-transport-future-work">Evidence requirements and strict transport (future work)</a><a href="#next">Next</a><p class="micro">Source · 03c0b9a</p><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/05-proposals.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/05-proposals.md">Raw Markdown ↗</a></nav></aside></div></main>
+<footer><div class="frame"><div class="footgrid"><div><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-dark.svg" width="307" height="72" alt="OHPP"></a><p>Open Human Participation Protocol</p></div><div><b>Protocol</b><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="index.html#examples">Examples</a></div><div><b>Developers</b><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="proposals.html">Proposals</a></div><div><b>Project</b><a href="identity.html">Visual identity</a><a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/README.md">Documentation ↗</a><a href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub ↗</a></div></div><div class="end"><span>Message version 1.0 · In development · <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/README.md">Source 03c0b9a ↗</a></span><span>External contributions are currently closed. &nbsp; <a href="LICENSE">Repository licence · Apache 2.0</a></span></div></div></footer></body></html>

@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protocol ceremonies · OHPP</title>
+<meta name="description" content="Follow the exchanges between a Requester and a Resolver, from linking an account to checking a response.">
+<link rel="canonical" href="https://itsrobbie.github.io/open-human-participation-protocol/ceremonies.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Protocol ceremonies · OHPP">
+<meta property="og:description" content="Follow the exchanges between a Requester and a Resolver, from linking an account to checking a response.">
+<meta property="og:url" content="https://itsrobbie.github.io/open-human-participation-protocol/ceremonies.html">
+<meta property="og:image" content="https://itsrobbie.github.io/open-human-participation-protocol/assets/share.png">
+<meta property="og:image:alt" content="OHPP · The open protocol for human participation">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="assets/site.js"></script>
+</head><body><header class="frame top"><a class="skip" href="#main">Skip to content</a><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-light.svg" width="307" height="72" alt="OHPP"></a>
+<nav class="links" aria-label="Main"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a></nav><a class="go git" href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a>
+<details class="mobile"><summary>Menu <i></i></summary><nav aria-label="Mobile"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="index.html#examples">Examples</a><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a></nav></details></header>
+<main tabindex="-1" id="main"><div class="frame reader"><aside><nav aria-label="Guide"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a aria-current="page" href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></aside>
+ <details class="jump"><summary>Browse chapters</summary><nav aria-label="Chapters"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a aria-current="page" href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></details>
+ <article><div class="byline"><p class="micro tag">Specification · 1.0 in development</p></div>
+
+ <div class="prose"><h1>Ceremonies</h1>
+<p>OHPP defines four ceremonies. Two are core (Registration, Participation), one enables verification after the fact, and one enables cross-provider delegation.</p>
+<hr>
+<h2 id="registration"><a href="#registration">Registration</a></h2>
+<p>Links a Requester to a user&#39;s Resolver. Happens once per user-app pair.</p>
+<h3 id="sequence"><a href="#sequence">Sequence</a></h3>
+<pre tabindex="0"><code>Requester                     Client App                    Resolver
+    │                              │                           │
+    │── 1. Generate challenge ─────│                           │
+    │                              │                           │
+    │── 2. Present ohpp:// link ───&gt;│                           │
+    │                              │                           │
+    │                              │── 3. Forward challenge ──&gt;│
+    │                              │                           │
+    │                              │                   4. Fetch app-metadata
+    │                              │                      GET https://{appId}/.well-known/ohpp/app-metadata
+    │                              │                           │
+    │&lt;───── 5. POST RegistrationResponse to callback ─────────│
+    │                              │                           │
+    │── 6. Discover endpoints ────────────────────────────────&gt;│
+    │      GET {resolverBaseUrl}/.well-known/ohpp/metadata      │
+    │                              │                           │
+    │── 7. Store credentials ──────│                           │
+    │      (resolverBaseUrl, userId, accessToken)              │
+</code></pre>
+<h3 id="step-details"><a href="#step-details">Step details</a></h3>
+<p><strong>Step 1</strong> - Requester generates a RegistrationChallenge containing only: <code>challengeId</code>, <code>requesterAppId</code>, <code>expiresAt</code>, <code>createdAt</code>. No Resolver URL is needed at this point.</p>
+<p><strong>Step 2</strong> - The challenge is base64url-encoded into an <code>ohpp://</code> URI and presented as a clickable link. The OS routes it to the user&#39;s installed Client App. QR codes are an optional visual convenience encoding the same URI.</p>
+<p><strong>Step 3</strong> - The Client App receives the challenge and forwards it to its own Resolver. This is an internal call (provider-specific, not protocol-standardised).</p>
+<p><strong>Step 4</strong> - The Resolver fetches <code>https://{requesterAppId}/.well-known/ohpp/app-metadata</code> over TLS. This is the anti-spoofing check: only the real domain owner can serve content at that URL. The Resolver reads the app name, icon, and callback path from this metadata.</p>
+<p><strong>Step 5</strong> - The Resolver constructs the callback URL as <code>https://{requesterAppId}{registrationCallback}</code> and POSTs a RegistrationResponse containing: <code>challengeId</code>, <code>resolverBaseUrl</code>, <code>userId</code>, <code>accessToken</code>, <code>registrationId</code>, <code>createdAt</code>.</p>
+<p><strong>Step 6</strong> - The Requester now knows the Resolver URL for the first time. It fetches <code>/.well-known/ohpp/metadata</code> to discover all endpoints.</p>
+<p><strong>Step 7</strong> - The Requester stores the provider binding for this account, including <code>resolverBaseUrl</code>, <code>userId</code>, <code>accessToken</code> and <code>registrationId</code>. Registration is complete.</p>
+<h3 id="error-handling"><a href="#error-handling">Error handling</a></h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Challenge expired</td>
+<td>Resolver rejects. No callback sent.</td>
+</tr>
+<tr>
+<td>App-metadata unreachable</td>
+<td>Resolver rejects registration (cannot verify Requester).</td>
+</tr>
+<tr>
+<td>App-metadata <code>appId</code> doesn&#39;t match serving domain</td>
+<td>Resolver rejects (possible spoofing).</td>
+</tr>
+<tr>
+<td>Callback endpoint unreachable</td>
+<td>Registration fails. The reference implementation preserves the previous registration. Retry policy is implementation-specific.</td>
+</tr>
+<tr>
+<td>User already registered with this app</td>
+<td>Return existing registration or error (implementer choice).</td>
+</tr>
+</tbody></table></div>
+<h3 id="security-properties"><a href="#security-properties">Security properties</a></h3>
+<ul>
+<li>The Requester never needs to know the Resolver URL beforehand</li>
+<li>The Resolver verifies Requester identity by fetching metadata from the claimed domain over TLS</li>
+<li>The callback URL is always constructed from the appId domain, so it cannot be redirected by an attacker</li>
+<li>Challenge expiry limits the window for interception</li>
+</ul>
+<hr>
+<h2 id="participation"><a href="#participation">Participation</a></h2>
+<p>The Resolver signs a record of the answer and how it was obtained. What this establishes about human participation depends on the evidence the Requester verifies.</p>
+<h3 id="sequence-1"><a href="#sequence-1">Sequence</a></h3>
+<pre tabindex="0"><code>Requester                         Resolver                      Attester (Client App)
+    │                                │                               │
+    │── 1. POST ParticipationRequest ──&gt;│                            │
+    │   (Bearer token + validation.userId)                           │
+    │                                │                               │
+    │                        2. Validate request                     │
+    │                           - token valid?                       │
+    │                           - userId matches token?              │
+    │                           - schema valid?                      │
+    │                           - not expired?                       │
+    │                                │                               │
+    │                                │── 3. Route to device(s) ─────&gt;│
+    │                                │                               │
+    │                                │                       4. Present to human
+    │                                │                          (summary, options)
+    │                                │                               │
+    │                                │                       5. Human participates
+    │                                │                          (biometric/PIN + decision)
+    │                                │                               │
+    │                                │&lt;── 6. Signed attestation ─────│
+    │                                │                               │
+    │&lt;── 7. Return ParticipationAttestation ─│                       │
+    │                                │                               │
+    │── 8. Verify signature ─────────│                               │
+    │      (fetch JWKS from endpoints.keys)                          │
+</code></pre>
+<h3 id="step-details-1"><a href="#step-details-1">Step details</a></h3>
+<p><strong>Step 1</strong> - Requester sends a ParticipationRequest (direct JSON body; see the legacy sole-<code>payload</code> wrapper in <a href="messages.html#participationrequest">Message schemas</a>) to the discovered <code>endpoints.participate</code> URL. Includes <code>Authorization: Bearer {accessToken}</code> header and top-level <code>validation.userId</code> in the body. Input constraints, when any, go in the separate top-level <code>inputValidation</code> field. The request <code>id</code> is a UUID v4 in canonical lowercase hyphenated form; that same spelling is the returned <code>requestId</code> and is used in the status/cancel URLs and the signed response.</p>
+<p><strong>Step 2</strong> - Resolver validates: Bearer token is valid, token matches the userId in the body, request schema is correct, request hasn&#39;t expired, app is registered for this user, rate limits not exceeded. A duplicate request <code>id</code> fails atomically without overwriting the existing request.</p>
+<p><strong>Step 3</strong> - Resolver delivers the request to the user&#39;s registered device(s). How this happens (push notification, WebSocket, polling, or another transport) is provider-specific and internal to the provider; this protocol does not standardise it, and changing requesters must not require client changes.</p>
+<p><strong>Step 4</strong> - Client App shows the request: app name, action summary, description (if provided), and options or input field based on the type.</p>
+<p><strong>Step 5</strong> - Human authenticates (biometric, PIN, or other method chosen by the provider) and makes their decision. The authentication method is the provider&#39;s choice and is not itself evidence in the attestation.</p>
+<p><strong>Step 6</strong> - For new direct device answers, the Client App builds a JSON object with <code>id</code> (new UUID v4), <code>requestId</code>, <code>version</code> (<code>&quot;1.0&quot;</code>), <code>decision</code> (<code>timestamp</code> and only the applicable <code>selectedOption</code>, <code>selectedOptions</code>, or <code>value</code> field), <code>resolution</code> (<code>method: &quot;direct&quot;</code>, <code>endpoint: { type: &quot;device&quot;, id }</code> using the real registered device identifier), and <code>issuedAt</code> (the same UTC instant as <code>decision.timestamp</code>). The object omits the signature field. The Client App signs its exact UTF-8 bytes with the enrolled device key (ES256) and submits the object to the Resolver as the existing <code>attestationPayload</code> string together with the separate <code>deviceSignature</code> and <code>requestId</code>. Older payloads that contain only a decision field are the legacy form: the Resolver binds the actual pending request id into its representation without claiming device-signed context, and no signature over reconstructed bytes is claimed for them. The Resolver checks the registered key, the authenticated device and user, the submitted request/owner, direct method, times within the request lifetime, and that the typed answer uses allowed option keys or a <code>value</code>.</p>
+<p>The reference Resolver uses its stored acceptance time as the lower bound for device answers. It allows a device clock at most 30 seconds ahead of its own clock. The signed time must still fall between request creation and expiry. If a slow device clock places a fresh answer before creation, synchronise the clock and answer again while the request remains open.</p>
+<p><strong>Step 7</strong> - The Resolver countersigns and stores the existing envelope (<code>innerAttestation</code>, <code>outerSignature</code>, <code>issuedAt</code>). For a new direct device answer the inner attestation carries the same <code>id</code>, <code>requestId</code>, <code>version</code>, <code>decision</code>, <code>method</code>/<code>endpoint</code>, and <code>issuedAt</code>, plus the device signature block. When embedded proof is supplied, the Resolver also stores the optional sibling <code>deviceAttestation</code>, in which it signs the device public-key snapshot taken from authenticated enrollment. The Requester then reads the envelope via status polling (Step 8); any resolution notification is only a prompt to poll.</p>
+<p><strong>Step 8</strong> - Requester polls status (below), fetches the Resolver&#39;s JWKS (from <code>endpoints.keys</code>), verifies <code>outerSignature</code> over <code>innerAttestation</code>, checks <code>innerAttestation.requestId</code> matches the submitted canonical id, and reads the typed answer from the verified inner attestation. The status projection fields beside the envelope are unsigned. When the operation requires device proof, it additionally verifies <code>deviceAttestation</code> per <a href="messages.html#deviceattestation-optional-embedded-device-verification">Message schemas</a> and rejects the answer if that proof is missing or invalid. Only then does it apply its own business checks and act.</p>
+<h3 id="polling-and-status"><a href="#polling-and-status">Polling and status</a></h3>
+<p>Requesters discover <code>endpoints.participate_status</code>, whose value contains a <code>{requestId}</code> placeholder, and substitute the canonical request id. For example, with the default path layout:</p>
+<pre tabindex="0"><code>GET  {resolverBaseUrl}/api/participate/{requestId}/status    (Bearer token required)
+POST {resolverBaseUrl}/api/participate/{requestId}/cancel    (Bearer token required)
+</code></pre>
+<ul>
+<li><code>pending</code> - waiting for human response</li>
+<li><code>resolved</code> - attestation envelope available at <code>attestation</code></li>
+<li><code>expired</code> - request timed out (if <code>expiry</code> was set)</li>
+<li><code>cancelled</code> - Requester cancelled the request</li>
+</ul>
+<p>To cancel a pending request, <code>POST</code> the cancel URL derived from the discovered status template by replacing the final <code>status</code> segment with <code>cancel</code>, with the same Bearer token. Always use the discovered URLs rather than assuming this layout.</p>
+<p>The supplied clients resolve advertised paths against the selected Resolver origin. They derive the cancel URL from the status path. A server configured with an unrelated cancel path needs another agreement with those clients.</p>
+<p>Polling is the baseline, always-available mechanism. It is simple and requires nothing of the Requester beyond a periodic <code>GET</code>, but it trades latency (the poll interval) for that simplicity, and it means a Requester that is not actively polling learns about a resolution late or not at all.</p>
+<h3 id="resolution-notification-proposed-for-11"><a href="#resolution-notification-proposed-for-11">Resolution notification (proposed for 1.1)</a></h3>
+<blockquote>
+<p>Status: proposed, optional, backward compatible. Not part of 1.0. See <a href="proposals.html">Proposals: resolution webhook</a> for the full rationale and the reference application-level alternative.</p>
+</blockquote>
+<p>Today the protocol has a resolver-to-requester callback for exactly one thing: registration (<code>registrationCallback</code>). It has no equivalent for resolution, so a Requester only learns that a human answered by polling. This proposal generalises the registration-callback pattern to resolution: a Requester MAY publish an optional <code>resolutionCallback</code> in its app-metadata, and the Resolver, on a terminal transition, POSTs a small signed <a href="messages.html#resolutionnotification-proposed">ResolutionNotification</a> to <code>https://{appId}{resolutionCallback}</code>.</p>
+<pre tabindex="0"><code>Requester                              Resolver
+    │                                     │
+    │  (request already PENDING)          │
+    │                             human answers on device
+    │                                     │  request -&gt; RESOLVED
+    │&lt;── POST ResolutionNotification ─────│   (doorbell: requestId + status,
+    │     (signed; no attestation)        │    NOT the attestation)
+    │                                     │
+    │── GET participate_status ──────────&gt;│   (Requester reads the outcome over
+    │&lt;── attestation ─────────────────────│    its authenticated channel)
+    │── verify signature (JWKS) ──────────│
+</code></pre>
+<p>Design principles:</p>
+<ul>
+<li><strong>Doorbell, not payload.</strong> The notification carries only <code>requestId</code> + <code>status</code> (+ optional <code>transactionId</code>), never the decision or attestation. The Requester still fetches and verifies the attestation exactly as in the polling flow, so a forged or replayed notification can, at worst, trigger a redundant status fetch - never a forged outcome.</li>
+<li><strong>Signed.</strong> The notification is signed with a Resolver signing key so the Requester can reject bogus calls cheaply.</li>
+<li><strong>Complements polling, does not replace it.</strong> Delivery is best-effort: the Resolver retries with backoff, and the Requester keeps polling (or a periodic reconcile) as a backstop so a dropped notification self-heals. Handlers must be idempotent.</li>
+<li><strong>Backward compatible.</strong> The callback is optional. A Resolver that does not implement it, or a Requester that does not publish one, behaves exactly as 1.0 (poll-only). This qualifies as a MINOR version change (new optional field + new optional message); see <a href="versioning.html">Versioning</a>.</li>
+</ul>
+<p>This does not change the request lifecycle or add a multi-step/sequential construct - each request is still independent, and any multi-step &quot;flow&quot; remains application-level orchestration on top of single request/attestation exchanges. The notification only reduces the latency between &quot;human answered&quot; and &quot;Requester knows.&quot;</p>
+<h3 id="error-handling-1"><a href="#error-handling-1">Error handling</a></h3>
+<p>The reference implementation distinguishes parsing from request validation. Examples of intake responses follow.</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>HTTP response</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Malformed JSON or mixed object and wrapper</td>
+<td>400 Bad Request</td>
+</tr>
+<tr>
+<td>Missing or invalid bearer token</td>
+<td>401 Unauthorized</td>
+</tr>
+<tr>
+<td>User reference differs from the registration</td>
+<td>400 Bad Request</td>
+</tr>
+<tr>
+<td>Duplicate request UUID</td>
+<td>409 Conflict</td>
+</tr>
+<tr>
+<td>Invalid request fields or already expired</td>
+<td>422 Unprocessable Entity</td>
+</tr>
+</tbody></table></div>
+<p>The reference Resolver can store a pending request before a device is enrolled. Acceptance of a request does not establish delivery.</p>
+<h2 id="verification"><a href="#verification">Verification</a></h2>
+<p>Any party holding an attestation can verify it independently. No live service calls are required beyond fetching the public keys (which can be cached).</p>
+<h3 id="sequence-2"><a href="#sequence-2">Sequence</a></h3>
+<pre tabindex="0"><code>Verifier                          Resolver (JWKS endpoint only)
+    │                                │
+    │── 1. Obtain attestation ───────│  (from Requester records, audit trail, etc.)
+    │                                │
+    │── 2. GET /.well-known/ohpp/metadata ──&gt;│
+    │&lt;── endpoints.keys URL ─────────│
+    │                                │
+    │── 3. GET {endpoints.keys} ────&gt;│
+    │&lt;── JWKS (public keys) ─────────│
+    │                                │
+    │── 4. Match keyId to kid ───────│
+    │                                │
+    │── 5. Verify signature ─────────│
+    │      (ES256 or EdDSA)          │
+    │                                │
+    │── 6. Result: valid or invalid ─│
+</code></pre>
+<h3 id="what-quotvalidquot-means"><a href="#what-quotvalidquot-means">What &quot;valid&quot; means</a></h3>
+<p>A valid outer (Resolver) signature proves the Resolver signed that inner attestation, and it has not been tampered with since. When <code>deviceAttestation</code> is present and also verifies, it additionally proves the enrolled device key signed those exact response bytes and the Resolver endorsed the enclosed device public key. See <a href="messages.html#attestation-envelope">Attestation envelope</a> for the full check sequence and the public example in <a href="reference/device-attestation.json">device-attestation.json</a>.</p>
+<p>Neither result proves the identity of the human (identity verification is the provider&#39;s responsibility; <code>userId</code> is an opaque identifier on that Resolver), that the human carefully considered their decision, protected on-screen presentation, or physical presence. Resolver-to-client transport is provider-specific; changing the requester does not change the client, and changing the provider may change that transport.</p>
+<h3 id="what-the-current-net-checks-establish"><a href="#what-the-current-net-checks-establish">What the current .NET checks establish</a></h3>
+<p>The .NET Requester SDK&#39;s <code>VerifyAttestationAsync</code> checks the outer ES256 signature against a published Resolver key and verifies embedded device evidence when supplied. It can pass when that evidence is absent. For direct device evidence, use <code>VerifyDirectDeviceAttestationAsync</code> with the expected request ID. Check the original request and policy before acting.</p>
+<p>The baseline status answer fields (<code>selectedOption</code>, <code>selectedOptions</code>, <code>value</code>) are status projections the SDK returns alongside the attestation envelope. They are separate from the exact signed inner decision even after the outer signature verifies: the outer check covers the reserialised inner model, while the status fields come from the Resolver&#39;s status response, not from the signed bytes. A status field alone is a hint that the Resolver reports a resolution. Treat the signed inner decision as the outcome only after the attestation check above, under your own acceptance rules, and do not read a status projection as a substitute for it. Verification of a signature and acceptance of a decision stay separate decisions: a verified attestation still needs the application&#39;s own checks, and an application may decline an outcome even when the signature verifies.</p>
+<p>A separate in-process evidence API in the .NET Requester SDK lets a caller declare required claims, select one compatible method, and read verified claims with provenance and limits. That API is local to the SDK process. It is not wired into the baseline transport, status polling, or attestation verification above, and supplies zero claims from a legacy resolution. Only <code>RequirementsMet</code> satisfies the evidence prerequisite. A <code>RequiredClaimsUnverified</code> result retains the claims the method established and lists the required claims that are still unverified. Claims outside the requirement cannot satisfy a missing required claim. End-to-end strict transport for evidence is future work, described in <a href="proposals.html#evidence-requirements-and-strict-transport-future-work">Proposals</a>.</p>
+<h3 id="offline-verification"><a href="#offline-verification">Offline verification</a></h3>
+<p>Retain the original signed envelope, the trusted keys applicable at the time and the request context. A verifier with these inputs can check the signatures offline. The ordinary SDK calls can fetch keys over the network. A cached key alone says nothing about current trust status.</p>
+<h2 id="federation-cross-provider-delegation"><a href="#federation-cross-provider-delegation">Federation (cross-provider delegation)</a></h2>
+<p>This optional design describes forwarding between compatible Resolvers. Both parties need to support forwarding and the relevant delegation policy. The local substitution walkthrough demonstrates relinking, not federation.</p>
+<h3 id="sequence-3"><a href="#sequence-3">Sequence</a></h3>
+<pre tabindex="0"><code>Requester            Resolver A (user&#39;s)          Resolver B (delegate&#39;s)       Delegate&#39;s Attester
+    │                      │                            │                              │
+    │── 1. Request ───────&gt;│                            │                              │
+    │                      │                            │                              │
+    │              2. Check delegation rules             │                              │
+    │                 (matches - forward to B)           │                              │
+    │                      │                            │                              │
+    │                      │── 3. POST to federation ──&gt;│                              │
+    │                      │   endpoint on Resolver B   │                              │
+    │                      │                            │── 4. Route to delegate ──────&gt;│
+    │                      │                            │                              │
+    │                      │                            │                    5. Delegate participates
+    │                      │                            │                              │
+    │                      │                            │&lt;── 6. Inner attestation ──────│
+    │                      │                            │                              │
+    │                      │&lt;── 7. Return inner ────────│                              │
+    │                      │       attestation          │                              │
+    │                      │                            │                              │
+    │              8. Wrap: outer attestation            │                              │
+    │                 method=delegated                   │                              │
+    │                 delegatedAttestation=inner         │                              │
+    │                      │                            │                              │
+    │&lt;── 9. Wrapped attestation ──│                     │                              │
+</code></pre>
+<h3 id="what-the-requester-sees"><a href="#what-the-requester-sees">What the Requester sees</a></h3>
+<p>The Requester receives an attestation where:</p>
+<ul>
+<li><code>resolution.method</code> = <code>&quot;delegated&quot;</code></li>
+<li><code>resolution.delegatedTo</code> identifies the delegate</li>
+<li><code>resolution.delegatedAttestation</code> contains the full inner attestation from the delegate&#39;s Resolver</li>
+</ul>
+<p>Both the inner and outer attestations are independently verifiable using their respective Resolver&#39;s JWKS.</p>
+<h3 id="delegation-is-a-resolver-feature"><a href="#delegation-is-a-resolver-feature">Delegation is a Resolver feature</a></h3>
+<p>The protocol does not define how delegation rules are configured. That&#39;s up to the Resolver/Client App implementation. The protocol only defines the federation endpoint that makes forwarding possible. Resolvers may choose not to support federation at all (set <code>endpoints.federation</code> to null in their metadata).</p>
+<hr>
+<h2 id="request-lifecycle-state-machine"><a href="#request-lifecycle-state-machine">Request lifecycle (state machine)</a></h2>
+<pre tabindex="0"><code>                    +----------+
+                    | CREATED  |
+                    +----+-----+
+                         | submit to Resolver
+                         v
+                    +----------+
+              +-----| PENDING  |-----+
+              |     +----+-----+     |
+              |          |           | expiry reached
+              |          |           v
+              |          |     +----------+
+              |          |     | EXPIRED  |
+              |          |     +----------+
+              |          |
+              |          | human responds
+              |          v
+              |     +----------+
+              |     | RESOLVED |
+              |     +----------+
+              |
+              | cancelled by Requester
+              v
+         +----------+
+         |CANCELLED |
+         +----------+
+</code></pre>
+<p>Terminal states: RESOLVED, EXPIRED, CANCELLED. No transitions out of terminal states.</p>
+<hr>
+<h2 id="next"><a href="#next">Next</a></h2>
+<ul>
+<li><a href="security.html">Security →</a></li>
+<li><a href="versioning.html">Versioning →</a></li>
+<li><a href="proposals.html">Proposals →</a></li>
+</ul>
+</div>
+ <div class="next"><a class="go " href="security.html">Next chapter<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h14M11 4l6 6-6 6" stroke="currentColor" stroke-width="1.8"/></svg></a></div><p class="credit">Adapted from the OHPP documentation at revision 03c0b9a. This edition clarifies the evidence limits in the introduction to Participation.</p><div class="sources"><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/02-ceremonies.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/02-ceremonies.md">Raw Markdown ↗</a><span>Revision 03c0b9a</span></div></article>
+ <aside class="right"><nav aria-label="Page sections"><p class="micro">On this page</p><a href="#registration">Registration</a><a href="#participation">Participation</a><a href="#verification">Verification</a><a href="#federation-cross-provider-delegation">Federation (cross-provider delegation)</a><a href="#request-lifecycle-state-machine">Request lifecycle (state machine)</a><a href="#next">Next</a><p class="micro">Source · 03c0b9a</p><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/02-ceremonies.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/02-ceremonies.md">Raw Markdown ↗</a></nav></aside></div></main>
+<footer><div class="frame"><div class="footgrid"><div><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-dark.svg" width="307" height="72" alt="OHPP"></a><p>Open Human Participation Protocol</p></div><div><b>Protocol</b><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="index.html#examples">Examples</a></div><div><b>Developers</b><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="proposals.html">Proposals</a></div><div><b>Project</b><a href="identity.html">Visual identity</a><a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/README.md">Documentation ↗</a><a href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub ↗</a></div></div><div class="end"><span>Message version 1.0 · In development · <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/README.md">Source 03c0b9a ↗</a></span><span>External contributions are currently closed. &nbsp; <a href="LICENSE">Repository licence · Apache 2.0</a></span></div></div></footer></body></html>

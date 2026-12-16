@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Security considerations · OHPP</title>
+<meta name="description" content="Read the security requirements, trust assumptions and limits of signed evidence in OHPP.">
+<link rel="canonical" href="https://itsrobbie.github.io/open-human-participation-protocol/security.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Security considerations · OHPP">
+<meta property="og:description" content="Read the security requirements, trust assumptions and limits of signed evidence in OHPP.">
+<meta property="og:url" content="https://itsrobbie.github.io/open-human-participation-protocol/security.html">
+<meta property="og:image" content="https://itsrobbie.github.io/open-human-participation-protocol/assets/share.png">
+<meta property="og:image:alt" content="OHPP · The open protocol for human participation">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="assets/site.js"></script>
+</head><body><header class="frame top"><a class="skip" href="#main">Skip to content</a><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-light.svg" width="307" height="72" alt="OHPP"></a>
+<nav class="links" aria-label="Main"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a></nav><a class="go git" href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a>
+<details class="mobile"><summary>Menu <i></i></summary><nav aria-label="Mobile"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="index.html#examples">Examples</a><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a></nav></details></header>
+<main tabindex="-1" id="main"><div class="frame reader"><aside><nav aria-label="Guide"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a aria-current="page" href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></aside>
+ <details class="jump"><summary>Browse chapters</summary><nav aria-label="Chapters"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a aria-current="page" href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></details>
+ <article><div class="byline"><p class="micro tag">Specification · 1.0 in development</p></div>
+
+ <div class="prose"><h1>Security</h1>
+<h2 id="transport-security"><a href="#transport-security">Transport security</a></h2>
+<p>All communication between Requester and Resolver must use TLS 1.2 or higher. The protocol does not define transport between Resolver and Attester (that&#39;s provider-internal), but TLS is strongly recommended there too.</p>
+<hr>
+<p>The local examples also expose development HTTP endpoints. Those addresses are for isolated testing and do not change the public transport requirements.</p>
+<h2 id="authentication-model"><a href="#authentication-model">Authentication model</a></h2>
+<h3 id="bearer-tokens"><a href="#bearer-tokens">Bearer tokens</a></h3>
+<p>During registration, the Resolver issues an opaque Bearer token to the Requester. Every subsequent request includes this token in the <code>Authorization</code> header:</p>
+<pre tabindex="0"><code>Authorization: Bearer {accessToken}
+</code></pre>
+<p>The token identifies both the app and the user-registration pair. The Requester does not need to understand the token&#39;s structure.</p>
+<h3 id="cross-check-validationuserid"><a href="#cross-check-validationuserid">Cross-check: validation.userId</a></h3>
+<p>Every ParticipationRequest includes <code>validation.userId</code> in the body. The Resolver checks that the Bearer token and the userId refer to the same registration. If they don&#39;t match, the request is rejected with 401.</p>
+<p>This prevents a compromised token from being used to impersonate a different user.</p>
+<h3 id="token-lifecycle"><a href="#token-lifecycle">Token lifecycle</a></h3>
+<ul>
+<li>Issued during registration</li>
+<li>Valid until revoked or rotated</li>
+<li>If a Resolver returns 401, the Requester must re-register</li>
+<li>Token rotation is a Resolver implementation choice (not protocol-defined)</li>
+</ul>
+<hr>
+<h2 id="anti-spoofing-registration-verification"><a href="#anti-spoofing-registration-verification">Anti-spoofing: registration verification</a></h2>
+<p>The registration ceremony includes a built-in anti-spoofing mechanism:</p>
+<ol>
+<li>The RegistrationChallenge contains only <code>requesterAppId</code> (a domain)</li>
+<li>The Resolver fetches <code>https://{requesterAppId}/.well-known/ohpp/app-metadata</code> over TLS</li>
+<li>Only the real domain owner can serve content at that URL</li>
+<li>The callback path is read from this metadata and appended to the appId domain</li>
+<li>The callback URL is always <code>https://{requesterAppId}{callbackPath}</code> - it cannot be redirected</li>
+</ol>
+<p>An attacker would need to control the DNS and TLS certificate for the target domain to spoof a registration. This is the same trust model used by ACME (Let&#39;s Encrypt) certificate validation.</p>
+<hr>
+<h2 id="attestation-integrity"><a href="#attestation-integrity">Attestation integrity</a></h2>
+<h3 id="signing"><a href="#signing">Signing</a></h3>
+<p>A direct response with embedded device proof involves three signature checks (see <a href="messages.html#attestation-envelope">Attestation envelope</a>):</p>
+<ul>
+<li><strong>Resolver (outer) signature.</strong> The Resolver signs the canonical inner attestation. Every reader verifies this against the Resolver&#39;s JWKS. This is the baseline check.</li>
+<li><strong>Device signature.</strong> For new direct answers, the client signs the exact UTF-8 bytes of a response object that contains no signature field (<code>id</code>, <code>requestId</code>, <code>version</code>, <code>decision</code>, <code>resolution</code>, <code>issuedAt</code>). Those bytes are submitted as the existing <code>attestationPayload</code> string with a separate <code>deviceSignature</code>. Private keys never leave the device; where the private key is stored (for example a secure enclave) is a provider implementation decision.</li>
+<li><strong>Resolver endorsement.</strong> The Resolver also signs the decoded <code>signedInner</code> bytes in the optional <code>deviceAttestation</code>. This endorses the enrolled public key alongside the device payload and signature. No signature over reconstructed bytes is ever claimed for legacy payloads.</li>
+</ul>
+<h3 id="approved-algorithms"><a href="#approved-algorithms">Approved algorithms</a></h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Algorithm</th>
+<th>Key type</th>
+<th>Curve</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>ES256</td>
+<td>EC</td>
+<td>P-256</td>
+<td>Resolver signatures and embedded device proof. SHA-256, 64-byte P1363 signatures, unpadded base64url.</td>
+</tr>
+<tr>
+<td>EdDSA</td>
+<td>OKP</td>
+<td>Ed25519</td>
+<td>Outer-signature readers may support it where the Resolver advertises it. Not used for embedded device proof in this version.</td>
+</tr>
+</tbody></table></div>
+<p>No other algorithms are permitted. This keeps the verification surface small and auditable.</p>
+<h3 id="verification"><a href="#verification">Verification</a></h3>
+<p>Any party can verify an attestation by:</p>
+<ol>
+<li>Fetching the Resolver&#39;s JWKS from <code>endpoints.keys</code></li>
+<li>Matching <code>outerSignature.keyId</code> to a <code>kid</code> in the key set and verifying the Resolver signature over the inner attestation</li>
+<li>Checking <code>innerAttestation.requestId</code> is the expected request and reading the typed answer from the verified inner attestation</li>
+<li>When device proof is required, additionally verifying <code>deviceAttestation</code> strictly: Resolver signature over the raw decoded <code>signedInner</code> bytes with the same JWKS key, device signature over the raw decoded <code>payload</code> bytes with <code>publicKeyJwk</code>, matching device key identifier (<code>innerAttestation.signature.keyId</code> = <code>signedInner.signature.keyId</code> = <code>publicKeyJwk.kid</code> = <code>resolution.endpoint.id</code>), and matching every signed field between the two copies (timestamps compared as instants). A missing or invalid proof must be rejected for direct-device-required operations; never silently downgrade it to outer-only evidence and call it device proof.</li>
+</ol>
+<p>No live connection to the signing device is needed. No service calls beyond the JWKS fetch (which can be cached). A worked example with synthetic keys is in <a href="reference/device-attestation.json">device-attestation.json</a>. Even fully verified embedded proof establishes only typed participation under an enrolled key: it does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the same device public key can be correlated across recipients.</p>
+<hr>
+<h2 id="key-management"><a href="#key-management">Key management</a></h2>
+<h3 id="key-publication"><a href="#key-publication">Key publication</a></h3>
+<p>Resolvers publish their public keys at the URL specified in <code>endpoints.keys</code> (from <code>/.well-known/ohpp/metadata</code>). Keys are in JWKS format (RFC 7517).</p>
+<h3 id="key-rotation"><a href="#key-rotation">Key rotation</a></h3>
+<p>When rotating keys:</p>
+<ul>
+<li>New key is added to the JWKS</li>
+<li>Old key remains for a overlap period (recommended: 30 days minimum)</li>
+<li>Attestations signed with old keys remain verifiable during overlap</li>
+<li>After overlap, old keys may be removed (existing attestations become unverifiable by external parties without cached keys)</li>
+</ul>
+<h3 id="private-key-storage"><a href="#private-key-storage">Private key storage</a></h3>
+<p>The protocol recommends (but does not mandate) that private keys are stored in device secure enclaves (iOS Secure Enclave, Android StrongBox/TEE). This is a provider implementation decision.</p>
+<hr>
+<h2 id="replay-protection"><a href="#replay-protection">Replay protection</a></h2>
+<p>Each ParticipationRequest has a unique <code>id</code> (UUID v4 for new clients, in canonical lowercase hyphenated spelling wherever it appears). Resolvers must reject a duplicate request id atomically, without changing the existing request. Combined with the <code>createdAt</code> timestamp and optional <code>expiry</code>, this prevents replay attacks.</p>
+<p>Attestations also carry unique IDs and reference the original request ID (the returned <code>requestId</code>, device inbox, cancellation, and response all use the same canonical spelling), so an attestation for one request cannot be replayed as the answer to another. Verifiers must still check that the <code>requestId</code> inside the signed data is the request they expected.</p>
+<hr>
+<h2 id="markdown-content-security"><a href="#markdown-content-security">Markdown content security</a></h2>
+<p>The <code>action.description</code> and <code>action.rationale</code> fields support Markdown. Client Apps that render Markdown must:</p>
+<ol>
+<li><strong>Not load external resources</strong> - images, iframes, and links to external URLs must not be fetched without explicit user action. This prevents tracking pixels, beacon images, and data exfiltration.</li>
+<li><strong>Sanitize output</strong> - rendered HTML must be sanitized to prevent XSS and script injection.</li>
+<li><strong>Fall back gracefully</strong> - if a Client App cannot render Markdown safely, it must display the raw text.</li>
+</ol>
+<p>The <code>action.summary</code> field is plain text only. No Markdown allowed.</p>
+<hr>
+<h2 id="rate-limiting"><a href="#rate-limiting">Rate limiting</a></h2>
+<p>The protocol does not define rate limiting rules. Resolvers should implement rate limiting as appropriate for their infrastructure. Recommended considerations:</p>
+<ul>
+<li>Per-app limits (prevent a single Requester from flooding a user)</li>
+<li>Per-user limits (prevent abuse via many registered apps)</li>
+<li>Global limits (infrastructure protection)</li>
+</ul>
+<p>Rate limit responses should use standard HTTP 429 with <code>Retry-After</code> header.</p>
+<hr>
+<h2 id="revocation"><a href="#revocation">Revocation</a></h2>
+<p>Users can revoke any app registration at any time through their Client App or Resolver&#39;s interface. Revocation must be immediate:</p>
+<ul>
+<li>No new requests accepted from the revoked app</li>
+<li>Pending requests from the revoked app are cancelled</li>
+<li>The Bearer token becomes invalid</li>
+<li>Existing attestations remain verifiable (they were valid at time of issuance)</li>
+</ul>
+<hr>
+<h2 id="what-the-protocol-does-not-cover"><a href="#what-the-protocol-does-not-cover">What the protocol does not cover</a></h2>
+<p>The protocol intentionally leaves these to the provider implementation:</p>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Concern</th>
+<th>Why it&#39;s not in the protocol</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Biometric verification method</td>
+<td>Provider differentiator. iOS Face ID, Android fingerprint, PIN - all valid.</td>
+</tr>
+<tr>
+<td>User identity verification</td>
+<td>How the Resolver knows the user is who they claim to be. Out of scope.</td>
+</tr>
+<tr>
+<td>Device attestation (hardware genuineness)</td>
+<td>Whether the device itself is genuine hardware. Platform-level concern. Embedded <code>deviceAttestation</code> proves only that an enrolled key signed the exact bytes; it is not hardware attestation.</td>
+</tr>
+<tr>
+<td>Client App distribution</td>
+<td>How users get the app. App stores, sideloading - not protocol business.</td>
+</tr>
+<tr>
+<td>Resolver ↔ Attester transport</td>
+<td>Internal to provider. Push, WebSocket, carrier pigeon.</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2 id="next"><a href="#next">Next</a></h2>
+<ul>
+<li><a href="versioning.html">Versioning →</a></li>
+<li><a href="messages.html">Message Schemas →</a></li>
+</ul>
+</div>
+ <div class="next"><a class="go " href="versioning.html">Next chapter<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h14M11 4l6 6-6 6" stroke="currentColor" stroke-width="1.8"/></svg></a></div><p class="credit">Adapted from the OHPP documentation at revision 03c0b9a. Links and formatting follow this web edition.</p><div class="sources"><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/03-security.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/03-security.md">Raw Markdown ↗</a><span>Revision 03c0b9a</span></div></article>
+ <aside class="right"><nav aria-label="Page sections"><p class="micro">On this page</p><a href="#transport-security">Transport security</a><a href="#authentication-model">Authentication model</a><a href="#anti-spoofing-registration-verification">Anti-spoofing: registration verification</a><a href="#attestation-integrity">Attestation integrity</a><a href="#key-management">Key management</a><a href="#replay-protection">Replay protection</a><a href="#markdown-content-security">Markdown content security</a><a href="#rate-limiting">Rate limiting</a><a href="#revocation">Revocation</a><a href="#what-the-protocol-does-not-cover">What the protocol does not cover</a><a href="#next">Next</a><p class="micro">Source · 03c0b9a</p><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/03-security.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/03-security.md">Raw Markdown ↗</a></nav></aside></div></main>
+<footer><div class="frame"><div class="footgrid"><div><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-dark.svg" width="307" height="72" alt="OHPP"></a><p>Open Human Participation Protocol</p></div><div><b>Protocol</b><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="index.html#examples">Examples</a></div><div><b>Developers</b><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="proposals.html">Proposals</a></div><div><b>Project</b><a href="identity.html">Visual identity</a><a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/README.md">Documentation ↗</a><a href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub ↗</a></div></div><div class="end"><span>Message version 1.0 · In development · <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/README.md">Source 03c0b9a ↗</a></span><span>External contributions are currently closed. &nbsp; <a href="LICENSE">Repository licence · Apache 2.0</a></span></div></div></footer></body></html>

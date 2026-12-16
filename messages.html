@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Message schemas · OHPP</title>
+<meta name="description" content="Explore OHPP request and response fields, question types and how a Resolver reports direct, delegated and automated answers.">
+<link rel="canonical" href="https://itsrobbie.github.io/open-human-participation-protocol/messages.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Message schemas · OHPP">
+<meta property="og:description" content="Explore OHPP request and response fields, question types and how a Resolver reports direct, delegated and automated answers.">
+<meta property="og:url" content="https://itsrobbie.github.io/open-human-participation-protocol/messages.html">
+<meta property="og:image" content="https://itsrobbie.github.io/open-human-participation-protocol/assets/share.png">
+<meta property="og:image:alt" content="OHPP · The open protocol for human participation">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="assets/site.js"></script>
+</head><body><header class="frame top"><a class="skip" href="#main">Skip to content</a><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-light.svg" width="307" height="72" alt="OHPP"></a>
+<nav class="links" aria-label="Main"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a></nav><a class="go git" href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a>
+<details class="mobile"><summary>Menu <i></i></summary><nav aria-label="Mobile"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="index.html#examples">Examples</a><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a></nav></details></header>
+<main tabindex="-1" id="main"><div class="frame reader"><aside><nav aria-label="Guide"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a aria-current="page" href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></aside>
+ <details class="jump"><summary>Browse chapters</summary><nav aria-label="Chapters"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a aria-current="page" href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a  href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></details>
+ <article><div class="byline"><p class="micro tag">Specification · 1.0 in development</p></div>
+
+ <div class="prose"><h1>Message schemas</h1>
+<p>This section defines the JSON message formats exchanged between protocol participants. All messages use JSON (RFC 8259) and are transmitted over HTTPS.</p>
+<hr>
+<p>These are annotated JSON templates. Use the <a href="specification.html">specification index</a> for a signed example and the compatibility notes for this revision.</p>
+<h2 id="participationrequest"><a href="#participationrequest">ParticipationRequest</a></h2>
+<p>Sent by a Requester to a Resolver when human participation is needed.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;id&quot;: &quot;string (UUID v4)&quot;,
+  &quot;version&quot;: &quot;string (protocol version, e.g. &#39;1.0&#39;)&quot;,
+  &quot;requester&quot;: {
+    &quot;appId&quot;: &quot;string (domain-based identifier, e.g. &#39;pizza.example.com&#39;)&quot;
+  },
+  &quot;validation&quot;: {
+    &quot;userId&quot;: &quot;string (must match the userId from registration)&quot;
+  },
+  &quot;action&quot;: {
+    &quot;summary&quot;: &quot;string (plain text, max 200 chars)&quot;,
+    &quot;description&quot;: &quot;string | null (Markdown, max 2000 chars)&quot;,
+    &quot;rationale&quot;: &quot;string | null (Markdown, max 500 chars)&quot;,
+    &quot;category&quot;: &quot;string | null (Requester-defined tag, max 50 chars)&quot;
+  },
+  &quot;type&quot;: &quot;string (one of: select, multiselect, text, number, date, datetime, signature)&quot;,
+  &quot;options&quot;: [
+    {
+      &quot;key&quot;: &quot;string (machine-readable, unique within request)&quot;,
+      &quot;label&quot;: &quot;string (human-readable, max 100 chars)&quot;,
+      &quot;freeText&quot;: &quot;boolean | null (default false)&quot;,
+      &quot;placeholder&quot;: &quot;string | null&quot;,
+      &quot;validation&quot;: {
+        &quot;required&quot;: &quot;boolean (default true)&quot;,
+        &quot;min&quot;: &quot;number | null&quot;,
+        &quot;max&quot;: &quot;number | null&quot;,
+        &quot;pattern&quot;: &quot;string | null (ECMAScript regex)&quot;
+      }
+    }
+  ],
+  &quot;placeholder&quot;: &quot;string | null&quot;,
+  &quot;masked&quot;: &quot;boolean | null (default false)&quot;,
+  &quot;keyboard&quot;: &quot;string | null (one of: default, email, phone, url, number)&quot;,
+  &quot;inputValidation&quot;: {
+    &quot;required&quot;: &quot;boolean (default true)&quot;,
+    &quot;min&quot;: &quot;number | null&quot;,
+    &quot;max&quot;: &quot;number | null&quot;,
+    &quot;pattern&quot;: &quot;string | null (ECMAScript regex)&quot;
+  },
+  &quot;expiry&quot;: &quot;string | null (ISO 8601 timestamp)&quot;,
+  &quot;transaction&quot;: {
+    &quot;id&quot;: &quot;string (UUID v4, same across related requests)&quot;,
+    &quot;label&quot;: &quot;string | null (human-readable, max 100 chars)&quot;
+  },
+  &quot;createdAt&quot;: &quot;string (ISO 8601 timestamp)&quot;
+}
+</code></pre>
+<h3 id="required-fields"><a href="#required-fields">Required fields</a></h3>
+<ul>
+<li><code>id</code> - UUID v4, globally unique. New clients must use a UUID and its canonical lowercase hyphenated spelling everywhere it appears (<code>id</code>, returned <code>requestId</code>, status/cancel URLs, device inbox, and the signed response). The reference Resolver normalizes UUID spelling and rejects duplicate UUIDs atomically. A legacy opaque input can receive a generated UUID. Older callers must retain the returned <code>requestId</code>. New callers must compare it with their canonical submitted UUID.</li>
+<li><code>version</code> - protocol version the Requester is speaking (<code>&quot;1.0&quot;</code>)</li>
+<li><code>requester.appId</code> - the Requester&#39;s domain-based identifier</li>
+<li><code>validation.userId</code> - must match the userId obtained during registration. This top-level object carries only <code>userId</code>; it is not input validation.</li>
+<li><code>action.summary</code> - plain text, non-empty, max 200 characters</li>
+<li><code>type</code> - one of the defined input types</li>
+<li><code>createdAt</code> - ISO 8601 timestamp</li>
+</ul>
+<h3 id="conditionally-required"><a href="#conditionally-required">Conditionally required</a></h3>
+<ul>
+<li><code>options</code> - required when <code>type</code> is <code>select</code> or <code>multiselect</code>. Must contain at least 2 entries. Must be null or omitted for all other types.</li>
+</ul>
+<h3 id="optional-fields"><a href="#optional-fields">Optional fields</a></h3>
+<ul>
+<li><code>action.description</code> - longer detail, Markdown allowed</li>
+<li><code>action.rationale</code> - why participation is needed, Markdown allowed</li>
+<li><code>action.category</code> - Requester-defined grouping tag (not a global enum)</li>
+<li><code>expiry</code> - must be in the future at submission time</li>
+<li><code>transaction</code> - groups related requests for display purposes</li>
+<li><code>placeholder</code> - hint text for input types</li>
+<li><code>masked</code> - hides input characters (like a password field)</li>
+<li><code>keyboard</code> - mobile keyboard layout hint</li>
+<li><code>inputValidation</code> - constraints on the input value (distinct from top-level <code>validation.userId</code>). Per-option constraints keep the name <code>options[].validation</code>.</li>
+<li><code>payload</code> wrapper (legacy, at the transport edge only) - some older callers send the request JSON as a string in a sole <code>{&quot;payload&quot;: &quot;&lt;request JSON&gt;&quot;}</code> body. Send the direct object above in new code. A body mixing direct fields with <code>payload</code> is ambiguous and rejected; <code>payload</code> is never a field of <code>ParticipationRequest</code> itself.</li>
+</ul>
+<hr>
+<h2 id="input-types"><a href="#input-types">Input types</a></h2>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th>User interaction</th>
+<th><code>options</code> array</th>
+<th>Attestation value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>select</code></td>
+<td>Pick one from a list</td>
+<td>Required (min 2)</td>
+<td><code>selectedOption</code> = key</td>
+</tr>
+<tr>
+<td><code>multiselect</code></td>
+<td>Pick multiple</td>
+<td>Required (min 2)</td>
+<td><code>selectedOptions</code> = [keys]</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>Free text field</td>
+<td>Not used</td>
+<td><code>value</code> = string</td>
+</tr>
+<tr>
+<td><code>number</code></td>
+<td>Number field</td>
+<td>Not used</td>
+<td><code>value</code> = string</td>
+</tr>
+<tr>
+<td><code>date</code></td>
+<td>Date picker</td>
+<td>Not used</td>
+<td><code>value</code> = ISO 8601 date</td>
+</tr>
+<tr>
+<td><code>datetime</code></td>
+<td>DateTime picker</td>
+<td>Not used</td>
+<td><code>value</code> = ISO 8601 datetime</td>
+</tr>
+<tr>
+<td><code>signature</code></td>
+<td>Signature pad / drawing</td>
+<td>Not used</td>
+<td><code>value</code> = base64 image</td>
+</tr>
+</tbody></table></div>
+<h3 id="free-text-on-select-options"><a href="#free-text-on-select-options">Free text on select options</a></h3>
+<p>Any option in a <code>select</code> or <code>multiselect</code> request can set <code>freeText: true</code>. When the user picks that option, the Client App shows a text input field. For a single choice the schema describes a key in <code>selectedOption</code> with typed input in <code>value</code>. See the implementation limits below before using combined fields.</p>
+<h3 id="validation-interpretation-by-type"><a href="#validation-interpretation-by-type">Validation interpretation by type</a></h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th><code>min</code> means</th>
+<th><code>max</code> means</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>text</code></td>
+<td>Minimum character length</td>
+<td>Maximum character length</td>
+</tr>
+<tr>
+<td><code>number</code></td>
+<td>Minimum numeric value</td>
+<td>Maximum numeric value</td>
+</tr>
+<tr>
+<td><code>date</code></td>
+<td>Earliest allowed (ISO 8601)</td>
+<td>Latest allowed (ISO 8601)</td>
+</tr>
+<tr>
+<td><code>datetime</code></td>
+<td>Earliest allowed (ISO 8601)</td>
+<td>Latest allowed (ISO 8601)</td>
+</tr>
+<tr>
+<td><code>multiselect</code></td>
+<td>Minimum selections</td>
+<td>Maximum selections</td>
+</tr>
+<tr>
+<td><code>signature</code></td>
+<td>N/A</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td><code>freeText</code> option</td>
+<td>Minimum character length</td>
+<td>Maximum character length</td>
+</tr>
+</tbody></table></div>
+<p>All validation is client-side UX guidance. Requesters must validate returned values independently. <code>pattern</code> uses ECMAScript regex flavour for cross-platform compatibility.</p>
+<hr>
+<h3 id="reference-implementation-limits"><a href="#reference-implementation-limits">Reference implementation limits</a></h3>
+<p>The current direct device parser accepts one answer field with a timestamp. A choice plus free text is not portable on this path. Ask a separate text question when both inputs matter. The validation model uses numeric bounds, so confirm support before relying on date bounds expressed as strings. The Flutter signature input currently supplies a placeholder. Do not use it as evidence of a captured handwritten signature.</p>
+<h2 id="participationattestation"><a href="#participationattestation">ParticipationAttestation</a></h2>
+<p>The inner record of a resolution. Read the method before interpreting who or what answered.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;id&quot;: &quot;string (UUID v4)&quot;,
+  &quot;requestId&quot;: &quot;string (references the ParticipationRequest.id)&quot;,
+  &quot;version&quot;: &quot;string (protocol version)&quot;,
+  &quot;decision&quot;: {
+    &quot;selectedOption&quot;: &quot;string | null (key of selected option - select type)&quot;,
+    &quot;selectedOptions&quot;: [&quot;string (selected option key)&quot;],
+    &quot;value&quot;: &quot;string | null (user input - input types and freeText)&quot;,
+    &quot;timestamp&quot;: &quot;string (ISO 8601, when the decision was recorded)&quot;
+  },
+  &quot;resolution&quot;: {
+    &quot;method&quot;: &quot;string (one of: direct, auto-approved, delegated)&quot;,
+    &quot;endpoint&quot;: {
+      &quot;type&quot;: &quot;string (device for the direct device proof format)&quot;,
+      &quot;id&quot;: &quot;string (opaque device identifier)&quot;
+    },
+    &quot;autoApproveRule&quot;: &quot;string | null (rule description if auto-approved)&quot;,
+    &quot;delegatedTo&quot;: &quot;string | null (delegate userId if delegated)&quot;,
+    &quot;delegatedAttestation&quot;: &quot;ParticipationAttestation | null (nested)&quot;
+  },
+  &quot;signature&quot;: {
+    &quot;algorithm&quot;: &quot;string (ES256 or EdDSA)&quot;,
+    &quot;value&quot;: &quot;string (base64url-encoded)&quot;,
+    &quot;keyId&quot;: &quot;string (enrolled device key ID for a direct device signature)&quot;
+  },
+  &quot;issuedAt&quot;: &quot;string (ISO 8601 timestamp)&quot;
+}
+</code></pre>
+<h3 id="required-fields-1"><a href="#required-fields-1">Required fields</a></h3>
+<p>Use the decision fields for the request type as described below. The following resolution fields depend on the method.</p>
+<ul>
+<li><code>resolution.autoApproveRule</code> - required for <code>auto-approved</code> only. Describe the rule that supplied the answer.</li>
+<li><code>resolution.delegatedTo</code> - required when method is <code>delegated</code></li>
+<li><code>resolution.delegatedAttestation</code> - required for <code>delegated</code> so the Requester can check the chain</li>
+</ul>
+<h3 id="decision-field-rules"><a href="#decision-field-rules">Decision field rules</a></h3>
+<ul>
+<li>For <code>select</code>: <code>selectedOption</code> must match one of the request&#39;s <code>options[].key</code></li>
+<li>For <code>multiselect</code>: <code>selectedOptions</code> must be a non-empty array of valid keys</li>
+<li>For input types (<code>text</code>, <code>number</code>, <code>date</code>, <code>datetime</code>, <code>signature</code>): <code>value</code> must be present</li>
+<li>If the selected option had <code>freeText: true</code>: <code>value</code> contains what the user typed</li>
+<li>New direct device answers carry only the applicable fields above and omit the others. Scalar free text travels in <code>value</code>, and signature input in <code>value</code> as base64 image data.</li>
+<li><code>timestamp</code> must be after the request&#39;s <code>createdAt</code> and before <code>expiry</code> (if set)</li>
+</ul>
+<h3 id="signature"><a href="#signature">Signature</a></h3>
+<p>For direct answers with embedded device proof, <code>ParticipationAttestation.signature</code> is the device signature inside the inner attestation. It uses ES256 over the exact signed bytes described under <a href="#attestation-envelope">Attestation envelope</a> below, with <code>keyId</code> naming the enrolled device key. Only ES256 and EdDSA are permitted for these signature fields; embedded device proof in this version uses ES256 only.</p>
+<p>In the reference browser walkthrough, the inner signature value is an authentication marker. The Resolver signs the inner attestation. The marker supplies no device signature.</p>
+<h3 id="attestation-envelope"><a href="#attestation-envelope">Attestation envelope</a></h3>
+<p>Status responses carry the stored evidence as an envelope, not a bare attestation:</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;innerAttestation&quot;: &quot;ParticipationAttestation&quot;,
+  &quot;outerSignature&quot;: { &quot;algorithm&quot;: &quot;ES256&quot;, &quot;keyId&quot;: &quot;&lt;Resolver JWKS kid&gt;&quot;, &quot;value&quot;: &quot;base64url (Resolver signature)&quot; },
+  &quot;issuedAt&quot;: &quot;string (ISO 8601)&quot;,
+  &quot;deviceAttestation&quot;: &quot;optional DeviceAttestation (see below)&quot;
+}
+</code></pre>
+<ul>
+<li><code>outerSignature</code> is the Resolver&#39;s signature over the canonical <code>innerAttestation</code>. Verify it against the Resolver&#39;s JWKS (see <a href="ceremonies.html#verification">Ceremonies</a>). This is the baseline check every reader performs. The reference implementation serializes the inner model as compact UTF-8 JSON in model property order, omits nulls and escapes supplementary characters as uppercase UTF-16 surrogate pairs. Preserve field order and enum spelling. See the <a href="reference/device-attestation.json">worked example</a>.</li>
+<li><code>selectedOption</code>, <code>selectedOptions</code>, and <code>value</code> beside the envelope in a status response are unsigned projections. Never treat them as the outcome; take the answer from the verified inner attestation (and embedded proof, when required).</li>
+</ul>
+<h4 id="deviceattestation-optional-embedded-device-verification"><a href="#deviceattestation-optional-embedded-device-verification">DeviceAttestation (optional embedded device verification)</a></h4>
+<p>A direct device answer may also carry a sibling <code>deviceAttestation</code> (never inside <code>innerAttestation</code>, so readers that ignore it keep verifying the envelope exactly as before):</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;signedInner&quot;: &quot;base64url of UTF-8 JSON below&quot;,
+  &quot;outerSignature&quot;: { &quot;algorithm&quot;: &quot;ES256&quot;, &quot;keyId&quot;: &quot;&lt;same Resolver JWKS kid&gt;&quot;, &quot;value&quot;: &quot;base64url signature over the decoded signedInner bytes&quot; }
+}
+</code></pre>
+<p>Decoded <code>signedInner</code> is:</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;payload&quot;: &quot;base64url of the exact device-signed bytes&quot;,
+  &quot;signature&quot;: { &quot;algorithm&quot;: &quot;ES256&quot;, &quot;keyId&quot;: &quot;&lt;opaque device id&gt;&quot;, &quot;value&quot;: &quot;base64url device signature over the decoded payload bytes&quot; },
+  &quot;publicKeyJwk&quot;: { &quot;kid&quot;: &quot;&lt;same opaque device id&gt;&quot;, &quot;kty&quot;: &quot;EC&quot;, &quot;crv&quot;: &quot;P-256&quot;, &quot;use&quot;: &quot;sig&quot;, &quot;alg&quot;: &quot;ES256&quot;, &quot;x&quot;: &quot;base64url (32 bytes)&quot;, &quot;y&quot;: &quot;base64url (32 bytes)&quot; }
+}
+</code></pre>
+<p>The decoded <code>payload</code> bytes are the exact UTF-8 JSON the client signed. The object includes <code>id</code>, <code>requestId</code>, <code>version</code> (<code>&quot;1.0&quot;</code>), <code>decision</code>, <code>resolution</code> (<code>method: &quot;direct&quot;</code>, <code>endpoint: { type: &quot;device&quot;, id }</code>), and <code>issuedAt</code>, and omits the signature field. <code>decision.timestamp</code> and <code>issuedAt</code> are the same UTC instant. Every encoded value is unpadded base64url; every signature is ES256 (SHA-256, 64-byte P1363). Sign and verify the raw decoded bytes, never a re-serialisation.</p>
+<ol>
+<li>Verify <code>deviceAttestation.outerSignature</code> over the decoded <code>signedInner</code> bytes with the same Resolver key used for the envelope. This endorses the enclosed device public key from enrollment.</li>
+<li>Verify <code>signature</code> over the decoded <code>payload</code> bytes with <code>publicKeyJwk</code>.</li>
+<li>Require <code>innerAttestation.signature.keyId</code>, <code>signedInner.signature.keyId</code>, and <code>publicKeyJwk.kid</code> to match <code>resolution.endpoint.id</code> in both signed copies.</li>
+<li>Check that the algorithm and signature bytes inside <code>innerAttestation.signature</code> match the device signature inside the decoded <code>signedInner</code>.</li>
+<li>Compare <code>id</code>, <code>requestId</code>, <code>version</code>, <code>decision</code> (including <code>timestamp</code>), <code>method</code>, <code>endpoint</code>, and <code>issuedAt</code> between the decoded payload and <code>innerAttestation</code>. Compare timestamps as instants.</li>
+</ol>
+<p>Reject any mismatch, malformed encoding, or failed check. The Resolver also checks the answer against the pending request&#39;s allowed options and validity interval. The requester checks that <code>requestId</code> matches its expected request.</p>
+<p>A worked example with synthetic keys is <a href="reference/device-attestation.json">device-attestation.json</a>. Check the expected request ID and verify the envelope, the Resolver endorsement and the original device signature. Successful verification establishes that the enrolled device key signed those exact bytes and the Resolver endorsed that key snapshot. It does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the device key can be correlated across recipients. An operation that requires device proof must reject a missing or invalid <code>deviceAttestation</code>; an outer-only answer remains acceptable only under an explicit lower-assurance policy and must not be relabelled as device proof.</p>
+<h3 id="resolution-methods"><a href="#resolution-methods">Resolution methods</a></h3>
+<div class="scroll" tabindex="0"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Meaning</th>
+<th>Required fields</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>direct</code></td>
+<td>Resolver reports a direct response. Check device evidence separately.</td>
+<td><code>endpoint</code></td>
+</tr>
+<tr>
+<td><code>auto-approved</code></td>
+<td>Matched a user-defined auto-approve rule</td>
+<td><code>endpoint</code>, <code>autoApproveRule</code></td>
+</tr>
+<tr>
+<td><code>delegated</code></td>
+<td>Forwarded to another user</td>
+<td><code>endpoint</code>, <code>delegatedTo</code>, <code>delegatedAttestation</code></td>
+</tr>
+</tbody></table></div>
+<h4 id="upgrade-automated-results"><a href="#upgrade-automated-results">Upgrade automated results</a></h4>
+<p>Use <code>auto-approved</code> for new results. Earlier .NET versions emitted <code>autoApproved</code>. The former Node.js type used <code>auto_approved</code>. Treat either historical form as automated if supported. Preserve the signed spelling through storage, status reads and verification. Never retry verification with another spelling. Reject unsupported methods and incomplete evidence.</p>
+<ol>
+<li>Upgrade readers first, including every Resolver instance that reloads stored envelopes and every Requester that consumes them. Older .NET readers cannot parse <code>auto-approved</code>.</li>
+<li>If a service both reads and writes these records, pause automated replies during the upgrade. Resume them only when all readers support the new spelling.</li>
+<li>Once a new result has been stored, keep the compatible reader in any rollback build. A rollback to the old serializer cannot read that result. If necessary, pause automated replies while restoring compatible readers. Leave stored records unchanged.</li>
+</ol>
+<p>The shared device example covers <code>direct</code> only. The legacy reference adapter does not reliably carry rule and delegation details. A method label alone cannot satisfy a human-only requirement.</p>
+<hr>
+<h2 id="registrationchallenge"><a href="#registrationchallenge">RegistrationChallenge</a></h2>
+<p>Generated by the Requester to initiate registration. Deliberately minimal - the Resolver derives everything else from the Requester&#39;s published app-metadata.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;challengeId&quot;: &quot;string (UUID v4)&quot;,
+  &quot;requesterAppId&quot;: &quot;string (domain-based, e.g. &#39;pizza.example.com&#39;)&quot;,
+  &quot;expiresAt&quot;: &quot;string (ISO 8601, short-lived - recommended 5 minutes)&quot;,
+  &quot;createdAt&quot;: &quot;string (ISO 8601)&quot;
+}
+</code></pre>
+<p>All fields are required.</p>
+<h3 id="delivery"><a href="#delivery">Delivery</a></h3>
+<p>The challenge is encoded as a base64url JSON string and delivered via an <code>ohpp://</code> URI:</p>
+<pre tabindex="0"><code>ohpp://register?challenge={base64url-encoded challenge JSON}
+</code></pre>
+<p>This URI must be presented as a tappable/clickable link. The user&#39;s OS routes it to their installed OHPP Client App. Additional delivery methods (QR code, NFC, copyable text) encode the same URI.</p>
+<hr>
+<h2 id="requesterappmetadata"><a href="#requesterappmetadata">RequesterAppMetadata</a></h2>
+<p>Published by every Requester at <code>https://{appId}/.well-known/ohpp/app-metadata</code>.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;appId&quot;: &quot;string (must match the domain serving this file)&quot;,
+  &quot;name&quot;: &quot;string (human-readable app name)&quot;,
+  &quot;icon&quot;: &quot;string | null (URL to app icon)&quot;,
+  &quot;endpoints&quot;: {
+    &quot;registrationCallback&quot;: &quot;string (relative path, e.g. &#39;/ohpp/callback&#39;)&quot;,
+    &quot;resolutionCallback&quot;: &quot;string | null (proposed, relative path, e.g. &#39;/ohpp/resolution&#39;)&quot;
+  },
+  &quot;version&quot;: &quot;string (protocol version supported)&quot;
+}
+</code></pre>
+<h3 id="rules"><a href="#rules">Rules</a></h3>
+<ul>
+<li>Must be served over HTTPS at exactly <code>/.well-known/ohpp/app-metadata</code></li>
+<li><code>appId</code> must match the serving domain (prevents hosting someone else&#39;s metadata)</li>
+<li><code>registrationCallback</code> is a relative path - the Resolver constructs <code>https://{appId}{registrationCallback}</code></li>
+<li><code>resolutionCallback</code> (proposed for 1.1, optional) is a relative path the Resolver uses to notify the Requester the moment a request reaches a terminal state, so the Requester does not have to rely solely on polling. When absent, the Requester polls <code>participate_status</code> as today. See <a href="proposals.html">Proposals: resolution webhook</a>.</li>
+<li>Resolvers should cache with appropriate TTL (recommended 24 hours)</li>
+</ul>
+<hr>
+<h2 id="registrationresponse"><a href="#registrationresponse">RegistrationResponse</a></h2>
+<p>Sent by the Resolver to the Requester&#39;s registration callback.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;challengeId&quot;: &quot;string (references the original challenge)&quot;,
+  &quot;resolverBaseUrl&quot;: &quot;string (Resolver&#39;s base URL for discovery)&quot;,
+  &quot;userId&quot;: &quot;string (opaque user identifier on this Resolver)&quot;,
+  &quot;accessToken&quot;: &quot;string (opaque Bearer token for future requests)&quot;,
+  &quot;registrationId&quot;: &quot;string (UUID v4)&quot;,
+  &quot;createdAt&quot;: &quot;string (ISO 8601)&quot;
+}
+</code></pre>
+<p>All fields are required.</p>
+<p>After receiving this, the Requester stores <code>resolverBaseUrl</code>, <code>userId</code>, and <code>accessToken</code> per user. If the Resolver returns 401 on a future request, the Requester must re-register.</p>
+<hr>
+<h2 id="resolutionnotification-proposed"><a href="#resolutionnotification-proposed">ResolutionNotification (proposed)</a></h2>
+<blockquote>
+<p>Status: proposed for 1.1, optional. See <a href="proposals.html">Proposals: resolution webhook</a>. Not part of 1.0. Requesters and Resolvers that do not implement it fall back to polling <code>participate_status</code>, which remains the baseline mechanism.</p>
+</blockquote>
+<p>Sent by the Resolver to the Requester&#39;s <code>resolutionCallback</code> (when the Requester published one) the moment a participation request reaches a terminal state. It is a lightweight signal - a doorbell that says &quot;this request changed, go read it&quot; - NOT the attestation itself.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;notificationId&quot;: &quot;string (UUID v4, unique per delivery attempt group)&quot;,
+  &quot;registrationId&quot;: &quot;string (the Requester&#39;s registration id on this Resolver)&quot;,
+  &quot;requestId&quot;: &quot;string (the ParticipationRequest.id that changed)&quot;,
+  &quot;status&quot;: &quot;string (one of: resolved, expired, cancelled)&quot;,
+  &quot;transactionId&quot;: &quot;string | null (the request&#39;s transaction.id, if any)&quot;,
+  &quot;occurredAt&quot;: &quot;string (ISO 8601, when the terminal transition happened)&quot;,
+  &quot;signature&quot;: {
+    &quot;algorithm&quot;: &quot;string (ES256 or EdDSA)&quot;,
+    &quot;value&quot;: &quot;string (base64url, over the payload minus this field)&quot;,
+    &quot;keyId&quot;: &quot;string (references kid in the Resolver&#39;s JWKS)&quot;
+  }
+}
+</code></pre>
+<h3 id="rules-1"><a href="#rules-1">Rules</a></h3>
+<ul>
+<li>The Resolver POSTs this to <code>https://{appId}{resolutionCallback}</code> for the owning Requester when a request it owns transitions to <code>resolved</code>, <code>expired</code>, or <code>cancelled</code>.</li>
+<li>The body carries NO decision, attestation, or personal data. On receipt the Requester fetches the outcome over its authenticated channel (<code>GET participate_status</code> / the attestation) and verifies the attestation signature against the JWKS, exactly as in the polling flow. The notification only removes the polling delay; it never becomes a source of truth.</li>
+<li><code>signature</code> lets the Requester cheaply reject forged notifications before doing any work. It is verified against the Resolver&#39;s JWKS (the same keys used for attestations).</li>
+<li>Delivery is best-effort. The Resolver SHOULD retry with backoff and the Requester MUST NOT depend on it for correctness - polling remains the backstop. Handlers MUST be idempotent: the same <code>requestId</code> may be delivered more than once, and may arrive after the Requester already learned the outcome by polling.</li>
+</ul>
+<hr>
+<h2 id="servicemetadata"><a href="#servicemetadata">ServiceMetadata</a></h2>
+<p>Published by every Resolver at <code>/.well-known/ohpp/metadata</code>. This is one of the two fixed endpoints in the protocol.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;name&quot;: &quot;string (service name)&quot;,
+  &quot;protocolVersion&quot;: {
+    &quot;min&quot;: &quot;string (e.g. &#39;1.0&#39;)&quot;,
+    &quot;max&quot;: &quot;string (e.g. &#39;1.3&#39;)&quot;
+  },
+  &quot;endpoints&quot;: {
+    &quot;participate&quot;: &quot;string (URL for submitting requests)&quot;,
+    &quot;participate_status&quot;: &quot;string (status URL template containing {requestId})&quot;,
+    &quot;keys&quot;: &quot;string (URL to JWKS public keys)&quot;,
+    &quot;federation&quot;: &quot;string | null (URL for forwarded requests, null if unsupported)&quot;
+  }
+}
+</code></pre>
+<h3 id="rules-2"><a href="#rules-2">Rules</a></h3>
+<ul>
+<li><code>/.well-known/ohpp/metadata</code> is fixed - all other URLs come from this document</li>
+<li>Requesters must perform discovery before any operation</li>
+<li>Requesters should cache with appropriate TTL</li>
+<li><code>protocolVersion</code> defines the supported range - Requesters pick a version within it</li>
+<li>If the desired version falls outside the range, select a <a href="versioning.html#requester-picks-a-version">mutually supported version</a> only when it preserves all required semantics. Otherwise stop with a version mismatch.</li>
+</ul>
+<hr>
+<h2 id="publickeyset-jwks"><a href="#publickeyset-jwks">PublicKeySet (JWKS)</a></h2>
+<p>Served at the URL from <code>endpoints.keys</code>.</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;keys&quot;: [
+    {
+      &quot;kty&quot;: &quot;string (EC or OKP)&quot;,
+      &quot;kid&quot;: &quot;string (matches outerSignature.keyId)&quot;,
+      &quot;alg&quot;: &quot;string (ES256 or EdDSA)&quot;,
+      &quot;use&quot;: &quot;sig&quot;,
+      &quot;crv&quot;: &quot;string (P-256 or Ed25519)&quot;,
+      &quot;x&quot;: &quot;string (base64url)&quot;,
+      &quot;y&quot;: &quot;string | null (base64url, EC only)&quot;
+    }
+  ]
+}
+</code></pre>
+<p>Follows RFC 7517 (JSON Web Key Set). Multiple keys supported for rotation. Old keys are retained during rotation for verifying existing attestations.</p>
+<hr>
+<h2 id="next"><a href="#next">Next</a></h2>
+<ul>
+<li><a href="ceremonies.html">Ceremonies →</a></li>
+<li><a href="security.html">Security →</a></li>
+<li><a href="versioning.html">Versioning →</a></li>
+</ul>
+</div>
+ <div class="next"><a class="go " href="ceremonies.html">Next chapter<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h14M11 4l6 6-6 6" stroke="currentColor" stroke-width="1.8"/></svg></a></div><p class="credit">Adapted from the OHPP documentation at revision 03c0b9a. Links and formatting follow this web edition.</p><div class="sources"><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/01-message-schemas.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/01-message-schemas.md">Raw Markdown ↗</a><span>Revision 03c0b9a</span></div></article>
+ <aside class="right"><nav aria-label="Page sections"><p class="micro">On this page</p><a href="#participationrequest">ParticipationRequest</a><a href="#input-types">Input types</a><a href="#participationattestation">ParticipationAttestation</a><a href="#registrationchallenge">RegistrationChallenge</a><a href="#requesterappmetadata">RequesterAppMetadata</a><a href="#registrationresponse">RegistrationResponse</a><a href="#resolutionnotification-proposed">ResolutionNotification (proposed)</a><a href="#servicemetadata">ServiceMetadata</a><a href="#publickeyset-jwks">PublicKeySet (JWKS)</a><a href="#next">Next</a><p class="micro">Source · 03c0b9a</p><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/01-message-schemas.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/01-message-schemas.md">Raw Markdown ↗</a></nav></aside></div></main>
+<footer><div class="frame"><div class="footgrid"><div><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-dark.svg" width="307" height="72" alt="OHPP"></a><p>Open Human Participation Protocol</p></div><div><b>Protocol</b><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="index.html#examples">Examples</a></div><div><b>Developers</b><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="proposals.html">Proposals</a></div><div><b>Project</b><a href="identity.html">Visual identity</a><a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/README.md">Documentation ↗</a><a href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub ↗</a></div></div><div class="end"><span>Message version 1.0 · In development · <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/README.md">Source 03c0b9a ↗</a></span><span>External contributions are currently closed. &nbsp; <a href="LICENSE">Repository licence · Apache 2.0</a></span></div></div></footer></body></html>

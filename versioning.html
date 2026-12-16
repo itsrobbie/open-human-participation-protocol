@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protocol versioning · OHPP</title>
+<meta name="description" content="See how OHPP handles message versions, compatibility and changes to the protocol.">
+<link rel="canonical" href="https://itsrobbie.github.io/open-human-participation-protocol/versioning.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Protocol versioning · OHPP">
+<meta property="og:description" content="See how OHPP handles message versions, compatibility and changes to the protocol.">
+<meta property="og:url" content="https://itsrobbie.github.io/open-human-participation-protocol/versioning.html">
+<meta property="og:image" content="https://itsrobbie.github.io/open-human-participation-protocol/assets/share.png">
+<meta property="og:image:alt" content="OHPP · The open protocol for human participation">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="assets/site.js"></script>
+</head><body><header class="frame top"><a class="skip" href="#main">Skip to content</a><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-light.svg" width="307" height="72" alt="OHPP"></a>
+<nav class="links" aria-label="Main"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a></nav><a class="go git" href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a>
+<details class="mobile"><summary>Menu <i></i></summary><nav aria-label="Mobile"><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="index.html#examples">Examples</a><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a></nav></details></header>
+<main tabindex="-1" id="main"><div class="frame reader"><aside><nav aria-label="Guide"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a aria-current="page" href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></aside>
+ <details class="jump"><summary>Browse chapters</summary><nav aria-label="Chapters"><p class="micro">Specification</p><a  href="specification.html">Overview</a><a  href="messages.html">Message schemas</a><a  href="ceremonies.html">Ceremonies</a><a  href="security.html">Security</a><a aria-current="page" href="versioning.html">Versioning</a><p class="micro">Future work</p><a  href="proposals.html">Proposals</a><p class="micro">Resources</p><a href="reference/device-attestation.json">Signed example</a><a href="start.html">Browser demo</a></nav></details>
+ <article><div class="byline"><p class="micro tag">Specification · 1.0 in development</p></div>
+
+ <div class="prose"><h1>Versioning</h1>
+<h2 id="version-format"><a href="#version-format">Version format</a></h2>
+<p>Examples using versions beyond 1.0 illustrate negotiation. The reference system uses 1.0. The builders use defaults or configuration, and checking that a version field exists does not enforce the full range rules below. Check compatibility before exchanging messages.</p>
+<p>Protocol versions follow MAJOR.MINOR format (e.g., <code>1.0</code>, <code>1.2</code>, <code>2.0</code>).</p>
+<hr>
+<h2 id="what-each-part-means"><a href="#what-each-part-means">What each part means</a></h2>
+<p><strong>MAJOR</strong> (breaking): New ceremony steps, removed fields, changed semantics, altered security model. Existing clients cannot operate without code changes.</p>
+<p><strong>MINOR</strong> (compatible): New optional fields, new input types, new resolution methods. Existing peers can keep using the previously agreed feature set.</p>
+<hr>
+<h2 id="how-version-negotiation-works"><a href="#how-version-negotiation-works">How version negotiation works</a></h2>
+<h3 id="resolver-advertises-its-range"><a href="#resolver-advertises-its-range">Resolver advertises its range</a></h3>
+<p>Every Resolver publishes a supported version range in <code>/.well-known/ohpp/metadata</code>:</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;protocolVersion&quot;: {
+    &quot;min&quot;: &quot;1.0&quot;,
+    &quot;max&quot;: &quot;1.3&quot;
+  }
+}
+</code></pre>
+<p>This Resolver supports versions 1.0 through 1.3.</p>
+<h3 id="requester-picks-a-version"><a href="#requester-picks-a-version">Requester picks a version</a></h3>
+<p>The Requester includes a <code>version</code> field in every ParticipationRequest. It must choose a version within the Resolver&#39;s advertised range.</p>
+<p>If the Requester wants to use 1.2 features and the Resolver supports 1.0-1.3: use version 1.2.</p>
+<p>If the Requester wants to use 2.0 features and the Resolver supports 1.0-1.3: choose a mutually supported version only if it preserves all required semantics. Otherwise stop with a version mismatch.</p>
+<h3 id="resolver-validates"><a href="#resolver-validates">Resolver validates</a></h3>
+<p>The Resolver checks the <code>version</code> field. If it falls outside the supported range, the request is rejected with an error indicating version mismatch.</p>
+<hr>
+<h2 id="forward-compatibility-rules"><a href="#forward-compatibility-rules">Forward compatibility rules</a></h2>
+<h3 id="minor-version-differences"><a href="#minor-version-differences">Minor version differences</a></h3>
+<p>Select a version both peers support. A Resolver advertising only 1.0 cannot accept a 1.2 request under these rules.</p>
+<p>Within an agreed version, a reader can ignore an unfamiliar optional field only when doing so preserves the signed meaning and what the Requester permits. For example, omitting a display hint may leave all choices intact. Omitting a requirement for a particular kind of evidence could change whether the service is allowed to act.</p>
+<p>A future critical requirement needs a mechanism that prevents an unaware peer from completing the exchange. An optional field, an ignorable header or a version number alone cannot meet that requirement. See the <a href="proposals.html#evidence-requirements-and-strict-transport-future-work">evidence and transport proposals</a>.</p>
+<h3 id="major-version-differences"><a href="#major-version-differences">Major version differences</a></h3>
+<p>No forward compatibility. A 1.x Resolver cannot process a 2.x request, and vice versa. Hard fail with a version mismatch error.</p>
+<hr>
+<h2 id="what-triggers-a-major-version"><a href="#what-triggers-a-major-version">What triggers a major version</a></h2>
+<ul>
+<li>Removing a required field</li>
+<li>Changing the meaning of an existing field</li>
+<li>Adding a required field with no default</li>
+<li>Changing ceremony flow (new mandatory steps)</li>
+<li>Changing the signature scheme requirements</li>
+<li>Altering the discovery mechanism</li>
+</ul>
+<hr>
+<h2 id="what-fits-in-a-minor-version"><a href="#what-fits-in-a-minor-version">What fits in a minor version</a></h2>
+<ul>
+<li>Adding a new optional field to any message</li>
+<li>Adding a new input type (e.g., <code>range</code>, <code>file</code>)</li>
+<li>Adding a new resolution method</li>
+<li>Adding a new endpoint to ServiceMetadata</li>
+<li>Extending validation options</li>
+<li>Adding new keyboard hints</li>
+</ul>
+<hr>
+<h2 id="client-app-type-fallback"><a href="#client-app-type-fallback">Client App type fallback</a></h2>
+<p>This fallback applies to baseline display types when a simplified display preserves the meaning of the request.</p>
+<p>If a Client App receives a request with a <code>type</code> it doesn&#39;t recognise (e.g., a 1.0 Client App gets a request using a 1.2 type):</p>
+<ul>
+<li>It should fall back to <code>text</code> input</li>
+<li>It must not reject the request</li>
+<li>It should indicate to the user that the display may be simplified</li>
+</ul>
+<p>This allows new types to be deployed without requiring all Client Apps to update simultaneously.</p>
+<p>The fallback does not extend to critical semantics. If seeing the request as plain text would change what the human is being asked to approve, or would hide a condition the sender requires, the Client App must not silently simplify it. That case belongs to the future critical-field handling in <a href="proposals.html#evidence-requirements-and-strict-transport-future-work">Proposals</a>, not to baseline text fallback.</p>
+<hr>
+<h2 id="practical-version-strategy"><a href="#practical-version-strategy">Practical version strategy</a></h2>
+<p>For OHPP 1.0:</p>
+<ul>
+<li>All types defined in this spec (<code>select</code>, <code>multiselect</code>, <code>text</code>, <code>number</code>, <code>date</code>, <code>datetime</code>, <code>signature</code>) are part of 1.0</li>
+<li>A future minor release could add optional fields and types</li>
+<li>Major version 2.0 will only happen if the ceremony structure or security model needs breaking changes</li>
+</ul>
+<hr>
+<h2 id="next"><a href="#next">Next</a></h2>
+<ul>
+<li><a href="messages.html">Message Schemas →</a></li>
+<li><a href="ceremonies.html">Ceremonies →</a></li>
+<li><a href="security.html">Security →</a></li>
+<li><a href="proposals.html">Proposals →</a></li>
+</ul>
+</div>
+ <div class="next"><a class="go " href="start.html">Try the browser demo<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h14M11 4l6 6-6 6" stroke="currentColor" stroke-width="1.8"/></svg></a></div><p class="credit">Adapted from the OHPP documentation at revision 03c0b9a. Links and formatting follow this web edition.</p><div class="sources"><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/04-versioning.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/04-versioning.md">Raw Markdown ↗</a><span>Revision 03c0b9a</span></div></article>
+ <aside class="right"><nav aria-label="Page sections"><p class="micro">On this page</p><a href="#version-format">Version format</a><a href="#what-each-part-means">What each part means</a><a href="#how-version-negotiation-works">How version negotiation works</a><a href="#forward-compatibility-rules">Forward compatibility rules</a><a href="#what-triggers-a-major-version">What triggers a major version</a><a href="#what-fits-in-a-minor-version">What fits in a minor version</a><a href="#client-app-type-fallback">Client App type fallback</a><a href="#practical-version-strategy">Practical version strategy</a><a href="#next">Next</a><p class="micro">Source · 03c0b9a</p><a class="go " href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/04-versioning.md">View source<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="1.8"/></svg></a><a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/04-specification/04-versioning.md">Raw Markdown ↗</a></nav></aside></div></main>
+<footer><div class="frame"><div class="footgrid"><div><a class="logo" href="index.html" aria-label="OHPP home"><img src="assets/wordmark-dark.svg" width="307" height="72" alt="OHPP"></a><p>Open Human Participation Protocol</p></div><div><b>Protocol</b><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="index.html#examples">Examples</a></div><div><b>Developers</b><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="proposals.html">Proposals</a></div><div><b>Project</b><a href="identity.html">Visual identity</a><a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/docs/README.md">Documentation ↗</a><a href="https://github.com/itsrobbie/open-human-participation-protocol">GitHub ↗</a></div></div><div class="end"><span>Message version 1.0 · In development · <a href="https://github.com/itsrobbie/open-human-participation-protocol/blob/03c0b9a2cf5288db8565ce5b0567c520df2318f5/README.md">Source 03c0b9a ↗</a></span><span>External contributions are currently closed. &nbsp; <a href="LICENSE">Repository licence · Apache 2.0</a></span></div></div></footer></body></html>
