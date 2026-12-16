@@ -25,7 +25,7 @@ const P = {
   resolver: port('RESOLVER_HTTP', 5050),
   bank: port('BANK', 5010),
   insurance: port('INSURANCE', 5020),
-  agent: port('AGENT', 5060),
+  agent: port('AGENT', 5070),
   pizza: port('PIZZA', 5030),
   marketplace: port('MARKETPLACE', 5040),
   portal: port('PORTAL', 3000),

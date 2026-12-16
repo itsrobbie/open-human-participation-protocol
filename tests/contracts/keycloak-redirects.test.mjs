@@ -32,7 +32,7 @@ test('Pizza and its agent use separate origins and exact agent callbacks', () =>
   const { clients } = JSON.parse(readFileSync(realm, 'utf8'))
   const pizza = clients.find(c => c.clientId === 'ohpp-pizza-app')
   const agent = clients.find(c => c.clientId === 'ohpp-order-agent')
-  assert.ok(agent.webOrigins.includes('http://localhost:5060'))
+  assert.ok(agent.webOrigins.includes('http://localhost:5070'))
   assert.equal(agent.webOrigins.length, pizza.webOrigins.length)
   assert.ok(agent.webOrigins.every(origin => !pizza.webOrigins.includes(origin)))
   assert.deepEqual(agent.redirectUris, agent.webOrigins.map(origin => origin + '/callback'))

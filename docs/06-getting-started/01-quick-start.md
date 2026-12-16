@@ -40,7 +40,9 @@ This walkthrough lets you inspect a Resolver-signed answer. The Lab displays the
 
 Use the same account and task twice. The [scripted order agent](../../demo/agent/README.md) picks the first available pizza and submits a synthetic order. No model subscription, real payment or phone is needed.
 
-1. Start with Pizza unlinked and browser approvals enabled in Portal. Use the addresses from `make urls`. Sign in to **Agent** with the local Pizza account `demo` / `demo`. If you have an older stack, restart the shared sign-in service with the current local realm configuration first.
+If you reuse an older Keycloak realm, check the `ohpp-order-agent` client in the [Pizza realm configuration](../../platform/resolver/keycloak/realm-pizza-export.json). Stack 0 needs the web origin `http://localhost:5070` and redirect URI `http://localhost:5070/callback`. Update the local client to match the file or use a fresh demo stack. Restarting Keycloak alone can leave the old settings in place.
+
+1. Start with Pizza unlinked and browser approvals enabled in Portal. Use the addresses from `make urls`. Sign in to **Agent** with the local Pizza account `demo` / `demo`.
 2. Select **Start agent run**. Pizza confirms the order immediately. Note the order ID.
 3. Sign in to **Pizza** with the same account. In **Settings**, choose **Connect OHPP** and copy the `ohpp://` link. In **Portal**, open **Connect an app**, paste the link and choose **Connect app**. Wait for Pizza to show **Connected**.
 4. In **Agent**, select **Reset**, then **Start agent run**. Leave it waiting. Open **Pending** in Portal, read the order and choose **Confirm Order**. The agent sees the order change to confirmed. Check both order IDs in Pizza’s **My Orders** and find the second decision in Portal’s **History**.

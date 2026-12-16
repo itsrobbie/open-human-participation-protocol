@@ -1,6 +1,6 @@
 # A scripted agent places an order
 
-[Run the two-order walkthrough](../../docs/06-getting-started/01-quick-start.md#watch-an-agent-wait-for-you) from a fresh local demo stack. Use the **Agent** address printed by `make urls`. Stack 0 uses `http://localhost:5060`.
+[Run the two-order walkthrough](../../docs/06-getting-started/01-quick-start.md#watch-an-agent-wait-for-you) from a fresh local demo stack. Use the **Agent** address printed by `make urls`. Stack 0 uses `http://localhost:5070`.
 
 The agent runs a predefined task in the browser. It selects the first available pizza from the current menu, submits one synthetic order and follows it to completion. It uses no language model or paid service.
 

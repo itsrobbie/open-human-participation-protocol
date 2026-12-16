@@ -82,7 +82,8 @@ test('StackDerive_AllStacksInRange_HaveNoPortCollisions', () => {
   }
   // Stack 0 identity re-asserted inside the exhaustive sweep.
   assert.equal(s0.OHPP_PORT_PORTAL, '3000')
-  assert.equal(s0.OHPP_PORT_AGENT, '5060')
+  // Chromium blocks navigation to ports 5060 and 5061.
+  assert.equal(s0.OHPP_PORT_AGENT, '5070')
   assert.equal(s0.OHPP_PORT_PROMETHEUS, '9090')
 })
 
