@@ -24,6 +24,36 @@ export function createApiRoutes(deps: RoutesDeps): Router {
     return (req as unknown as AuthenticatedRequest).userId;
   }
 
+  function isOrderAgentClient(req: Request): boolean {
+    return (req as unknown as AuthenticatedRequest).tokenPayload?.azp === 'ohpp-order-agent';
+  }
+
+  // The dedicated order-agent client may list the menu, read its OHPP link
+  // status, POST standard orders and poll an order's status. It may not use
+  // history/detail/cancel, the OHPP-pizza flow, link registration or
+  // disconnect. Other clients are unaffected.
+  function agentAllowed(req: Request, res: Response): boolean {
+    if (isOrderAgentClient(req) && !allowedForOrderAgent(req)) {
+      res.status(403).json({ error: 'Order agent client is not permitted to use this endpoint' });
+      return false;
+    }
+    return true;
+  }
+
+  function allowedForOrderAgent(req: Request): boolean {
+    const method = req.method;
+    const path = req.path;
+    if (method === 'GET' && path === '/ohpp/status') return true;
+    if (method === 'GET' && (path === '/menu' || path === '/menu/toppings' || /^\/menu\/[^/]+$/.test(path))) return true;
+    if (method === 'POST' && path === '/orders') return true;
+    if (method === 'GET' && /^\/orders\/[^/]+\/status$/.test(path) && !path.startsWith('/orders/ohpp-pizza')) return true;
+    return false;
+  }
+
+  router.use((req, res, next) => {
+    if (agentAllowed(req, res)) next();
+  });
+
   // --- Menu ---
   router.get('/menu', async (_req, res: Response) => {
     const items = await deps.menuStore.getAll();
@@ -135,7 +165,7 @@ export function createApiRoutes(deps: RoutesDeps): Router {
   router.post('/orders/:id/cancel', async (req, res: Response) => {
     const result = await deps.orderService.cancel(req.params.id, getUserId(req));
     if (!result.success) {
-      res.status(400).json({ error: result.error });
+      res.status(result.conflict ? 409 : 400).json({ error: result.error });
       return;
     }
     res.json(result.order);

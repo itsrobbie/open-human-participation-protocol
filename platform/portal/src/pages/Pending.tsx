@@ -6,6 +6,7 @@ import { ErrorState } from '../components/ErrorState'
 import { PendingSkeleton } from '../components/Skeleton'
 import { formatRelativeTime, formatDateTime } from '../utils/time'
 import { EmptyState } from '../components/EmptyState'
+import { client } from '../api/client'
 
 // --- Types matching the enriched API response ---
 
@@ -32,6 +33,10 @@ interface PendingRequest {
   keyboard: string | null
   expiresAt: string | null
   createdAt: string
+  /** Set on the owner's copy once the request has been assigned to a delegate. */
+  delegatedTo?: string | null
+  /** True on the delegate's copy when the owner assigned this request to the signed-in user. */
+  delegatedToMe?: boolean | null
 }
 
 interface ResolvePayload {
@@ -75,6 +80,30 @@ async function resolveRequest(payload: ResolvePayload): Promise<void> {
   if (!res.ok) {
     const errorBody = await res.text()
     throw new Error(errorBody || 'Failed to resolve')
+  }
+}
+
+/**
+ * The signed-in user's own Resolver user ID, from POST /api/users/me
+ * (CreateOrGetProfile returns the User record, whose `id` is the Resolver user UUID).
+ * Owners share this ID so someone can assign a request to them.
+ */
+async function getMyResolverUserId(): Promise<string> {
+  const { data, error } = await client.POST('/api/users/me')
+  if (error) throw new Error('Failed to fetch your Resolver user ID')
+  const id = (data as { id?: unknown } | undefined)?.id
+  if (typeof id !== 'string' || !id) throw new Error('Resolver user ID missing from profile response')
+  return id
+}
+
+async function delegateRequest(requestId: string, delegateUserId: string): Promise<void> {
+  const { error, response } = await client.POST('/api/web-approvals/{requestId}/delegate', {
+    params: { path: { requestId } },
+    body: { delegateUserId },
+  })
+  if (error || !response.ok) {
+    const detail = (error as { error?: unknown } | undefined)?.error
+    throw new Error(typeof detail === 'string' && detail ? detail : `Assignment failed (${response.status})`)
   }
 }
 
@@ -122,6 +151,27 @@ export function Pending() {
     },
   })
 
+  const delegateMutation = useMutation({
+    mutationFn: ({ requestId, delegateUserId }: { requestId: string; delegateUserId: string }) =>
+      delegateRequest(requestId, delegateUserId),
+    onSuccess: () => {
+      // The pending list now carries delegatedTo; refetch so the owner's card
+      // switches to the assigned state and the answer controls disappear.
+      queryClient.invalidateQueries({ queryKey: ['web-approvals-pending'] })
+      toast('Request assigned to your delegate.', 'success')
+    },
+    onError: (error) => {
+      toast(error instanceof Error && error.message ? error.message : 'Could not assign this delegate.', 'error')
+    },
+  })
+
+  const { data: myUserId } = useQuery({
+    queryKey: ['resolver-user-id'],
+    queryFn: getMyResolverUserId,
+    enabled: status?.enabled === true,
+    retry: false,
+  })
+
   if (statusLoading) return <PendingSkeleton />
   if (statusError) return <ErrorState message="Failed to load approval status." onRetry={() => refetchStatus()} />
 
@@ -150,6 +200,10 @@ export function Pending() {
         Respond to participation requests directly in the browser.
       </p>
 
+      {myUserId && (
+        <OwnResolverId userId={myUserId} />
+      )}
+
       {pendingLoading && <PendingSkeleton />}
 
       {pending?.length === 0 && (
@@ -169,6 +223,16 @@ export function Pending() {
             request={req}
             onResolve={(payload) => resolveMutation.mutate(payload)}
             isResolving={resolveMutation.isPending}
+            myUserId={myUserId}
+            onDelegate={({ delegateUserId }) =>
+              delegateMutation.mutate({ requestId: req.id, delegateUserId })
+            }
+            isDelegating={delegateMutation.isPending && delegateMutation.variables?.requestId === req.id}
+            delegateError={
+              delegateMutation.isError && delegateMutation.variables?.requestId === req.id
+                ? 'Could not assign this delegate. Check the Resolver user ID and try again.'
+                : null
+            }
           />
         ))}
       </div>
@@ -182,11 +246,25 @@ function RequestCard({
   request,
   onResolve,
   isResolving,
+  myUserId,
+  onDelegate,
+  isDelegating,
+  delegateError,
 }: {
   request: PendingRequest
   onResolve: (payload: ResolvePayload) => void
   isResolving: boolean
+  myUserId?: string
+  onDelegate: (input: { delegateUserId: string }) => void
+  isDelegating: boolean
+  delegateError: string | null
 }) {
+  const isSingleSelect = request.type.toLowerCase() === 'select'
+  const isDelegatedToMe = request.delegatedToMe === true
+  const assignedTo = isDelegatedToMe ? null : request.delegatedTo
+  // Owner may assign only while the request is still theirs to answer and no
+  // delegate is set. Incoming (delegatedToMe) requests never offer chaining.
+  const canAssignDelegate = isSingleSelect && !assignedTo && !isDelegatedToMe
   return (
     <div
       data-testid={`ohpp.pending.card.${request.id}`}
@@ -221,20 +299,279 @@ function RequestCard({
         </p>
       )}
 
+      {isDelegatedToMe && (
+        <p
+          className="text-xs font-medium text-violet-800 dark:text-violet-200 bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-700 rounded-md px-3 py-2 mb-3"
+          data-testid={`ohpp.pending.delegated-to-me.${request.id}`}
+        >
+          Delegated to you by the request owner. Answering submits your decision for this
+          request; you cannot delegate it further.
+        </p>
+      )}
+
+      {assignedTo && (
+        <p
+          className="text-xs font-medium text-violet-800 dark:text-violet-200 bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-700 rounded-md px-3 py-2 mb-3"
+          data-testid={`ohpp.pending.assigned.${request.id}`}
+          role="status"
+        >
+          Assigned to delegate{' '}
+          <span className="font-mono break-all">{assignedTo}</span>. Waiting for their
+          answer — you can no longer answer this request.
+        </p>
+      )}
+
       {request.expiresAt && (
         <p className="text-xs text-orange-700 dark:text-orange-400 mb-3">
           Expires: {formatDateTime(request.expiresAt)}
         </p>
       )}
 
-      {/* Type-specific response UI */}
-      <div className="pt-3 border-t border-gray-100 dark:border-slate-700">
-        <ResponseInput
+      {/* Type-specific response UI. Once assigned, the owner no longer answers. */}
+      {assignedTo ? (
+        <p className="pt-3 border-t border-gray-100 dark:border-slate-700 text-sm text-gray-600 dark:text-slate-300">
+          This request is with your delegate{request.expiresAt ? ' until it expires' : ''}. It
+          will leave this list once they answer.
+        </p>
+      ) : (
+        <div className="pt-3 border-t border-gray-100 dark:border-slate-700">
+          <ResponseInput
+            request={request}
+            onResolve={onResolve}
+            isResolving={isResolving}
+          />
+        </div>
+      )}
+
+      {canAssignDelegate && (
+        <DelegateAssignmentForm
           request={request}
-          onResolve={onResolve}
-          isResolving={isResolving}
+          myUserId={myUserId}
+          onDelegate={onDelegate}
+          isDelegating={isDelegating}
+          delegateError={delegateError}
         />
+      )}
+    </div>
+  )
+}
+
+// --- Own Resolver user ID (shareable so others can assign requests to you) ---
+
+function OwnResolverId({ userId }: { userId: string }) {
+  const { toast } = useToast()
+  const [copied, setCopied] = useState(false)
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(userId)
+      setCopied(true)
+      toast('Your Resolver user ID copied.', 'success')
+    } catch {
+      toast('Could not copy automatically — select the ID to copy it manually.', 'error')
+    }
+  }
+
+  return (
+    <div
+      className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-4 mb-6"
+      data-testid="ohpp.pending.own-id"
+    >
+      <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Your Resolver user ID</p>
+      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 mb-3">
+        Share this ID with someone who owns a single-select request so they can assign it to you
+        to answer. Sharing it only lets them delegate one of their requests to you — it does not
+        sign you in or share your other requests.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className="font-mono text-sm break-all text-slate-800 dark:text-slate-100"
+          data-testid="ohpp.pending.own-id.value"
+        >
+          {userId}
+        </span>
+        <button
+          type="button"
+          data-testid="ohpp.pending.own-id.copy"
+          onClick={() => void copy()}
+          className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
+        >
+          {copied ? 'Copied' : 'Copy my Resolver user ID'}
+        </button>
       </div>
+    </div>
+  )
+}
+
+// --- Delegate assignment (owner of a pending single-select request) ---
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function DelegateAssignmentForm({
+  request,
+  myUserId,
+  onDelegate,
+  isDelegating,
+  delegateError,
+}: {
+  request: PendingRequest
+  myUserId?: string
+  onDelegate: (input: { delegateUserId: string }) => void
+  isDelegating: boolean
+  delegateError: string | null
+}) {
+  const [open, setOpen] = useState(false)
+  const [delegateId, setDelegateId] = useState('')
+  const [stage, setStage] = useState<'idle' | 'review'>('idle')
+  const [validationError, setValidationError] = useState<string | null>(null)
+
+  const inputId = `delegate-user-id-${request.id}`
+
+  const review = () => {
+    const candidate = delegateId.trim()
+    if (!UUID_PATTERN.test(candidate)) {
+      setValidationError(
+        "Enter a valid Resolver user ID (a UUID, e.g. 22222222-2222-2222-2222-222222222222).",
+      )
+      setStage('idle')
+      return
+    }
+    if (myUserId && candidate.toLowerCase() === myUserId.toLowerCase()) {
+      setValidationError('You cannot assign this request to yourself. Enter another Resolver user ID.')
+      setStage('idle')
+      return
+    }
+    setValidationError(null)
+    setStage('review')
+  }
+
+  const confirm = () => {
+    onDelegate({ delegateUserId: delegateId.trim() })
+  }
+
+  if (!open) {
+    return (
+      <div className="pt-3 mt-3 border-t border-gray-100 dark:border-slate-700">
+        <button
+          type="button"
+          data-testid={`ohpp.pending.delegate.open.${request.id}`}
+          onClick={() => setOpen(true)}
+          className="px-4 py-2 rounded-md text-sm font-medium bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+        >
+          Assign to a delegate instead
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="pt-3 mt-3 border-t border-gray-100 dark:border-slate-700">
+      <p className="text-sm font-medium text-gray-800 dark:text-slate-100 mb-1">
+        Assign this request to a delegate
+      </p>
+      <p className="text-xs text-gray-600 dark:text-slate-400 mb-3">
+        The delegate will see this request — its summary, description, rationale, expiry and
+        options — and can submit one answer for it. Once assigned, you can no longer answer it
+        yourself. The delegate must be an existing user of this Resolver, and they answer in the
+        browser under the usual web-approval limits.
+      </p>
+
+      <label htmlFor={inputId} className="block text-sm text-gray-700 dark:text-slate-300 mb-1">
+        Delegate's Resolver user ID
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <input
+          id={inputId}
+          data-testid={`ohpp.pending.delegate.input.${request.id}`}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          value={delegateId}
+          onChange={(e) => {
+            setDelegateId(e.target.value)
+            setValidationError(null)
+          }}
+          placeholder="22222222-2222-2222-2222-222222222222"
+          aria-invalid={validationError ? true : undefined}
+          aria-describedby={validationError ? `${inputId}-error` : undefined}
+          className="flex-1 min-w-52 border border-gray-300 dark:border-slate-600 rounded-md px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-800 dark:text-slate-100"
+        />
+        <button
+          type="button"
+          data-testid={`ohpp.pending.delegate.review.${request.id}`}
+          onClick={review}
+          disabled={isDelegating}
+          className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+        >
+          Review assignment
+        </button>
+        <button
+          type="button"
+          data-testid={`ohpp.pending.delegate.cancel.${request.id}`}
+          onClick={() => {
+            setOpen(false)
+            setStage('idle')
+            setValidationError(null)
+          }}
+          disabled={isDelegating}
+          className="px-4 py-2 rounded-md text-sm font-medium text-gray-700 dark:text-slate-300 bg-gray-100 dark:bg-slate-700 rounded-md hover:bg-gray-200 dark:hover:bg-slate-600 disabled:opacity-50 transition-colors"
+        >
+          Cancel
+        </button>
+      </div>
+
+      {validationError && (
+        <p
+          id={`${inputId}-error`}
+          role="alert"
+          className="text-sm text-red-700 dark:text-red-300 mt-2"
+          data-testid={`ohpp.pending.delegate.validation-error.${request.id}`}
+        >
+          {validationError}
+        </p>
+      )}
+
+      {stage === 'review' && (
+        <div
+          className="mt-4 border border-indigo-200 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-900/20 rounded-md p-4"
+          data-testid={`ohpp.pending.delegate.confirm-panel.${request.id}`}
+        >
+          <p className="text-sm text-indigo-900 dark:text-indigo-100">
+            Assign this request to Resolver user{' '}
+            <span className="font-mono break-all">{delegateId.trim()}</span>?
+          </p>
+          <p className="text-xs text-indigo-800 dark:text-indigo-200 mt-2">
+            They will see this request and can submit one answer for it. You will stay assigned
+            until they answer or the request expires, and you will no longer be able to answer
+            it yourself. This cannot be chained to another delegate.
+          </p>
+          {delegateError && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300 mt-2">
+              {delegateError}
+            </p>
+          )}
+          <div className="flex gap-2 mt-4">
+            <button
+              type="button"
+              data-testid={`ohpp.pending.delegate.confirm.${request.id}`}
+              onClick={confirm}
+              disabled={isDelegating}
+              className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+            >
+              {isDelegating ? 'Assigning…' : 'Confirm assignment'}
+            </button>
+            <button
+              type="button"
+              data-testid={`ohpp.pending.delegate.back.${request.id}`}
+              onClick={() => setStage('idle')}
+              disabled={isDelegating}
+              className="px-4 py-2 rounded-md text-sm font-medium text-gray-700 dark:text-slate-300 bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 disabled:opacity-50 transition-colors"
+            >
+              Back
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

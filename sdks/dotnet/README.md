@@ -9,7 +9,7 @@ Use these .NET 8 projects from the checkout. Start with the [Requester guide](..
 | [OHPP.Sdk.Server](src/OHPP.Sdk.Server/) | Resolver endpoints |
 | [OHPP.Protocol.StrictCrypto](src/OHPP.Protocol.StrictCrypto/) | Separate cryptography for the opt-in strict implementation |
 
-For a direct response that requires device proof, use `VerifyDirectDeviceAttestationAsync` with the expected request ID. Keep the original request and policy alongside the result.
+For a direct response that requires device proof, use `VerifyDirectDeviceAttestationAsync` with the expected request ID. For a request-bound direct-only policy without a device requirement, use `VerifyDirectAttestationAsync` with the expected request ID: it accepts a verified signed `direct` result, rejects automated, delegated, mismatched or blank-ID results, and still verifies any supplied device proof. Keep the original request and policy alongside the result.
 
 [Upgrade readers before writers](../../docs/04-specification/01-message-schemas.md#upgrade-automated-results). Keep the compatible reader on rollback once new results exist. Older .NET readers cannot parse `auto-approved`.
 

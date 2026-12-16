@@ -124,6 +124,8 @@ ${go('messages.html#resolution-methods', 'Compare response methods')}</div>
   const proof = `<section class="wash"><div class="frame block">
 ${eyebrow('Reference implementation')}<h2>What works <em>today?</em></h2>
 <div class="proof-results">
+<article><h3>When an agent has to wait</h3><p>Run the same order twice. Once you link OHPP, Pizza waits for your reply before the scripted agent can finish. See the decision in your browser.</p>
+${go('start.html#watch-an-agent-wait-for-you', 'Try the order demo')}</article>
 <article><h3>One iPhone, two services</h3><p>One person used the same app for seven steps of a pizza order and a decision about an insurance claim. All eight signed replies verified against the same enrolled key.</p>
 ${go(origin + 'README.md#what-works-today', 'Read the iPhone results')}</article>
 <article><h3>Switch providers or clients</h3><p>A local demo uses two providers and two clients. It swaps one at a time, relinks the account and asks the same single-choice question. Automatic account migration is outside this demo.</p>

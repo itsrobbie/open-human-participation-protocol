@@ -393,3 +393,512 @@ describe('AttestationVerification device proof tampering', () => {
     expect((await generatedVerifier().verifyDeviceAttestation(env, 'req-x', 'http://localhost:5050')).valid).toBe(false);
   });
 });
+
+describe('ResolutionMethod evidence', () => {
+  const client = mockHttpClient();
+  const verifier = new AttestationVerifier(client, new MetadataDiscovery(client, 60_000));
+  const url = 'http://localhost:5050';
+
+  function makeNestedAttestation(): ParticipationAttestation {
+    return {
+      id: 'att-nested',
+      requestId: 'req-1',
+      version: '1.0',
+      decision: { selectedOption: 'confirm', timestamp: '2026-01-01T00:00:00Z' },
+      resolution: { method: 'direct', endpoint: { type: 'browser', id: 'web:delegate-1' } },
+      signature: { algorithm: 'ES256', value: 'nested-inner-sig', keyId: 'web:delegate-1' },
+      issuedAt: '2026-01-01T00:00:00Z',
+    };
+  }
+
+  function makeDelegatedInner(opts: {
+    nested?: (attestation: ParticipationAttestation) => void;
+    outer?: (attestation: ParticipationAttestation) => void;
+  } = {}): ParticipationAttestation {
+    const nested = makeNestedAttestation();
+    opts.nested?.(nested);
+    const inner: ParticipationAttestation = {
+      id: 'att-1',
+      requestId: 'req-1',
+      version: '1.0',
+      decision: { selectedOption: 'confirm', timestamp: '2026-01-01T00:00:00Z' },
+      resolution: {
+        method: 'delegated',
+        endpoint: { type: 'web', id: 'dev-1' },
+        delegatedTo: 'delegate-1',
+        delegatedAttestation: nested,
+        delegatedSignature: {
+          algorithm: 'ES256',
+          value: signPayload(JSON.stringify(nested)),
+          keyId: 'resolver-key-1',
+        },
+      },
+      signature: { algorithm: 'ES256', value: 'inner-sig', keyId: 'device-key-1' },
+      issuedAt: '2026-01-01T00:00:00Z',
+    };
+    opts.outer?.(inner);
+    return inner;
+  }
+
+  function signEnvelope(inner: ParticipationAttestation): AttestationEnvelope {
+    return makeEnvelope(inner, signPayload(JSON.stringify(inner)));
+  }
+
+  it('verifyAttestation_delegatedValidNestedEvidence_returnsValid', async () => {
+    const result = await verifier.verify(signEnvelope(makeDelegatedInner()), url);
+    expect(result.valid).toBe(true);
+  });
+
+  it('verifyAttestation_delegatedMissingDelegatedSignature_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      outer: (attestation) => { delete attestation.resolution.delegatedSignature; },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedTamperedDelegatedSignature_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      outer: (attestation) => {
+        attestation.resolution.delegatedSignature = {
+          algorithm: 'ES256',
+          value: signPayload(JSON.stringify(makeInnerAttestation())),
+          keyId: 'resolver-key-1',
+        };
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedSignatureUnknownKey_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      outer: (attestation) => {
+        attestation.resolution.delegatedSignature!.keyId = 'resolver-key-9';
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedMissingDelegatedTo_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      outer: (attestation) => { delete attestation.resolution.delegatedTo; },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedNestedEndpointMismatch_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      nested: (attestation) => {
+        attestation.resolution.endpoint = { type: 'browser', id: 'web:someone-else' };
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedNestedDecisionMismatch_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      nested: (attestation) => {
+        attestation.decision = { selectedOption: 'cancel', timestamp: '2026-01-01T00:00:00Z' };
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedNestedDecisionTimestampSubMillisecondMismatch_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      nested: (attestation) => {
+        attestation.decision = { selectedOption: 'confirm', timestamp: '2026-07-27T11:00:00.1234568Z' };
+      },
+      outer: (attestation) => {
+        attestation.decision = { selectedOption: 'confirm', timestamp: '2026-07-27T11:00:00.1234567Z' };
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedNestedDecisionTimestampEquivalentOffset_returnsValid', async () => {
+    const inner = makeDelegatedInner({
+      nested: (attestation) => {
+        attestation.decision = { selectedOption: 'confirm', timestamp: '2026-07-27T11:00:00.1234567Z' };
+      },
+      outer: (attestation) => {
+        attestation.decision = { selectedOption: 'confirm', timestamp: '2026-07-27T12:00:00.1234567+01:00' };
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(true);
+  });
+
+  it('verifyAttestation_delegatedNestedRequestMismatch_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      nested: (attestation) => { attestation.requestId = 'req-other'; },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedNestedNonDirect_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      nested: (attestation) => {
+        attestation.resolution = {
+          method: 'auto-approved',
+          endpoint: { type: 'browser', id: 'web:delegate-1' },
+          autoApproveRule: 'nested-rule',
+        };
+      },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedWithAutoApproveRule_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      outer: (attestation) => { attestation.resolution.autoApproveRule = 'outer-rule'; },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_autoApprovedMissingRule_returnsInvalid', async () => {
+    const inner: ParticipationAttestation = {
+      ...makeInnerAttestation(),
+      resolution: { method: 'auto-approved', endpoint: { type: 'web', id: 'dev-1' } },
+    };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_autoApprovedBlankRule_returnsInvalid', async () => {
+    const inner: ParticipationAttestation = {
+      ...makeInnerAttestation(),
+      resolution: { method: 'auto-approved', endpoint: { type: 'web', id: 'dev-1' }, autoApproveRule: '  ' },
+    };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_autoApprovedWithDelegatedTo_returnsInvalid', async () => {
+    const inner = makeDelegatedInner();
+    inner.resolution = {
+      method: 'auto-approved',
+      endpoint: { type: 'web', id: 'dev-1' },
+      autoApproveRule: 'test-rule',
+      delegatedTo: 'delegate-1',
+    };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_directWithAutoApproveRule_returnsInvalid', async () => {
+    const inner: ParticipationAttestation = {
+      ...makeInnerAttestation(),
+      resolution: { method: 'direct', endpoint: { type: 'web', id: 'dev-1' }, autoApproveRule: 'test-rule' },
+    };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_directWithDelegationEvidence_returnsInvalid', async () => {
+    const inner = makeDelegatedInner();
+    inner.resolution = {
+      method: 'direct',
+      endpoint: { type: 'web', id: 'dev-1' },
+      delegatedTo: 'delegate-1',
+      delegatedAttestation: makeNestedAttestation(),
+      delegatedSignature: { algorithm: 'ES256', value: 'sig', keyId: 'resolver-key-1' },
+    };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_unknownMethod_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    (inner.resolution as { method: string }).method = 'carrier-pigeon';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_blankEndpointId_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    inner.resolution.endpoint = { type: 'web', id: ' ' };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_missingDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    delete (inner.decision as { timestamp?: string }).timestamp;
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_blankDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = ' ';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_nonStringDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    (inner.decision as { timestamp: unknown }).timestamp = 1767225600000;
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_invalidDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = 'not-a-date';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_impossibleDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = '2026-02-30T00:00:00Z';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_dateOnlyDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = '2026-01-01';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_missingDecision_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    delete (inner as { decision?: ParticipationAttestation['decision'] }).decision;
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_autoApprovedMissingDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    delete (inner.decision as { timestamp?: string }).timestamp;
+    inner.resolution = { method: 'auto-approved', endpoint: { type: 'web', id: 'dev-1' }, autoApproveRule: 'test-rule' };
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_delegatedMissingDecisionTimestamp_returnsInvalid', async () => {
+    const inner = makeDelegatedInner({
+      outer: (attestation) => { delete (attestation.decision as { timestamp?: string }).timestamp; },
+    });
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(false);
+  });
+
+  it('verifyAttestation_dotnetRoundTripDecisionTimestamp_returnsValid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = '2026-12-01T09:30:00.0000000+00:00';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(true);
+  });
+
+  it('verifyAttestation_offsetDecisionTimestamp_returnsValid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = '2026-01-01T09:00:00+09:00';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(true);
+  });
+
+  it('verifyAttestation_fractionalDecisionTimestamp_returnsValid', async () => {
+    const inner = makeInnerAttestation();
+    inner.decision.timestamp = '2026-12-01T09:30:00.123Z';
+    expect((await verifier.verify(signEnvelope(inner), url)).valid).toBe(true);
+  });
+
+  it('verify_requireDirect_autoApproved_returnsInvalid', async () => {
+    const inner: ParticipationAttestation = {
+      ...makeInnerAttestation(),
+      resolution: { method: 'auto-approved', endpoint: { type: 'web', id: 'dev-1' }, autoApproveRule: 'test-rule' },
+    };
+    const result = await verifier.verify(signEnvelope(inner), url, { requireDirect: true });
+    expect(result.valid).toBe(false);
+  });
+
+  it('verify_requireDirect_delegated_returnsInvalid', async () => {
+    const result = await verifier.verify(signEnvelope(makeDelegatedInner()), url, { requireDirect: true });
+    expect(result.valid).toBe(false);
+  });
+
+  it('verify_requireDirect_direct_returnsValid', async () => {
+    const result = await verifier.verify(signEnvelope(makeInnerAttestation()), url, { requireDirect: true });
+    expect(result.valid).toBe(true);
+  });
+
+  it('verify_expectedRequestIdMismatch_returnsInvalid', async () => {
+    const result = await verifier.verify(signEnvelope(makeInnerAttestation()), url, {
+      expectedRequestId: 'req-other',
+    });
+    expect(result.valid).toBe(false);
+  });
+
+  it('verify_expectedRequestIdMatch_returnsValid', async () => {
+    const result = await verifier.verify(signEnvelope(makeInnerAttestation()), url, {
+      expectedRequestId: 'req-1',
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it('verify_expectedRequestIdCompactMatchesHyphenSigned_returnsValid', async () => {
+    const hyphenated = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const inner = makeInnerAttestation();
+    inner.requestId = hyphenated;
+    const result = await verifier.verify(signEnvelope(inner), url, {
+      expectedRequestId: hyphenated.replace(/-/g, ''),
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it('verify_expectedRequestIdUppercaseMatchesLowercaseSigned_returnsValid', async () => {
+    const inner = makeInnerAttestation();
+    inner.requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const result = await verifier.verify(signEnvelope(inner), url, {
+      expectedRequestId: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it('verify_signedCompactMatchesHyphenExpected_returnsValid', async () => {
+    const hyphenated = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const inner = makeInnerAttestation();
+    inner.requestId = hyphenated.replace(/-/g, '');
+    const result = await verifier.verify(signEnvelope(inner), url, {
+      expectedRequestId: hyphenated,
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it('verify_expectedRequestIdOpaqueCaseMismatch_returnsInvalid', async () => {
+    const result = await verifier.verify(signEnvelope(makeInnerAttestation()), url, {
+      expectedRequestId: 'REQ-1',
+    });
+    expect(result.valid).toBe(false);
+  });
+
+  it('verify_expectedRequestIdDifferentUuidCompact_returnsInvalid', async () => {
+    const inner = makeInnerAttestation();
+    inner.requestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const result = await verifier.verify(signEnvelope(inner), url, {
+      expectedRequestId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'.replace(/-/g, ''),
+    });
+    expect(result.valid).toBe(false);
+  });
+
+  it('verify_delegatedNestedCompactRequestIdMatchesOuter_returnsValid', async () => {
+    const hyphenated = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const inner = makeDelegatedInner({
+      nested: (attestation) => { attestation.requestId = hyphenated.replace(/-/g, ''); },
+      outer: (attestation) => { attestation.requestId = hyphenated; },
+    });
+    const result = await verifier.verify(signEnvelope(inner), url);
+    expect(result.valid).toBe(true);
+  });
+});
+
+describe('AttestationVerification device proof method binding', () => {
+  const { publicKey: rPub, privateKey: rPriv } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const { publicKey: dPub, privateKey: dPriv } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const rJwk = rPub.export({ format: 'jwk' });
+  const dJwk = dPub.export({ format: 'jwk' });
+  function signBytes(priv: ReturnType<typeof generateKeyPairSync>['privateKey'], bytes: Buffer): Buffer {
+    const signer = createSign('SHA256');
+    signer.update(bytes);
+    return signer.sign({ key: priv, dsaEncoding: 'ieee-p1363' });
+  }
+  function makeDeviceEnvelopeForMethod(
+    method: string,
+    resolutionExtra: Record<string, unknown> = {},
+    requestIds: { payload?: string; inner?: string } = {},
+  ): AttestationEnvelope {
+    const payloadRequestId = requestIds.payload ?? 'req-x';
+    const innerRequestId = requestIds.inner ?? payloadRequestId;
+    const devicePayload = {
+      id: 'att-x',
+      requestId: payloadRequestId,
+      version: '1.0',
+      decision: { selectedOptions: ['a'], timestamp: '2026-01-01T00:00:00Z' },
+      resolution: { method, endpoint: { type: 'device', id: 'dev-x' }, ...resolutionExtra },
+      issuedAt: '2026-01-01T00:00:00Z',
+    };
+    const payloadBytes = Buffer.from(JSON.stringify(devicePayload), 'utf-8');
+    const devSig = signBytes(dPriv, payloadBytes);
+    const legacyInner = {
+      id: 'att-x',
+      requestId: innerRequestId,
+      version: '1.0',
+      decision: { selectedOptions: ['a'], timestamp: '2026-01-01T00:00:00Z' },
+      resolution: devicePayload.resolution,
+      signature: { algorithm: 'ES256', value: base64urlEncode(devSig), keyId: 'dev-x' },
+      issuedAt: '2026-01-01T00:00:00Z',
+    } as unknown as ParticipationAttestation;
+    const signedInnerObj = {
+      payload: base64urlEncode(payloadBytes),
+      signature: { algorithm: 'ES256', keyId: 'dev-x', value: base64urlEncode(devSig) },
+      publicKeyJwk: { kid: 'dev-x', kty: 'EC', crv: 'P-256', use: 'sig', alg: 'ES256', x: dJwk.x, y: dJwk.y },
+    };
+    const signedInnerBytes = Buffer.from(JSON.stringify(signedInnerObj), 'utf-8');
+    return {
+      innerAttestation: legacyInner,
+      outerSignature: {
+        algorithm: 'ES256',
+        keyId: 'resolver-key-1',
+        value: base64urlEncode(signBytes(rPriv, Buffer.from(JSON.stringify(legacyInner), 'utf-8'))),
+      },
+      issuedAt: '2026-01-01T00:00:00Z',
+      deviceAttestation: {
+        signedInner: base64urlEncode(signedInnerBytes),
+        outerSignature: {
+          algorithm: 'ES256',
+          keyId: 'resolver-key-1',
+          value: base64urlEncode(signBytes(rPriv, signedInnerBytes)),
+        },
+      },
+    };
+  }
+  function generatedVerifier(): AttestationVerifier {
+    const httpClient = mockHttpClient(
+      JSON.stringify({ keys: [{ kty: 'EC', kid: 'resolver-key-1', crv: 'P-256', x: rJwk.x, y: rJwk.y }] }),
+    );
+    return new AttestationVerifier(httpClient, new MetadataDiscovery(httpClient, 60_000));
+  }
+
+  it('verifyDeviceAttestation_directValidProof_returnsValid', async () => {
+    const envelope = makeDeviceEnvelopeForMethod('direct');
+    expect((await generatedVerifier().verifyDeviceAttestation(envelope, 'req-x', 'http://localhost:5050')).valid).toBe(true);
+  });
+
+  it('verifyDeviceAttestation_equivalentUuidSpelling_returnsValid', async () => {
+    const hyphenated = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const envelope = makeDeviceEnvelopeForMethod('direct', {}, { payload: hyphenated, inner: hyphenated });
+    const expected = hyphenated.replace(/-/g, '').toUpperCase();
+    expect((await generatedVerifier().verifyDeviceAttestation(envelope, expected, 'http://localhost:5050')).valid).toBe(true);
+  });
+
+  it('verifyDeviceAttestation_devicePayloadCompactInnerHyphen_returnsValid', async () => {
+    const hyphenated = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const envelope = makeDeviceEnvelopeForMethod('direct', {}, {
+      payload: hyphenated.replace(/-/g, ''),
+      inner: hyphenated,
+    });
+    expect((await generatedVerifier().verifyDeviceAttestation(envelope, hyphenated, 'http://localhost:5050')).valid).toBe(true);
+  });
+
+  it('verifyDeviceAttestation_autoApprovedValidProof_returnsInvalid', async () => {
+    const envelope = makeDeviceEnvelopeForMethod('auto-approved', { autoApproveRule: 'rule-1' });
+    expect((await generatedVerifier().verifyDeviceAttestation(envelope, 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+
+  it('verify_autoApprovedWithDeviceProof_returnsInvalid', async () => {
+    const envelope = makeDeviceEnvelopeForMethod('auto-approved', { autoApproveRule: 'rule-1' });
+    expect((await generatedVerifier().verify(envelope, 'http://localhost:5050')).valid).toBe(false);
+  });
+
+  it('verifyDeviceAttestation_ruleFieldMismatch_returnsInvalid', async () => {
+    // Device-signed payload omits the rule the Resolver-signed inner claims.
+    const envelope = makeDeviceEnvelopeForMethod('direct');
+    const payload = JSON.parse(
+      Buffer.from(envelope.deviceAttestation!.signedInner, 'base64url').toString('utf-8'),
+    ) as { payload: string };
+    const devicePayload = JSON.parse(Buffer.from(payload.payload, 'base64url').toString('utf-8')) as Record<string, unknown>;
+    (devicePayload.resolution as Record<string, unknown>).autoApproveRule = 'sneaked-rule';
+    const payloadBytes = Buffer.from(JSON.stringify(devicePayload), 'utf-8');
+    const devSig = signBytes(dPriv, payloadBytes);
+    const signedInnerObj = {
+      payload: base64urlEncode(payloadBytes),
+      signature: { algorithm: 'ES256', keyId: 'dev-x', value: base64urlEncode(devSig) },
+      publicKeyJwk: { kid: 'dev-x', kty: 'EC', crv: 'P-256', use: 'sig', alg: 'ES256', x: dJwk.x, y: dJwk.y },
+    };
+    const signedInnerBytes = Buffer.from(JSON.stringify(signedInnerObj), 'utf-8');
+    envelope.deviceAttestation = {
+      signedInner: base64urlEncode(signedInnerBytes),
+      outerSignature: {
+        algorithm: 'ES256',
+        keyId: 'resolver-key-1',
+        value: base64urlEncode(signBytes(rPriv, signedInnerBytes)),
+      },
+    };
+    // Inner signature linkage now also differs; either binding must reject.
+    expect((await generatedVerifier().verifyDeviceAttestation(envelope, 'req-x', 'http://localhost:5050')).valid).toBe(false);
+  });
+});

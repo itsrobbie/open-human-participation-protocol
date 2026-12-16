@@ -62,4 +62,51 @@ public sealed class ResolutionMethodSerialisationTests
 
         act.Should().Throw<System.Text.Json.JsonException>();
     }
+
+    [Fact]
+    public void DelegatedSignature_SerialisesLastAndRoundTrips()
+    {
+        var resolution = new ResolutionInfo
+        {
+            Method = ResolutionMethod.Delegated,
+            Endpoint = new EndpointInfo { Type = "browser", Id = "web:owner-1" },
+            DelegatedTo = "delegate-1",
+            DelegatedSignature = new SignatureInfo
+            {
+                Algorithm = SignatureAlgorithm.ES256,
+                Value = "delegated-sig",
+                KeyId = "resolver-key"
+            }
+        };
+
+        var json = OhppJsonSerialiser.SerialiseCanonical(resolution);
+
+        var delegatedIndex = json.IndexOf("\"delegatedSignature\"", StringComparison.Ordinal);
+        var innerSignatureIndex = json.IndexOf("\"signature\"", StringComparison.Ordinal);
+        delegatedIndex.Should().BeGreaterThan(json.IndexOf("\"method\"", StringComparison.Ordinal));
+        // delegatedSignature is the last resolution property: it appears
+        // after every sibling field and closes the resolution object.
+        json.TrimEnd().Should().EndWith("\"keyId\":\"resolver-key\"}}");
+        delegatedIndex.Should().BeGreaterThan(innerSignatureIndex >= 0 ? innerSignatureIndex : 0);
+
+        var roundTripped = OhppJsonSerialiser.Deserialise<ResolutionInfo>(json);
+        roundTripped!.DelegatedSignature.Should().NotBeNull();
+        roundTripped.DelegatedSignature!.Value.Should().Be("delegated-sig");
+        roundTripped.DelegatedSignature.Algorithm.Should().Be(SignatureAlgorithm.ES256);
+    }
+
+    [Fact]
+    public void DelegatedSignature_OmittedWhenNull_PreservesHistoricalBytes()
+    {
+        var withNull = new ResolutionInfo
+        {
+            Method = ResolutionMethod.Direct,
+            Endpoint = new EndpointInfo { Type = "device", Id = "dev-1" }
+        };
+
+        OhppJsonSerialiser.Serialise(withNull)
+            .Should().NotContain("delegatedSignature");
+        OhppJsonSerialiser.SerialiseCanonical(withNull)
+            .Should().NotContain("delegatedSignature");
+    }
 }

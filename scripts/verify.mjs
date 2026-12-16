@@ -29,6 +29,8 @@ const sharedTestInputs = new Map([
 
 // First matching owner. Keep shared fixture consumers ahead of local rules.
 const owners = [
+  ['demo/agent/tests/', ['test-contracts']],
+  ['demo/agent/', web],
   ['demo/interop/alternate/', ['test-contracts']],
   ['tests/contracts/', ['test-contracts']],
   ['tests/e2e/', ['test']],

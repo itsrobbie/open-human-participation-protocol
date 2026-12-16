@@ -115,3 +115,117 @@ public class CounterSigningServiceTests
         CreatedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
     };
 }
+// --- Legacy direct admission (CounterSignAsync) ---
+// Stage 1: written before the provider-only methods existed. These pin the
+// legacy boundary: only genuine direct (or absent-method / Portal
+// "WebApproval") client payloads may be counter-signed by this entry point.
+
+public sealed class CounterSigningLegacyTests
+{
+    private readonly IKeyStore _keyStore = Substitute.For<IKeyStore>();
+    private readonly ISigner _signer = Substitute.For<ISigner>();
+    private readonly IKeyEncryptor _keyEncryptor = Substitute.For<IKeyEncryptor>();
+    private readonly IClock _clock = Substitute.For<IClock>();
+    private readonly CounterSigningService _sut;
+
+    private static readonly DateTimeOffset Now = new(2026, 7, 27, 12, 0, 0, TimeSpan.Zero);
+    private static readonly SigningKey ActiveKey = new()
+    {
+        KeyId = "resolver-key-1",
+        Algorithm = "ES256",
+        PublicKeyPem = "public-pem",
+        PrivateKeyPem = "encrypted-private",
+        IsActive = true,
+        CreatedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+    };
+
+    public CounterSigningLegacyTests()
+    {
+        _clock.UtcNow.Returns(Now);
+        _keyStore.GetActiveKeyAsync(Arg.Any<CancellationToken>()).Returns(ActiveKey);
+        _keyEncryptor.Decrypt("encrypted-private").Returns("decrypted-private");
+        _signer.Sign(Arg.Any<string>(), "decrypted-private").Returns("resolver-sig");
+        _sut = new CounterSigningService(_keyStore, _signer, _keyEncryptor, _clock);
+    }
+
+    [Fact]
+    public async Task Legacy_DirectMethod_SignsAsDirect()
+    {
+        var result = await _sut.CounterSignAsync(
+            """{"requestId":"r1","decision":"approve","method":"Direct"}""", "dev-sig", "dev-1");
+
+        result.IsSuccess.Should().BeTrue();
+        var envelope = OhppJsonSerialiser.Deserialise<AttestationEnvelope>(result.Value!)!;
+        envelope.InnerAttestation.Resolution.Method.Should().Be(OHPP.Protocol.ResolutionMethod.Direct);
+        envelope.InnerAttestation.Resolution.AutoApproveRule.Should().BeNull();
+        envelope.InnerAttestation.Resolution.DelegatedTo.Should().BeNull();
+        envelope.InnerAttestation.Resolution.DelegatedAttestation.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Legacy_AbsentMethod_SignsAsDirect()
+    {
+        var result = await _sut.CounterSignAsync(
+            """{"requestId":"r1","decision":"approve"}""", "dev-sig", "dev-1");
+
+        result.IsSuccess.Should().BeTrue();
+        var envelope = OhppJsonSerialiser.Deserialise<AttestationEnvelope>(result.Value!)!;
+        envelope.InnerAttestation.Resolution.Method.Should().Be(OHPP.Protocol.ResolutionMethod.Direct);
+    }
+
+    [Fact]
+    public async Task Legacy_WebApprovalMethod_SignsAsDirectBrowser()
+    {
+        var result = await _sut.CounterSignAsync(
+            """{"requestId":"r1","decision":"approve","method":"WebApproval"}""",
+            "identity-provider-authenticated", "web:user-1");
+
+        result.IsSuccess.Should().BeTrue();
+        var envelope = OhppJsonSerialiser.Deserialise<AttestationEnvelope>(result.Value!)!;
+        envelope.InnerAttestation.Resolution.Method.Should().Be(OHPP.Protocol.ResolutionMethod.Direct);
+        envelope.InnerAttestation.Resolution.Endpoint.Type.Should().Be("browser");
+        envelope.InnerAttestation.Resolution.Endpoint.Id.Should().Be("web:user-1");
+    }
+
+    [Theory]
+    [InlineData("AutoApproved")]
+    [InlineData("auto-approved")]
+    [InlineData("autoApproved")]
+    [InlineData("Delegated")]
+    [InlineData("delegated")]
+    [InlineData("direct")]
+    [InlineData("bogus")]
+    public async Task Legacy_ClientNonDirectOrUnknownMethod_IsRejected(string method)
+    {
+        var json = $$"""{"requestId":"r1","decision":"approve","method":"{{method}}","delegatedTo":"delegate-1"}""";
+        var result = await _sut.CounterSignAsync(json, "dev-sig", "dev-1");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("VALIDATION_ERROR");
+    }
+
+    [Theory]
+    [InlineData("""{"requestId":"r1","decision":"approve","method":"Direct","autoApproveRule":"client-rule"}""")]
+    [InlineData("""{"requestId":"r1","decision":"approve","method":"Direct","delegatedTo":"delegate-1"}""")]
+    [InlineData("""{"requestId":"r1","decision":"approve","method":"Direct","delegatedAttestation":{"id":"x"}}""")]
+    [InlineData("""{"requestId":"r1","decision":"approve","method":"Direct","delegatedSignature":{"algorithm":"ES256","value":"x","keyId":"k"}}""")]
+    [InlineData("""{"requestId":"r1","decision":"approve","delegatedTo":"delegate-1"}""")]
+    [InlineData("""{"requestId":"r1","decision":"approve","method":"WebApproval","delegatedTo":"delegate-1"}""")]
+    public async Task Legacy_DirectWithStrayRuleOrDelegationData_IsRejected(string json)
+    {
+        var result = await _sut.CounterSignAsync(json, "dev-sig", "dev-1");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("VALIDATION_ERROR");
+    }
+
+    [Fact]
+    public async Task Legacy_BlankOrMissingDeviceKeyId_ForDirect_IsRejected()
+    {
+        var result = await _sut.CounterSignAsync(
+            """{"requestId":"r1","decision":"approve","method":"Direct"}""", "dev-sig", "  ");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("VALIDATION_ERROR");
+    }
+}

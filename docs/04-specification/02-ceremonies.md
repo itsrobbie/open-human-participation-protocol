@@ -1,6 +1,6 @@
 # Ceremonies
 
-OHPP defines four ceremonies. Two are core (Registration, Participation), one enables verification after the fact, and one enables cross-provider delegation.
+OHPP defines four ceremonies. Two are core (Registration, Participation), one enables verification after the fact, and one describes cross-provider delegation as future work.
 
 ---
 
@@ -68,7 +68,7 @@ Requester                     Client App                    Resolver
 
 ## Participation
 
-The Resolver signs a record of the answer and how it was obtained. What this establishes about human participation depends on the evidence the Requester verifies. A delegated or automated answer can also carry a valid signature.
+The Resolver signs a record of the answer and how it was obtained. What this establishes about human participation depends on the evidence the Requester verifies. A delegated or automated answer can also carry a valid signature. How a rule or delegate is authorised is provider setup outside this exchange; the generic exchange carries only the signed result and its method evidence.
 
 ### Sequence
 
@@ -118,7 +118,7 @@ The reference Resolver uses its stored acceptance time as the lower bound for de
 
 **Step 7** - The Resolver countersigns and stores the existing envelope (`innerAttestation`, `outerSignature`, `issuedAt`). For a new direct device answer the inner attestation carries the same `id`, `requestId`, `version`, `decision`, `method`/`endpoint`, and `issuedAt`, plus the device signature block. When embedded proof is supplied, the Resolver also stores the optional sibling `deviceAttestation`, in which it signs the device public-key snapshot taken from authenticated enrollment. The Requester then reads the envelope via status polling (Step 8); any resolution notification is only a prompt to poll.
 
-**Step 8** - Requester polls status (below), fetches the Resolver's JWKS (from `endpoints.keys`), verifies `outerSignature` over `innerAttestation`, checks `innerAttestation.requestId` matches the submitted canonical id, and reads the typed answer from the verified inner attestation. The status projection fields beside the envelope are unsigned. When the operation requires device proof, it additionally verifies `deviceAttestation` per [Message schemas](01-message-schemas.md#deviceattestation-optional-embedded-device-verification) and rejects the answer if that proof is missing or invalid. Only then does it apply its own business checks and act.
+**Step 8** - Requester polls status (below), fetches the Resolver's JWKS (from `endpoints.keys`), verifies `outerSignature` over `innerAttestation`, checks the signed method shape and any delegated signature for that method (see [Resolution methods](01-message-schemas.md#resolution-methods)), checks `innerAttestation.requestId` matches the submitted canonical id, and reads the typed answer from the verified inner attestation. The status projection fields beside the envelope are unsigned. Unknown, inconsistent, unauthenticated or incomplete method evidence must not drive action. A direct-only policy accepts only a verified direct result bound to the expected request. When the operation requires device proof, it additionally verifies `deviceAttestation` per [Message schemas](01-message-schemas.md#deviceattestation-optional-embedded-device-verification) and rejects the answer if that proof is missing or invalid; direct-device evidence is a separate check from the verified direct method. Only then does it apply its own business checks and act.
 
 ### Polling and status
 
@@ -210,13 +210,13 @@ Verifier                          Resolver (JWKS endpoint only)
 
 ### What "valid" means
 
-A valid outer (Resolver) signature proves the Resolver signed that inner attestation, and it has not been tampered with since. When `deviceAttestation` is present and also verifies, it additionally proves the enrolled device key signed those exact response bytes and the Resolver endorsed the enclosed device public key. See [Attestation envelope](01-message-schemas.md#attestation-envelope) for the full check sequence and the public example in [device-attestation.json](examples/device-attestation.json).
+A valid outer (Resolver) signature proves the Resolver signed that inner attestation, and it has not been tampered with since. For a delegated result, a verified `delegatedSignature` additionally proves that the same Resolver signed the nested delegate attestation for this request. When `deviceAttestation` is present and also verifies, it additionally proves the enrolled device key signed those exact response bytes and the Resolver endorsed the enclosed device public key. See [Attestation envelope](01-message-schemas.md#attestation-envelope) for the full check sequence and the public example in [device-attestation.json](examples/device-attestation.json).
 
 Neither result proves the identity of the human (identity verification is the provider's responsibility; `userId` is an opaque identifier on that Resolver), that the human carefully considered their decision, protected on-screen presentation, or physical presence. Resolver-to-client transport is provider-specific; changing the requester does not change the client, and changing the provider may change that transport.
 
 ### What the current .NET checks establish
 
-The .NET Requester SDK's `VerifyAttestationAsync` checks the outer ES256 signature against a published Resolver key and verifies embedded device evidence when supplied. It can pass when that evidence is absent. For direct device evidence, use `VerifyDirectDeviceAttestationAsync` with the expected request ID. Check the original request and policy before acting.
+The .NET Requester SDK's `VerifyAttestationAsync` checks the outer ES256 signature against a published Resolver key, validates the signed method shape, verifies a delegated signature against that same key when the method is `delegated`, and verifies embedded device evidence when supplied. It can pass when that device evidence is absent, and it does not itself bind an expected request ID or enforce a direct-only policy; check the original request and policy before acting. Use `VerifyDirectAttestationAsync` to require a verified direct reply bound to the expected request ID, including an eligible browser reply. For direct device evidence, use `VerifyDirectDeviceAttestationAsync` with the expected request ID: it requires a direct result with valid device proof and binds the expected request ID on every path. The Node.js verifier and status client expose the direct-only choice explicitly (`requireDirect`); that choice checks the verified Resolver-signed method, not device evidence, and the status client also binds the polled request ID.
 
 The baseline status answer fields (`selectedOption`, `selectedOptions`, `value`) are status projections the SDK returns alongside the attestation envelope. They are separate from the exact signed inner decision even after the outer signature verifies: the outer check covers the reserialised inner model, while the status fields come from the Resolver's status response, not from the signed bytes. A status field alone is a hint that the Resolver reports a resolution. Treat the signed inner decision as the outcome only after the attestation check above, under your own acceptance rules, and do not read a status projection as a substitute for it. Verification of a signature and acceptance of a decision stay separate decisions: a verified attestation still needs the application's own checks, and an application may decline an outcome even when the signature verifies.
 
@@ -228,7 +228,7 @@ Retain the original signed envelope, the trusted keys applicable at the time and
 
 ## Federation (cross-provider delegation)
 
-This optional design describes forwarding between compatible Resolvers. Both parties need to support forwarding and the relevant delegation policy. The local substitution walkthrough demonstrates relinking, not federation.
+This optional design describes forwarding between compatible Resolvers. Both parties need to support forwarding and the relevant delegation policy. The local substitution walkthrough demonstrates relinking, not federation. Cross-provider forwarding is future work, not current support. The verifiable delegated profile in this revision stays within one trusted Resolver and is verified only against that Resolver's JWKS (see [Resolution methods](01-message-schemas.md#resolution-methods)). Current verifiers must not accept a cross-issuer chain as a delegated result under that profile.
 
 ### Sequence
 
@@ -260,16 +260,16 @@ Requester            Resolver A (user's)          Resolver B (delegate's)       
 
 ### What the Requester sees
 
-The Requester receives an attestation where:
+In that future design, the Requester would receive an attestation where:
 - `resolution.method` = `"delegated"`
 - `resolution.delegatedTo` identifies the delegate
 - `resolution.delegatedAttestation` contains the full inner attestation from the delegate's Resolver
 
-Both the inner and outer attestations are independently verifiable using their respective Resolver's JWKS.
+Both attestations would be independently verifiable using their respective Resolver's JWKS. That cross-provider verification is not part of the current profile. In the current same-Resolver profile, the nested attestation is the delegate's direct browser answer (`endpoint.id` = `web:<delegatedTo>`) for the same request, and `resolution.delegatedSignature` is verified against the same JWKS key as `outerSignature`.
 
 ### Delegation is a Resolver feature
 
-The protocol does not define how delegation rules are configured. That's up to the Resolver/Client App implementation. The protocol only defines the federation endpoint that makes forwarding possible. Resolvers may choose not to support federation at all (set `endpoints.federation` to null in their metadata).
+The protocol does not define how delegation rules are configured. That's up to the Resolver/Client App implementation. Rule and delegate authorisation for the current same-Resolver profile is likewise provider setup outside the generic exchange. A future cross-provider profile would need its own endpoint and verification rules before any peer could require or rely on it. Resolvers may choose not to support federation at all (set `endpoints.federation` to null in their metadata).
 
 ---
 

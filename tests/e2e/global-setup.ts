@@ -13,7 +13,7 @@ const REPO_ROOT = resolve(__dirname, '../..')
 const OHPP_PROJECT = process.env.OHPP_PROJECT ?? 'ohpp-0'
 const BACKING = `docker compose --progress quiet -p ohpp-backing -f docker-compose.backing.yml --profile backing`
 const APPS = `docker compose --progress quiet -p ${OHPP_PROJECT} -f docker-compose.apps.yml --profile apps`
-const APP_SERVICES = 'resolver portal bank insurance-claims pizza marketplace'
+const APP_SERVICES = 'resolver portal bank insurance-claims pizza agent marketplace'
 
 // Host ports derive from the worktree's STACK_ID (exported by the Makefile into
 // .stack.env). Stack 0 = identity; ids 1..15 banded. Fallback = stack-0 ports.
@@ -25,10 +25,11 @@ const P = {
   resolver: port('RESOLVER_HTTP', 5050),
   bank: port('BANK', 5010),
   insurance: port('INSURANCE', 5020),
+  agent: port('AGENT', 5070),
   pizza: port('PIZZA', 5030),
   marketplace: port('MARKETPLACE', 5040),
   portal: port('PORTAL', 3000),
-  keycloak: port('KEYCLOAK', 8080),
+  keycloak: 8080, // Shared backing service across all tenant stacks.
 }
 // This tenant's database on the shared backing Postgres (ohpp_$STACK_ID). The
 // reset only ever touches THIS database, so a parallel worktree's data is safe.
@@ -78,6 +79,7 @@ export default async function globalSetup() {
   waitForService(`http://localhost:${P.bank}/health`, 15)
   waitForService(`http://localhost:${P.insurance}/health`, 15)
   waitForService(`http://localhost:${P.pizza}/health`, 30)
+  waitForService(`http://localhost:${P.agent}/`, 15)
   waitForService(`http://localhost:${P.marketplace}/health`, 30)
   waitForService(`http://localhost:${P.portal}/api/health`, 20)
 

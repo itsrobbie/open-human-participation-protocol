@@ -147,7 +147,8 @@ The inner record of a resolution. Read the method before interpreting who or wha
     },
     "autoApproveRule": "string | null (rule description if auto-approved)",
     "delegatedTo": "string | null (delegate userId if delegated)",
-    "delegatedAttestation": "ParticipationAttestation | null (nested)"
+    "delegatedAttestation": "ParticipationAttestation | null (nested)",
+    "delegatedSignature": "SignatureInfo | null (same-Resolver ES256 signature over delegatedAttestation; delegated only)"
   },
   "signature": {
     "algorithm": "string (ES256 or EdDSA)",
@@ -162,9 +163,11 @@ The inner record of a resolution. Read the method before interpreting who or wha
 
 Use the decision fields for the request type as described below. The following resolution fields depend on the method.
 
-- `resolution.autoApproveRule` - required for `auto-approved` only. Describe the rule that supplied the answer.
-- `resolution.delegatedTo` - required when method is `delegated`
-- `resolution.delegatedAttestation` - required for `delegated` so the Requester can check the chain
+- `resolution.endpoint.type` and `resolution.endpoint.id` - required and nonblank for every method.
+- `resolution.autoApproveRule` - required and nonblank for `auto-approved` only. Describe the rule that supplied the answer. It must be absent or null for `direct` and `delegated`.
+- `resolution.delegatedTo` - required and nonblank when method is `delegated`. It must be absent or null for `direct` and `auto-approved`.
+- `resolution.delegatedAttestation` - required for `delegated` so the Requester can check the chain. It must be absent or null for `direct` and `auto-approved`.
+- `resolution.delegatedSignature` - required for `delegated` (see [Resolution methods](#resolution-methods)). It must be absent or null for `direct` and `auto-approved`.
 
 ### Decision field rules
 
@@ -228,15 +231,17 @@ The decoded `payload` bytes are the exact UTF-8 JSON the client signed. The obje
 
 Reject any mismatch, malformed encoding, or failed check. The Resolver also checks the answer against the pending request's allowed options and validity interval. The requester checks that `requestId` matches its expected request.
 
-A worked example with synthetic keys is [device-attestation.json](examples/device-attestation.json). Check the expected request ID and verify the envelope, the Resolver endorsement and the original device signature. Successful verification establishes that the enrolled device key signed those exact bytes and the Resolver endorsed that key snapshot. It does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the device key can be correlated across recipients. An operation that requires device proof must reject a missing or invalid `deviceAttestation`; an outer-only answer remains acceptable only under an explicit lower-assurance policy and must not be relabelled as device proof.
+A worked example with synthetic keys is [device-attestation.json](examples/device-attestation.json). Check the expected request ID and verify the envelope, the Resolver endorsement and the original device signature. Successful verification establishes that the enrolled device key signed those exact bytes and the Resolver endorsed that key snapshot. It does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the device key can be correlated across recipients. An operation that requires device proof must reject a missing or invalid `deviceAttestation`; an outer-only answer remains acceptable only under an explicit lower-assurance policy and must not be relabelled as device proof. Embedded device proof is valid only on a `direct` result. It must not upgrade an automated or delegated result.
 
 ### Resolution methods
 
 | Method | Meaning | Required fields |
 |--------|---------|-----------------|
-| `direct` | Resolver reports a direct response. Check device evidence separately. | `endpoint` |
-| `auto-approved` | Matched a user-defined auto-approve rule | `endpoint`, `autoApproveRule` |
-| `delegated` | Forwarded to another user | `endpoint`, `delegatedTo`, `delegatedAttestation` |
+| `direct` | Resolver reports a direct response. Check device evidence separately. | Nonblank `endpoint.type`/`endpoint.id`; no rule or delegation fields |
+| `auto-approved` | Matched a user-defined auto-approve rule | Nonblank `endpoint.type`/`endpoint.id` and nonblank `autoApproveRule`; no delegation fields |
+| `delegated` | Answered by an authorised delegate on the same Resolver (see below) | Nonblank `endpoint.type`/`endpoint.id`, nonblank `delegatedTo`, `delegatedAttestation`, `delegatedSignature`; no `autoApproveRule` |
+
+**Delegated profile (same Resolver, one hop).** No new method or transport is defined. For `delegated`, `resolution.delegatedAttestation` is a nested `ParticipationAttestation` for the same request: its method is `direct`, its endpoint is `{ "type": "browser", "id": "web:<delegatedTo>" }`, its `requestId` and `version` match the outer attestation, and its `decision` is identical to the outer decision, including `timestamp` as the same instant. The nested result carries no rule or delegation fields. `resolution.delegatedSignature` is an ES256 `SignatureInfo` whose `keyId` matches `outerSignature.keyId`; its value is the same Resolver's signature over the canonical serialisation of the nested attestation, using the serialisation described under [Attestation envelope](#attestation-envelope). Verify it against the same trusted Resolver JWKS key as `outerSignature`. Do not fetch another provider's keys for this profile, and do not accept a nested delegation chain. The outer signature covers all fields, including `delegatedSignature` and the nested attestation. Treat malformed delegated evidence, including invalid base64url or a signature of the wrong length, as invalid. This profile shows only that the same trusted Resolver signed the delegate's nested answer for this request. It does not prove the delegate's individual identity, and it is not cross-provider federation. Other delegation profiles remain future work.
 
 #### Upgrade automated results
 
@@ -246,7 +251,7 @@ Use `auto-approved` for new results. Earlier .NET versions emitted `autoApproved
 2. If a service both reads and writes these records, pause automated replies during the upgrade. Resume them only when all readers support the new spelling.
 3. Once a new result has been stored, keep the compatible reader in any rollback build. A rollback to the old serializer cannot read that result. If necessary, pause automated replies while restoring compatible readers. Leave stored records unchanged.
 
-The shared device example covers `direct` only. The legacy reference adapter does not reliably carry rule and delegation details. A method label alone cannot satisfy a human-only requirement.
+The shared device example covers `direct` only. The legacy reference adapter does not reliably carry rule and delegation details. A verified outer signature over a well-shaped `direct` result bound to the expected `requestId` satisfies only a declared Resolver-trust direct policy; direct-device validation additionally requires valid embedded device evidence. Historical automated spellings are automated results, not direct, for policy checks. An unsigned or incomplete method label alone never qualifies, and unknown, inconsistent, unauthenticated or incomplete results must not drive action.
 
 ---
 

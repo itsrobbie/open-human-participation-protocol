@@ -13,6 +13,20 @@ export interface IOrderStore {
   getByUserId(userId: string): Promise<Order[]>;
   getByParticipationRequestId(requestId: string): Promise<Order | null>;
   updateStatus(id: string, status: Order['status'], updatedAt: string): Promise<void>;
+  /**
+   * Atomically move an order from `expectedStatus` to `newStatus`, writing
+   * the participation outcome in the same update. Returns the updated order,
+   * or null if the order is not currently in `expectedStatus` (another
+   * transition won) — the caller re-reads to return the winning state.
+   */
+  transitionIfStatus(
+    id: string,
+    userId: string,
+    expectedStatus: Order['status'],
+    newStatus: Order['status'],
+    participationStatus: Order['participationStatus'],
+    updatedAt: string,
+  ): Promise<Order | null>;
 }
 
 export interface IOhppPizzaFlowStore {

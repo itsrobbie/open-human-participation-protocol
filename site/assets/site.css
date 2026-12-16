@@ -147,7 +147,7 @@ code{font-family:var(--mono);font-size:.88em;letter-spacing:0}
 }
 @media(max-width:380px){.demo{padding:15px}.switch{display:grid}.switch span{min-height:39px}.actions{gap:12px}.actions .go{font-size:13px}.actions .primary{padding:12px}.go{font-size:13px}.hero .tag{letter-spacing:.04em}.timeline strong{font-size:18px}}
 .lead+.lead{margin-top:.8em}
-.proof-results{display:grid;grid-template-columns:1fr 1fr;gap:8%;margin-top:44px}
+.proof-results{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4%;margin-top:44px}
 .proof-results article{display:flex;flex-direction:column;align-items:flex-start;border-top:2px solid var(--blue);padding-top:24px}
 .proof-results p{margin:16px 0 0;flex-grow:1;color:var(--body);max-width:48ch}
 .proof-results .go{color:var(--blue)}

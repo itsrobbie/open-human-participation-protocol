@@ -1,0 +1,18 @@
+{
+  "name": "@ohpp-demo/agent",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "OHPP agent demo SPA: deterministic scripted agent ordering from Slice & Dice Pizza",
+  "scripts": {
+    "test": "node --test tests/logic.test.js",
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "oidc-client-ts": "^3.0.1"
+  },
+  "devDependencies": {
+    "vite": "^5.2.0"
+  }
+}

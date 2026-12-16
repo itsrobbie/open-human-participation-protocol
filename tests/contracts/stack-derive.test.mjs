@@ -46,12 +46,12 @@ test('StackDerive_StackOne_IsBandedAndNonOverlappingWithStackZero', () => {
   const s1 = derive(1)
   const portKeys = Object.keys(s0).filter((k) => k.startsWith('OHPP_PORT_'))
   assert.ok(portKeys.length >= 20, 'expected the full port set')
-  // Stack 1 uses the banded high range (20000..20374) and never reuses a
+  // Stack 1 uses the banded high range (20000..20389) and never reuses a
   // stack-0 (today's) port.
   const s0Ports = new Set(portKeys.map((k) => s0[k]))
   for (const k of portKeys) {
     const v = Number(s1[k])
-    assert.ok(v >= 20000 && v <= 20374, `${k} stack-1 value ${v} should be in the banded range 20000..20374`)
+    assert.ok(v >= 20000 && v <= 20389, `${k} stack-1 value ${v} should be in the banded range 20000..20389`)
     assert.ok(!s0Ports.has(s1[k]), `${k} stack-1 value ${s1[k]} must not collide with any stack-0 port`)
   }
   assert.equal(s1.OHPP_PROJECT, 'ohpp-1')
@@ -82,6 +82,8 @@ test('StackDerive_AllStacksInRange_HaveNoPortCollisions', () => {
   }
   // Stack 0 identity re-asserted inside the exhaustive sweep.
   assert.equal(s0.OHPP_PORT_PORTAL, '3000')
+  // Chromium blocks navigation to ports 5060 and 5061.
+  assert.equal(s0.OHPP_PORT_AGENT, '5070')
   assert.equal(s0.OHPP_PORT_PROMETHEUS, '9090')
 })
 

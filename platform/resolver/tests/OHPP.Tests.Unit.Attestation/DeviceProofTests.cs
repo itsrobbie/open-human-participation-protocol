@@ -23,7 +23,6 @@ public sealed class DeviceProofTests : IDisposable
     private readonly ECDsa _resolverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly IDeviceTokenRepository _devices = Substitute.For<IDeviceTokenRepository>();
     private readonly IPendingRequestRepository _requests = Substitute.For<IPendingRequestRepository>();
-    private readonly IParticipationRecordRepository _records = Substitute.For<IParticipationRecordRepository>();
     private readonly IKeyStore _keys = Substitute.For<IKeyStore>();
     private readonly Device _device;
     private readonly PendingRequest _request;
@@ -47,7 +46,7 @@ public sealed class DeviceProofTests : IDisposable
 
         _devices.GetByIdAsync(_device.Id, Arg.Any<CancellationToken>()).Returns(_device);
         _requests.GetByIdAsync(_request.Id, Arg.Any<CancellationToken>()).Returns(_request);
-        _requests.TryUpdateStatusAsync(_request.Id, "Pending", "Resolved", Now, Arg.Any<CancellationToken>())
+        _requests.TryCompleteAsync(Arg.Any<ParticipationRecord>(), null, Now, Arg.Any<CancellationToken>())
             .Returns(true);
         _keys.GetActiveKeyAsync(Arg.Any<CancellationToken>()).Returns(new SigningKey
         {
@@ -59,7 +58,7 @@ public sealed class DeviceProofTests : IDisposable
         encryptor.Decrypt("encrypted-key").Returns(_resolverKey.ExportECPrivateKeyPem());
         var clock = Substitute.For<IClock>();
         clock.UtcNow.Returns(Now);
-        _service = new AttestationProcessingService(_devices, _requests, _records, new Es256SignatureVerifier(),
+        _service = new AttestationProcessingService(_devices, _requests, new Es256SignatureVerifier(),
             new CounterSigningService(_keys, new Es256Signer(), encryptor, clock), clock);
     }
 
@@ -124,7 +123,11 @@ public sealed class DeviceProofTests : IDisposable
         using var typedProjection = JsonDocument.Parse(OhppJsonSerialiser.Serialise(projection.Decision));
         AssertDecision(typedProjection.RootElement, decisionField, decisionValue);
 
-        var record = Assert.Single(_records.ReceivedCalls()).GetArguments()[0] as ParticipationRecord;
+        var completeCall = Assert.Single(_requests.ReceivedCalls(),
+            call => call.GetMethodInfo().Name == nameof(IPendingRequestRepository.TryCompleteAsync));
+        var record = completeCall.GetArguments()[0] as ParticipationRecord;
+        Assert.Null(completeCall.GetArguments()[1]);
+        Assert.Equal(Now, completeCall.GetArguments()[2]);
         Assert.True(record!.AttestationPayload == result.Value);
         using var decisionPayload = JsonDocument.Parse(record.DecisionPayload!);
         AssertDecision(decisionPayload.RootElement, decisionField, decisionValue);
@@ -205,8 +208,7 @@ public sealed class DeviceProofTests : IDisposable
         Assert.True(result.IsFailure);
         Assert.Empty(_keys.ReceivedCalls());
         Assert.DoesNotContain(_requests.ReceivedCalls(), call =>
-            call.GetMethodInfo().Name == nameof(IPendingRequestRepository.TryUpdateStatusAsync));
-        Assert.Empty(_records.ReceivedCalls());
+            call.GetMethodInfo().Name == nameof(IPendingRequestRepository.TryCompleteAsync));
 
         void SetTimes(DateTimeOffset instant)
         {

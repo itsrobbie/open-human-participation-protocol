@@ -3,20 +3,37 @@ import { StandardOrderService } from '../../src/services/standard-order-service.
 import { OrderService } from '../../src/services/order-service.js';
 import type { IOrderStore, IClock } from '../../src/domain/interfaces.js';
 import type { Order } from '../../src/domain/types.js';
-import type { OhppRequesterClient } from '@ohpp/sdk';
+import type { OhppRequesterClient, AttestationEnvelope } from '@ohpp/sdk';
 import type { PostgresRegistrationStore } from '../../src/infrastructure/postgres-registration-store.js';
 
 function mockOrderStore(): IOrderStore {
   const orders = new Map<string, Order>();
+  const copy = (o: Order): Order => ({ ...o, items: o.items.map((i) => ({ ...i })) });
   return {
-    save: vi.fn(async (order: Order) => { orders.set(order.id, order); }),
+    save: vi.fn(async (order: Order) => { orders.set(order.id, copy(order)); }),
     getById: vi.fn(async (id: string, userId: string) => {
-      const o = orders.get(id); return o && o.userId === userId ? o : null;
+      const o = orders.get(id); return o && o.userId === userId ? copy(o) : null;
     }),
     getByUserId: vi.fn(async (userId: string) =>
-      [...orders.values()].filter((o) => o.userId === userId)),
+      [...orders.values()].filter((o) => o.userId === userId).map(copy)),
     getByParticipationRequestId: vi.fn(async () => null),
-    updateStatus: vi.fn(),
+    updateStatus: vi.fn(async (id: string, status: Order['status'], updatedAt: string) => {
+      const o = orders.get(id);
+      if (o) { o.status = status; o.updatedAt = updatedAt; }
+    }),
+    // Faithful to the Postgres predicate: status check and write are one
+    // synchronous step, so a transition that landed first always wins.
+    transitionIfStatus: vi.fn(async (
+      id: string, userId: string, expectedStatus: Order['status'], newStatus: Order['status'],
+      participationStatus: Order['participationStatus'], updatedAt: string,
+    ) => {
+      const o = orders.get(id);
+      if (!o || o.userId !== userId || o.status !== expectedStatus) return null;
+      o.status = newStatus;
+      if (participationStatus !== undefined) o.participationStatus = participationStatus;
+      o.updatedAt = updatedAt;
+      return copy(o);
+    }),
   };
 }
 
@@ -24,10 +41,62 @@ function mockClock(): IClock {
   return { now: () => new Date('2026-08-05T12:00:00Z'), isoNow: () => '2026-08-05T12:00:00.000Z' };
 }
 
+const LINKED_REQUEST_ID = '11111111-2222-3333-4444-555555555555';
+
+/**
+ * Policy tests only: the SDK's getStatus owns shape, signature, request
+ * binding and evidence checks before returning a successful resolved
+ * result. These mocks stand in for that verified result, so each test
+ * varies only Pizza's policy inputs — resolution method and signed
+ * selection. Signature/UUID/binding regressions belong in SDK tests.
+ */
+
+interface AttestationOptions {
+  requestId?: string;
+  method?: string;
+  selectedOption?: string;
+  endpoint?: { type: string; id: string };
+  extraResolution?: Record<string, unknown>;
+}
+
+/** A signed-shaped envelope as the SDK returns after successful verification. */
+function makeAttestation(options: AttestationOptions = {}): AttestationEnvelope {
+  return {
+    innerAttestation: {
+      id: 'att-1',
+      requestId: options.requestId ?? LINKED_REQUEST_ID,
+      version: '1.0',
+      decision: {
+        selectedOption: options.selectedOption ?? 'confirm',
+        timestamp: '2026-08-05T12:00:00.000Z',
+      },
+      resolution: {
+        method: (options.method ?? 'direct') as AttestationEnvelope['innerAttestation']['resolution']['method'],
+        endpoint: options.endpoint ?? { type: 'browser', id: 'web:user-1' },
+        ...(options.extraResolution ?? {}),
+      } as AttestationEnvelope['innerAttestation']['resolution'],
+      signature: { algorithm: 'ES256', value: 'c2ln', keyId: 'key-1' },
+      issuedAt: '2026-08-05T12:00:00.000Z',
+    },
+    outerSignature: { algorithm: 'ES256', value: 'b3V0ZXI', keyId: 'key-1' },
+    issuedAt: '2026-08-05T12:00:00.000Z',
+  };
+}
+
+/** SDK-shaped resolved result: decision fields are projected from the verified attestation. */
+function resolvedWith(attestation: AttestationEnvelope) {
+  return {
+    success: true,
+    status: 'resolved',
+    attestation,
+    selectedOption: attestation.innerAttestation.decision.selectedOption,
+  };
+}
+
 function mockOhppClient(sendSuccess = true): OhppRequesterClient {
   return {
     sendRequest: vi.fn().mockResolvedValue(
-      sendSuccess ? { success: true, requestId: 'req-123' } : { success: false, error: 'Resolver error' },
+      sendSuccess ? { success: true, requestId: LINKED_REQUEST_ID } : { success: false, error: 'Resolver error' },
     ),
     getStatus: vi.fn().mockResolvedValue({ success: true, status: 'pending' }),
     cancelRequest: vi.fn().mockResolvedValue({ success: true }),
@@ -47,6 +116,15 @@ function mockRegistrationStore(connected = true): PostgresRegistrationStore {
 const validItems = [{ id: 'i1', menuItemId: 'margherita', name: 'Margherita', quantity: 1, unitPrice: 999, totalPrice: 999 }];
 const validAddress = { line1: '42 Smith St', city: 'London', postcode: 'SW1A 1AA' };
 
+function setupWithStatus(statusResult: unknown) {
+  const client = mockOhppClient();
+  (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue(statusResult);
+  const store = mockOrderStore();
+  const orderService = new OrderService(store, mockClock());
+  const service = new StandardOrderService(orderService, client, mockRegistrationStore());
+  return { client, orderService, service };
+}
+
 describe('StandardOrderService', () => {
   let service: StandardOrderService;
   let ohppClient: OhppRequesterClient;
@@ -63,7 +141,7 @@ describe('StandardOrderService', () => {
     expect(result.success).toBe(true);
     expect(ohppClient.sendRequest).toHaveBeenCalledTimes(1);
     expect(result.order?.status).toBe('pending_confirmation');
-    expect(result.order?.participationRequestId).toBe('req-123');
+    expect(result.order?.participationRequestId).toBe(LINKED_REQUEST_ID);
   });
 
   it('checkout_ohppNotConnected_confirmsDirectly', async () => {
@@ -82,44 +160,167 @@ describe('StandardOrderService', () => {
     expect(result.error).toContain('address');
   });
 
-  it('resolveOrder_confirmOption_advancesToConfirmed', async () => {
-    const client = mockOhppClient();
-    (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue({ success: true, status: 'resolved', selectedOption: 'confirm' });
-    const store = mockOrderStore();
-    const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, client, mockRegistrationStore());
+  it('resolveOrder_directSignedConfirm_advancesToConfirmed', async () => {
+    const { service: svc } = setupWithStatus(resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'confirm' })));
 
-    // Create a pending order first
-    const checkout = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
-    const result = await service.resolveOrder(checkout.order!.id, 'user-1');
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
     expect(result.success).toBe(true);
     expect(result.order?.status).toBe('confirmed');
+    expect(result.order?.participationStatus).toBe('confirmed');
   });
 
-  it('resolveOrder_cancelOption_cancelsOrder', async () => {
-    const client = mockOhppClient();
-    (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue({ success: true, status: 'resolved', selectedOption: 'cancel' });
-    const store = mockOrderStore();
-    const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, client, mockRegistrationStore());
 
-    const checkout = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
-    const result = await service.resolveOrder(checkout.order!.id, 'user-1');
+  it('resolveOrder_directSignedCancel_cancelsOrder', async () => {
+    const { service: svc } = setupWithStatus(resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'cancel' })));
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
     expect(result.success).toBe(true);
     expect(result.order?.status).toBe('cancelled');
+    expect(result.order?.participationStatus).toBe('denied');
+  });
+
+  it('resolveOrder_autoApprovedSignedConfirm_cancelsOrder', async () => {
+    const { service: svc } = setupWithStatus(resolvedWith(makeAttestation({
+      method: 'auto-approved',
+      selectedOption: 'confirm',
+      endpoint: { type: 'rule', id: 'rule-1' },
+      extraResolution: { autoApproveRule: 'Always confirm lunch' },
+    })));
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+    expect(result.order?.participationStatus).toBe('denied');
+  });
+
+  it('resolveOrder_delegatedSignedConfirm_cancelsOrder', async () => {
+    const { service: svc } = setupWithStatus(resolvedWith(makeAttestation({
+      method: 'delegated',
+      selectedOption: 'confirm',
+      extraResolution: { delegatedTo: 'delegate-1' },
+    })));
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+  });
+
+  it('resolveOrder_unknownMethodSignedConfirm_cancelsOrder', async () => {
+    const { service: svc } = setupWithStatus(resolvedWith(makeAttestation({ method: 'something-else', selectedOption: 'confirm' })));
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+  });
+
+
+  it('resolveOrder_missingAttestation_cancelsOrder', async () => {
+    // An unsigned top-level projection alone is never sufficient evidence.
+    const { service: svc } = setupWithStatus({ success: true, status: 'resolved', selectedOption: 'confirm' });
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+    expect(result.order?.participationStatus).toBe('denied');
+  });
+
+
+  it('resolveOrder_signedCancelBeatsUnsignedConfirmProjection_cancelsOrder', async () => {
+    const attestation = makeAttestation({ method: 'direct', selectedOption: 'cancel' });
+    const { service: svc } = setupWithStatus({ success: true, status: 'resolved', attestation, selectedOption: 'confirm' });
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+  });
+
+  it('resolveOrder_transientError_leavesOrderPending', async () => {
+    const { service: svc } = setupWithStatus({ success: false, error: 'Resolver unreachable' });
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('unreachable');
+    expect(checkout.order!.status).toBe('pending_confirmation');
   });
 
   it('resolveOrder_expired_cancelsOrder', async () => {
-    const client = mockOhppClient();
-    (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue({ success: true, status: 'expired' });
-    const store = mockOrderStore();
-    const orderService = new OrderService(store, mockClock());
-    service = new StandardOrderService(orderService, client, mockRegistrationStore());
+    const { service: svc } = setupWithStatus({ success: true, status: 'expired' });
 
-    const checkout = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
-    const result = await service.resolveOrder(checkout.order!.id, 'user-1');
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
     expect(result.success).toBe(true);
     expect(result.order?.status).toBe('cancelled');
+    expect(result.order?.participationStatus).toBe('expired');
+  });
+
+  it('resolveOrder_cancelled_cancelsOrder', async () => {
+    const { service: svc } = setupWithStatus({ success: true, status: 'cancelled' });
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const result = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+  });
+
+  it('resolveOrder_stalePoll_doesNotChangeTerminalOrder', async () => {
+    const client = mockOhppClient();
+    const getStatus = client.getStatus as ReturnType<typeof vi.fn>;
+    getStatus.mockResolvedValue(resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'confirm' })));
+    const store = mockOrderStore();
+    const orderService = new OrderService(store, mockClock());
+    const svc = new StandardOrderService(orderService, client, mockRegistrationStore());
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const first = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(first.order?.status).toBe('confirmed');
+
+    // A later stale poll reporting a denial must not move the terminal order.
+    getStatus.mockResolvedValue(resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'cancel' })));
+    const second = await svc.resolveOrder(checkout.order!.id, 'user-1');
+    expect(second.order?.status).toBe('confirmed');
+    expect(await orderService.getById(checkout.order!.id, 'user-1')).toMatchObject({ status: 'confirmed' });
+  });
+
+
+  it('resolveOrder_cancelLandsAtStoreWrite_lateConfirmDoesNotOverwrite', async () => {
+    const client = mockOhppClient();
+    (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue(
+      resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'confirm' })),
+    );
+    const store = mockOrderStore();
+    const orderService = new OrderService(store, mockClock());
+    const svc = new StandardOrderService(orderService, client, mockRegistrationStore());
+
+    const checkout = await svc.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
+    const id = checkout.order!.id;
+
+    // Land an ordinary cancellation at the exact moment settlement reaches
+    // the store: after any snapshot read/validation, before the write. The
+    // first writer must win; the late confirmation must not overwrite it.
+    let fired = false;
+    const landCancelFirst = async () => {
+      if (fired) return;
+      fired = true;
+      await orderService.cancel(id, 'user-1');
+    };
+    const realSave = store.save;
+    store.save = vi.fn(async (...args: Parameters<typeof realSave>) => {
+      await landCancelFirst();
+      return realSave(...args);
+    });
+    const realTransition = store.transitionIfStatus;
+    store.transitionIfStatus = vi.fn(async (...args: Parameters<typeof realTransition>) => {
+      await landCancelFirst();
+      return realTransition(...args);
+    });
+
+    const result = await svc.resolveOrder(id, 'user-1');
+    expect(result.order?.status).toBe('cancelled');
+    expect(result.order?.participationStatus).not.toBe('confirmed');
+    expect(await orderService.getById(id, 'user-1')).toMatchObject({ status: 'cancelled' });
+    expect((await orderService.getById(id, 'user-1'))?.participationStatus).not.toBe('confirmed');
   });
 
   // Reconcile-on-read: a request answered on another surface (e.g. the phone)
@@ -134,7 +335,9 @@ describe('StandardOrderService', () => {
     // Order created pending; the user then answered "cancel" on their device.
     const checkout = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
     expect(checkout.order?.status).toBe('pending_confirmation');
-    (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue({ success: true, status: 'resolved', selectedOption: 'cancel' });
+    (client.getStatus as ReturnType<typeof vi.fn>).mockResolvedValue(
+      resolvedWith(makeAttestation({ method: 'direct', selectedOption: 'cancel' })),
+    );
 
     const settled = await service.reconcilePendingOhppOrders('user-1');
 

@@ -13,7 +13,6 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
 
     private readonly IDeviceTokenRepository _deviceRepo;
     private readonly IPendingRequestRepository _pendingRequestRepo;
-    private readonly IParticipationRecordRepository _recordRepo;
     private readonly ISignatureVerifier _signatureVerifier;
     private readonly ICounterSigningService _counterSigningService;
     private readonly IClock _clock;
@@ -21,14 +20,12 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
     public AttestationProcessingService(
         IDeviceTokenRepository deviceRepo,
         IPendingRequestRepository pendingRequestRepo,
-        IParticipationRecordRepository recordRepo,
         ISignatureVerifier signatureVerifier,
         ICounterSigningService counterSigningService,
         IClock clock)
     {
         _deviceRepo = deviceRepo;
         _pendingRequestRepo = pendingRequestRepo;
-        _recordRepo = recordRepo;
         _signatureVerifier = signatureVerifier;
         _counterSigningService = counterSigningService;
         _clock = clock;
@@ -126,14 +123,7 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
         }
 
         var resolvedAt = _clock.UtcNow;
-        var wonResolution = await _pendingRequestRepo.TryUpdateStatusAsync(
-            parsedRequestId, "Pending", "Resolved", resolvedAt, cancellationToken);
-        if (!wonResolution)
-        {
-            return Error.Conflict("Request was resolved by another attester");
-        }
-
-        await _recordRepo.CreateAsync(new ParticipationRecord
+        var record = new ParticipationRecord
         {
             Id = Guid.NewGuid(),
             RequestId = parsedRequestId,
@@ -150,7 +140,12 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
             ResolvingDeviceId = deviceId,
             CreatedAt = request.CreatedAt,
             ResolvedAt = resolvedAt
-        }, cancellationToken);
+        };
+        if (!await _pendingRequestRepo.TryCompleteAsync(
+                record, null, resolvedAt, cancellationToken))
+        {
+            return Error.Conflict("The request is no longer pending");
+        }
 
         return counterSignResult.Value!;
     }
@@ -227,22 +222,34 @@ public sealed class AttestationProcessingService : IAttestationProcessingService
             }
         }
 
-        if (payload.TryGetProperty("method", out var methodElement))
+        // Legacy client submissions are direct-only. Absent method keeps
+        // its existing meaning; "Direct" is the proper direct spelling.
+        // Rule/delegated claims (in any spelling) and unknown methods are
+        // provider-only and rejected here, as is any stray rule or
+        // delegation data on an otherwise direct payload, so a client can
+        // never obtain a counter-signed non-direct result through this path.
+        if (payload.TryGetProperty("method", out var methodElement) &&
+            methodElement.ValueKind != JsonValueKind.Null)
         {
-            var method = methodElement.GetString();
-            if (method == "Delegated")
+            var method = methodElement.ValueKind == JsonValueKind.String ? methodElement.GetString() : null;
+            if (!string.Equals(method, "Direct", StringComparison.Ordinal))
             {
-                var hasDelegatedTo = payload.TryGetProperty("delegatedTo", out var delegatedToElement) &&
-                                     delegatedToElement.ValueKind != JsonValueKind.Null &&
-                                     !string.IsNullOrWhiteSpace(delegatedToElement.GetString());
-
-                if (!hasDelegatedTo)
+                return Error.Validation("Only direct legacy responses are accepted", new List<ValidationFailure>
                 {
-                    return Error.Validation("Delegated method requires delegatedTo field", new List<ValidationFailure>
-                    {
-                        new() { Field = "delegatedTo", Message = "The 'delegatedTo' field is required when method is 'Delegated'" }
-                    });
-                }
+                    new() { Field = "method", Message = "Legacy submissions must use method 'Direct' or omit the method; rule and delegated methods require provider signing" }
+                });
+            }
+        }
+
+        foreach (var strayField in new[] { "autoApproveRule", "delegatedTo", "delegatedAttestation", "delegatedSignature" })
+        {
+            if (payload.TryGetProperty(strayField, out var strayElement) &&
+                strayElement.ValueKind != JsonValueKind.Null)
+            {
+                return Error.Validation("Direct legacy responses must not carry rule or delegation data", new List<ValidationFailure>
+                {
+                    new() { Field = strayField, Message = $"The '{strayField}' field is not accepted on a direct legacy response" }
+                });
             }
         }
 

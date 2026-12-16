@@ -165,6 +165,17 @@ services:
       - ohpp-app
       - ohpp-shared
 
+  agent:
+    profiles: ["apps"]
+    build: demo/agent
+    ports:
+      - "${OHPP_PORT_AGENT:-5070}:80"
+    depends_on:
+      pizza:
+        condition: service_healthy
+    networks:
+      - ohpp-app
+
   pizza:
     profiles: ["apps"]
     build:

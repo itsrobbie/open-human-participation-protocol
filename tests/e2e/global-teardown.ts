@@ -6,7 +6,7 @@ import { resolve } from 'path'
 const REPO_ROOT = resolve(__dirname, '../..')
 const OHPP_PROJECT = process.env.OHPP_PROJECT ?? 'ohpp-0'
 const COMPOSE = `docker compose -p ${OHPP_PROJECT} -f docker-compose.apps.yml --profile apps`
-const APP_SERVICES = 'resolver portal bank insurance-claims pizza marketplace'
+const APP_SERVICES = 'resolver portal bank insurance-claims pizza agent marketplace'
 
 /**
  * Global teardown: stops ONLY the apps tier by default, leaving the backing

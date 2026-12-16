@@ -12,7 +12,7 @@ When the response arrives, the insurer checks the request ID, signatures, method
 
 The person's participation provider establishes the link with the insurer, authenticates requests, routes them and publishes signed results. It advertises its endpoints and verification keys. The provider can choose how to deliver a question to its clients. The reference implementation uses provider APIs for device registration, the inbox and signed submissions.
 
-A Resolver can report that a person answered directly, a rule ran or a delegate answered. A Requester may accept only some methods. Recording the method is essential to distinguishing those outcomes.
+A Resolver can report that a person answered directly, a rule ran or a delegate answered. A Requester may accept only some methods. Recording the method and its required evidence is essential to distinguishing those outcomes.
 
 ## Attester
 

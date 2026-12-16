@@ -339,6 +339,9 @@ namespace OHPP.Infrastructure.PostgreSQL.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("DelegatedToUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 

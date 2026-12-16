@@ -548,7 +548,7 @@
     "/.well-known/ohpp/metadata": {
       "get": {
         "tags": [
-          "OHPP.Presentation.Api"
+          "OHPP.Presentation.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "operationId": "GetResolverMetadata",
         "responses": {
@@ -561,7 +561,7 @@
     "/.well-known/ohpp/keys": {
       "get": {
         "tags": [
-          "OHPP.Presentation.Api"
+          "OHPP.Presentation.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "operationId": "GetResolverKeys",
         "responses": {
@@ -574,7 +574,7 @@
     "/api/participate": {
       "post": {
         "tags": [
-          "OHPP.Presentation.Api"
+          "OHPP.Presentation.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "operationId": "SubmitParticipationRequest",
         "responses": {
@@ -587,7 +587,7 @@
     "/api/participate/{requestId}/status": {
       "get": {
         "tags": [
-          "OHPP.Presentation.Api"
+          "OHPP.Presentation.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "operationId": "GetParticipationRequestStatus",
         "parameters": [
@@ -611,7 +611,7 @@
     "/api/participate/{requestId}/cancel": {
       "post": {
         "tags": [
-          "OHPP.Presentation.Api"
+          "OHPP.Presentation.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "operationId": "CancelParticipationRequest",
         "parameters": [
@@ -635,7 +635,7 @@
     "/api/diagnostics/throw": {
       "get": {
         "tags": [
-          "OHPP.Presentation.Api"
+          "OHPP.Presentation.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "responses": {
           "200": {
@@ -853,6 +853,49 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/web-approvals/{requestId}/delegate": {
+      "post": {
+        "tags": [
+          "Portal"
+        ],
+        "operationId": "DelegateWebApproval",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebDelegateRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebDelegateRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebDelegateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
           }
         }
       }
@@ -1668,7 +1711,7 @@
             "nullable": true
           }
         },
-        "additionalProperties": {}
+        "additionalProperties": { }
       },
       "ProcessChallengeRequest": {
         "type": "object",
@@ -1892,6 +1935,16 @@
         },
         "additionalProperties": false
       },
+      "WebDelegateRequest": {
+        "type": "object",
+        "properties": {
+          "delegateUserId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
       "WebResolveRequest": {
         "type": "object",
         "properties": {
@@ -1925,7 +1978,7 @@
   },
   "security": [
     {
-      "Bearer": []
+      "Bearer": [ ]
     }
   ]
 }

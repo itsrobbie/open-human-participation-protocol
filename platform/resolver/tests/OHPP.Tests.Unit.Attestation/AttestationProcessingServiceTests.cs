@@ -14,7 +14,6 @@ public class AttestationProcessingServiceTests
 {
     private readonly IDeviceTokenRepository _deviceRepo = Substitute.For<IDeviceTokenRepository>();
     private readonly IPendingRequestRepository _pendingRequestRepo = Substitute.For<IPendingRequestRepository>();
-    private readonly IParticipationRecordRepository _recordRepo = Substitute.For<IParticipationRecordRepository>();
     private readonly ISignatureVerifier _signatureVerifier = Substitute.For<ISignatureVerifier>();
     private readonly ICounterSigningService _counterSigningService = Substitute.For<ICounterSigningService>();
     private readonly IClock _clock = Substitute.For<IClock>();
@@ -27,16 +26,13 @@ public class AttestationProcessingServiceTests
     public AttestationProcessingServiceTests()
     {
         _clock.UtcNow.Returns(Now);
-        _recordRepo.CreateAsync(Arg.Any<ParticipationRecord>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo => callInfo.Arg<ParticipationRecord>());
-        _pendingRequestRepo.TryUpdateStatusAsync(
-                Arg.Any<Guid>(), "Pending", "Resolved", Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>())
+        _pendingRequestRepo.TryCompleteAsync(
+                Arg.Any<ParticipationRecord>(), null, Now, Arg.Any<CancellationToken>())
             .Returns(true);
 
         _sut = new AttestationProcessingService(
             _deviceRepo,
             _pendingRequestRepo,
-            _recordRepo,
             _signatureVerifier,
             _counterSigningService,
             _clock);
@@ -62,11 +58,13 @@ public class AttestationProcessingServiceTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().Be(counterSignedEnvelope);
-        await _pendingRequestRepo.Received(1).TryUpdateStatusAsync(
-            request.Id, "Pending", "Resolved", Now, Arg.Any<CancellationToken>());
-        await _recordRepo.Received(1).CreateAsync(
-            Arg.Is<ParticipationRecord>(r => r.RequestId == request.Id && r.Status == "Resolved"),
-            Arg.Any<CancellationToken>());
+        await _pendingRequestRepo.Received(1).TryCompleteAsync(
+            Arg.Is<ParticipationRecord>(r => r.RequestId == request.Id && r.Status == "Resolved"
+                && r.AttestationPayload == counterSignedEnvelope && r.ResolutionMethod == "Device"
+                && r.ResolvingDeviceId == _deviceId && r.ResolvedAt == Now),
+            null, Now, Arg.Any<CancellationToken>());
+        await _pendingRequestRepo.DidNotReceive().TryUpdateStatusAsync(
+            Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -99,8 +97,8 @@ public class AttestationProcessingServiceTests
         _signatureVerifier.Verify(payload, "signature", device.PublicKey!).Returns(true);
         _counterSigningService.CounterSignAsync(payload, "signature", device.Id.ToString(), Arg.Any<CancellationToken>(), request.Id)
             .Returns(Result<string>.Success("counter-signed"));
-        _pendingRequestRepo.TryUpdateStatusAsync(
-                request.Id, "Pending", "Resolved", Now, Arg.Any<CancellationToken>())
+        _pendingRequestRepo.TryCompleteAsync(
+                Arg.Any<ParticipationRecord>(), null, Now, Arg.Any<CancellationToken>())
             .Returns(false);
 
         var result = await _sut.ProcessDeviceAttestationAsync(
@@ -108,8 +106,9 @@ public class AttestationProcessingServiceTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("CONFLICT");
-        await _recordRepo.DidNotReceive().CreateAsync(
-            Arg.Any<ParticipationRecord>(), Arg.Any<CancellationToken>());
+        await _pendingRequestRepo.Received(1).TryCompleteAsync(
+            Arg.Is<ParticipationRecord>(r => r.AttestationPayload == "counter-signed"),
+            null, Now, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -353,4 +352,113 @@ public class AttestationProcessingServiceTests
         };
         return JsonSerializer.Serialize(payload);
     }
+}
+
+// --- Legacy method admission (ValidateLegacyPayload) ---
+// Stage 1: client-supplied non-direct methods must be rejected before any
+// counter-signing or resolution; genuine direct/absent payloads still pass.
+
+public sealed class AttestationProcessingLegacyMethodTests
+{
+    private readonly IDeviceTokenRepository _deviceRepo = Substitute.For<IDeviceTokenRepository>();
+    private readonly IPendingRequestRepository _pendingRequestRepo = Substitute.For<IPendingRequestRepository>();
+    private readonly ISignatureVerifier _signatureVerifier = Substitute.For<ISignatureVerifier>();
+    private readonly ICounterSigningService _counterSigningService = Substitute.For<ICounterSigningService>();
+    private readonly IClock _clock = Substitute.For<IClock>();
+    private readonly AttestationProcessingService _sut;
+
+    private static readonly DateTimeOffset Now = new(2026, 7, 27, 12, 0, 0, TimeSpan.Zero);
+    private readonly Guid _deviceId = Guid.NewGuid();
+    private readonly Guid _userId = Guid.NewGuid();
+
+    public AttestationProcessingLegacyMethodTests()
+    {
+        _clock.UtcNow.Returns(Now);
+        _pendingRequestRepo.TryCompleteAsync(
+                Arg.Any<ParticipationRecord>(), null, Now, Arg.Any<CancellationToken>())
+            .Returns(true);
+        _sut = new AttestationProcessingService(
+            _deviceRepo, _pendingRequestRepo,
+            _signatureVerifier, _counterSigningService, _clock);
+    }
+
+    [Theory]
+    [InlineData("AutoApproved")]
+    [InlineData("auto-approved")]
+    [InlineData("autoApproved")]
+    [InlineData("Delegated")]
+    [InlineData("delegated")]
+    [InlineData("bogus")]
+    public async Task LegacyClient_NonDirectMethod_IsRejectedBeforeCounterSigning(string method)
+    {
+        var request = CreatePendingRequest();
+        var device = CreateDevice();
+        var payload = CreatePayloadWithMethod(method, extra: ",\"delegatedTo\":\"delegate-1\"");
+
+        _deviceRepo.GetByIdAsync(_deviceId, Arg.Any<CancellationToken>()).Returns(device);
+        _pendingRequestRepo.GetByIdAsync(request.Id, Arg.Any<CancellationToken>()).Returns(request);
+        _signatureVerifier.Verify(payload, "sig", device.PublicKey!).Returns(true);
+
+        var result = await _sut.ProcessDeviceAttestationAsync(
+            _deviceId, _userId, request.Id.ToString(), payload, "sig");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("VALIDATION_ERROR");
+        await _counterSigningService.DidNotReceive().CounterSignAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
+        await _pendingRequestRepo.DidNotReceive().TryCompleteAsync(
+            Arg.Any<ParticipationRecord>(), Arg.Any<Guid?>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(",\"autoApproveRule\":\"client-rule\"")]
+    [InlineData(",\"delegatedTo\":\"delegate-1\"")]
+    [InlineData(",\"delegatedAttestation\":{\"id\":\"x\"}")]
+    [InlineData(",\"delegatedSignature\":{\"algorithm\":\"ES256\",\"value\":\"x\",\"keyId\":\"k\"}")]
+    public async Task LegacyClient_DirectWithStrayRuleOrDelegationData_IsRejected(string extra)
+    {
+        var request = CreatePendingRequest();
+        var device = CreateDevice();
+        var payload = CreatePayloadWithMethod("Direct", extra);
+
+        _deviceRepo.GetByIdAsync(_deviceId, Arg.Any<CancellationToken>()).Returns(device);
+        _pendingRequestRepo.GetByIdAsync(request.Id, Arg.Any<CancellationToken>()).Returns(request);
+        _signatureVerifier.Verify(payload, "sig", device.PublicKey!).Returns(true);
+
+        var result = await _sut.ProcessDeviceAttestationAsync(
+            _deviceId, _userId, request.Id.ToString(), payload, "sig");
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("VALIDATION_ERROR");
+    }
+
+    private PendingRequest CreatePendingRequest() => new()
+    {
+        Id = Guid.NewGuid(),
+        AppRegistrationId = Guid.NewGuid(),
+        UserId = _userId,
+        Status = "Pending",
+        RequestPayload = "{}",
+        AppId = "bank.test",
+        ActionSummary = "Approve payment",
+        Type = "Confirm",
+        CreatedAt = Now.AddMinutes(-10),
+        ExpiresAt = Now.AddMinutes(30)
+    };
+
+    private Device CreateDevice() => new()
+    {
+        Id = _deviceId,
+        UserId = _userId,
+        Name = "Test Phone",
+        DeviceType = "mobile",
+        PublicKey = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg...\n-----END PUBLIC KEY-----",
+        KeyAlgorithm = "ES256",
+        DeviceToken = "device-token-123",
+        IsActive = true,
+        RegisteredAt = Now.AddDays(-30)
+    };
+
+    private string CreatePayloadWithMethod(string method, string extra) =>
+        $$"""{"requestId":"{{Guid.NewGuid()}}","decision":"approve","decisionTimestamp":"{{Now:o}}","method":"{{method}}"{{extra}}}""";
 }

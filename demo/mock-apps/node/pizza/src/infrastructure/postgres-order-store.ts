@@ -76,6 +76,26 @@ export class PostgresOrderStore implements IOrderStore {
     );
   }
 
+  async transitionIfStatus(
+    id: string,
+    userId: string,
+    expectedStatus: Order['status'],
+    newStatus: Order['status'],
+    participationStatus: Order['participationStatus'],
+    updatedAt: string,
+  ): Promise<Order | null> {
+    const result = await this.pool.query(
+      `UPDATE pizza.orders
+          SET status = $4,
+              participation_status = COALESCE($5, participation_status),
+              updated_at = $6
+        WHERE id = $1 AND user_id = $2 AND status = $3
+        RETURNING *`,
+      [id, userId, expectedStatus, newStatus, participationStatus ?? null, updatedAt],
+    );
+    return result.rows.length > 0 ? this.mapRow(result.rows[0]) : null;
+  }
+
   private mapRow(row: Record<string, unknown>): Order {
     return {
       id: row.id as string,

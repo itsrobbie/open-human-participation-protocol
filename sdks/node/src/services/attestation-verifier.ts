@@ -8,6 +8,7 @@ import type {
   SignatureInfo,
   VerificationResult,
 } from '../domain/types.js';
+import { requestIdsMatch } from './request-id.js';
 import type { HttpClient } from '../infrastructure/http-client.js';
 import type { MetadataDiscovery } from '../infrastructure/metadata-discovery.js';
 
@@ -17,6 +18,19 @@ export interface VerifyDeviceAttestationOptions {
   /** Expected request ID the verified decision must be bound to. */
   expectedRequestId?: string;
 }
+
+export interface VerifyOptions {
+  /**
+   * When true, only a direct resolution satisfies verification. Automated
+   * (auto-approved, including historical spellings) and delegated results
+   * are rejected even when their evidence is otherwise valid.
+   */
+  requireDirect?: boolean;
+  /** Expected request ID the attested decision must be bound to. */
+  expectedRequestId?: string;
+}
+
+type CanonicalResolutionMethod = 'direct' | 'auto-approved' | 'delegated';
 
 /**
  * Verifies attestation envelope signatures using the Resolver's JWKS.
@@ -30,8 +44,15 @@ export class AttestationVerifier {
     this.discovery = discovery;
   }
 
-  async verify(envelope: AttestationEnvelope, resolverBaseUrl: string): Promise<VerificationResult> {
-    return this.verifyWithOptions(envelope, resolverBaseUrl, {});
+  async verify(
+    envelope: AttestationEnvelope,
+    resolverBaseUrl: string,
+    options: VerifyOptions = {},
+  ): Promise<VerificationResult> {
+    return this.verifyWithOptions(envelope, resolverBaseUrl, {
+      requireDirect: options.requireDirect,
+      expectedRequestId: options.expectedRequestId,
+    });
   }
 
   async verifyDeviceAttestation(
@@ -48,30 +69,54 @@ export class AttestationVerifier {
   private async verifyWithOptions(
     envelope: AttestationEnvelope,
     resolverBaseUrl: string,
-    options: VerifyDeviceAttestationOptions,
+    options: VerifyDeviceAttestationOptions & VerifyOptions,
   ): Promise<VerificationResult> {
+    if (
+      !isRecord(envelope) ||
+      !isRecord(envelope.innerAttestation) ||
+      !isRecord(envelope.outerSignature)
+    ) {
+      return { valid: false, error: 'Attestation envelope is invalid' };
+    }
+
     const jwks = await this.fetchJwks(resolverBaseUrl);
     if (jwks instanceof Error) {
       return { valid: false, error: jwks.message };
     }
 
-    // System.Text.Json emits supplementary characters as two uppercase UTF-16
-    // escapes. Older JS signers may instead have signed the literal UTF-8.
-    const json = JSON.stringify(envelope.innerAttestation);
-    const canonical = json.replace(/[\uD800-\uDFFF]/g, unit =>
-      '\\u' + unit.charCodeAt(0).toString(16).toUpperCase(),
-    );
-    const check = (text: string) =>
-      verifyResolverSignature(Buffer.from(text, 'utf8'), envelope.outerSignature, jwks);
-    let legacy = check(canonical);
-    if (!legacy.valid && !legacy.error && canonical !== json) {
-      legacy = check(json);
+    // The outer signature covers the whole inner attestation exactly as
+    // received, including its signed method spelling and evidence fields.
+    const outer = verifySignedJson(envelope.innerAttestation, envelope.outerSignature, jwks);
+    if (outer.error) {
+      return { valid: false, error: outer.error };
     }
-    if (legacy.error) {
-      return { valid: false, error: legacy.error };
-    }
-    if (!legacy.valid) {
+    if (!outer.valid) {
       return { valid: false, error: 'Signature verification failed' };
+    }
+
+    let evidenceError: string | undefined;
+    try {
+      evidenceError = validateResolutionEvidence(
+        envelope.innerAttestation,
+        jwks,
+        envelope.outerSignature.keyId,
+      );
+    } catch {
+      evidenceError = 'Attestation resolution evidence is invalid';
+    }
+    if (evidenceError) {
+      return { valid: false, error: evidenceError };
+    }
+
+    const method = canonicalResolutionMethod(envelope.innerAttestation.resolution.method);
+    if ((options.requireDirect || options.requireDevice) && method !== 'direct') {
+      return { valid: false, error: 'A direct resolution is required' };
+    }
+    if (
+      options.expectedRequestId !== undefined &&
+      !requestIdsMatch(options.expectedRequestId, envelope.innerAttestation.requestId)
+    ) {
+      return { valid: false, error: 'Attestation requestId does not match expected request' };
     }
 
     const deviceProof = envelope.deviceAttestation;
@@ -80,6 +125,12 @@ export class AttestationVerifier {
         return { valid: false, error: 'Device attestation is required but missing' };
       }
       return { valid: true };
+    }
+
+    // Embedded device proof is direct-device evidence only; it never
+    // upgrades an automated or delegated result.
+    if (method !== 'direct') {
+      return { valid: false, error: 'Device attestation is only valid for direct resolutions' };
     }
 
     return this.verifyDeviceLayer(envelope, deviceProof, jwks, options.expectedRequestId);
@@ -182,7 +233,7 @@ export class AttestationVerifier {
     if (mismatch) {
       return { valid: false, error: `Device attestation field mismatch: ${mismatch}` };
     }
-    if (expectedRequestId !== undefined && devicePayload.requestId !== expectedRequestId) {
+    if (expectedRequestId !== undefined && !requestIdsMatch(expectedRequestId, devicePayload.requestId)) {
       return { valid: false, error: 'Device attestation requestId does not match expected request' };
     }
 
@@ -307,7 +358,7 @@ function findFieldMismatch(
   devicePayload: Record<string, unknown>,
 ): string | undefined {
   if (devicePayload.id !== inner.id) return 'id';
-  if (devicePayload.requestId !== inner.requestId) return 'requestId';
+  if (!requestIdsMatch(inner.requestId, devicePayload.requestId)) return 'requestId';
   if (devicePayload.version !== inner.version) return 'version';
   if (!sameInstant(devicePayload.issuedAt, inner.issuedAt)) return 'issuedAt';
 
@@ -337,14 +388,84 @@ function findFieldMismatch(
   ) {
     return 'resolution.endpoint';
   }
+  if (!sameOptionalString(resolution.autoApproveRule, inner.resolution.autoApproveRule)) {
+    return 'resolution.autoApproveRule';
+  }
+  if (!sameOptionalString(resolution.delegatedTo, inner.resolution.delegatedTo)) {
+    return 'resolution.delegatedTo';
+  }
+  if (!sameDelegatedEvidence(resolution, inner.resolution)) {
+    return 'resolution.delegatedAttestation';
+  }
   return undefined;
 }
 
+function sameOptionalString(a: unknown, b: string | undefined): boolean {
+  if (a === undefined && b === undefined) return true;
+  return a === b;
+}
+
+function sameDelegatedEvidence(
+  deviceResolution: Record<string, unknown>,
+  innerResolution: ParticipationAttestation['resolution'],
+): boolean {
+  const deviceNested = deviceResolution.delegatedAttestation;
+  const deviceSignature = deviceResolution.delegatedSignature;
+  const innerNested = innerResolution.delegatedAttestation;
+  const innerSignature = innerResolution.delegatedSignature;
+  if (deviceNested === undefined && innerNested === undefined) {
+    return deviceSignature === undefined && innerSignature === undefined;
+  }
+  if (!isRecord(deviceNested) || !isRecord(innerNested)) return false;
+  if (JSON.stringify(deviceNested) !== JSON.stringify(innerNested)) return false;
+  if (deviceSignature === undefined && innerSignature === undefined) return true;
+  if (!isRecord(deviceSignature) || !isRecord(innerSignature)) return false;
+  return (
+    deviceSignature.algorithm === innerSignature.algorithm &&
+    deviceSignature.value === innerSignature.value &&
+    deviceSignature.keyId === innerSignature.keyId
+  );
+}
+
+const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
+
+function parseInstant(value: unknown): { seconds: number; fraction: string } | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = ISO_INSTANT.exec(value);
+  if (!match) return undefined;
+  const [, year, month, day, hour, minute, second, fraction = '', offset] = match;
+  // Parse only whole seconds: Date.parse would collapse sub-millisecond
+  // digits (.NET carries up to 7), so keep the fraction as digits.
+  const time = Date.parse(
+    `${year}-${month}-${day}T${hour}:${minute}:${second}${offset}`,
+  );
+  if (!Number.isFinite(time)) return undefined;
+  const offsetMatch = offset === 'Z' ? undefined : /([+-])(\d{2}):(\d{2})$/.exec(offset);
+  const offsetMinutes = offsetMatch
+    ? (offsetMatch[1] === '-' ? -1 : 1) * (Number(offsetMatch[2]) * 60 + Number(offsetMatch[3]))
+    : 0;
+  const wall = new Date(time + offsetMinutes * 60_000);
+  if (
+    wall.getUTCFullYear() !== Number(year) ||
+    wall.getUTCMonth() + 1 !== Number(month) ||
+    wall.getUTCDate() !== Number(day) ||
+    wall.getUTCHours() !== Number(hour) ||
+    wall.getUTCMinutes() !== Number(minute) ||
+    wall.getUTCSeconds() !== Number(second)
+  ) {
+    return undefined;
+  }
+  return { seconds: time / 1000, fraction };
+}
+
 function sameInstant(a: unknown, b: string): boolean {
-  if (typeof a !== 'string') return false;
-  const aTime = Date.parse(a);
-  const bTime = Date.parse(b);
-  return Number.isFinite(aTime) && Number.isFinite(bTime) && aTime === bTime;
+  const left = parseInstant(a);
+  const right = parseInstant(b);
+  if (!left || !right || left.seconds !== right.seconds) return false;
+  // Offsets are whole minutes, so fractions compare directly. Pad, never
+  // truncate, so .123 equals .1230000 but .1234567 differs from .1234568.
+  const width = Math.max(left.fraction.length, right.fraction.length);
+  return left.fraction.padEnd(width, '0') === right.fraction.padEnd(width, '0');
 }
 
 function sameDecisionValue(a: unknown, b: unknown): boolean {
@@ -353,4 +474,166 @@ function sameDecisionValue(a: unknown, b: unknown): boolean {
     return a.length === b.length && a.every((value, index) => value === b[index]);
   }
   return a === b;
+}
+
+function canonicalResolutionMethod(
+  method: ParticipationAttestation['resolution']['method'],
+): CanonicalResolutionMethod | undefined {
+  if (method === 'direct') return 'direct';
+  if (method === 'delegated') return 'delegated';
+  if (method === 'auto-approved' || method === 'autoApproved' || method === 'auto_approved') {
+    return 'auto-approved';
+  }
+  return undefined;
+}
+
+function isNonblank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function hasDelegationEvidence(resolution: ParticipationAttestation['resolution']): boolean {
+  return (
+    resolution.autoApproveRule != null ||
+    resolution.delegatedTo != null ||
+    resolution.delegatedAttestation != null ||
+    resolution.delegatedSignature != null
+  );
+}
+
+function validateResolutionEvidence(
+  inner: ParticipationAttestation,
+  jwks: JwkSet,
+  outerKeyId: string,
+): string | undefined {
+  const resolution = inner.resolution;
+  if (!isRecord(resolution) || !isRecord(resolution.endpoint)) {
+    return 'Attestation resolution is invalid';
+  }
+  if (!isNonblank(resolution.endpoint.type) || !isNonblank(resolution.endpoint.id)) {
+    return 'Attestation resolution endpoint is invalid';
+  }
+  if (!isRecord(inner.decision) || !parseInstant(inner.decision.timestamp)) {
+    return 'Attestation decision timestamp is invalid';
+  }
+
+  const method = canonicalResolutionMethod(resolution.method);
+  if (!method) {
+    return 'Attestation resolution method is unsupported';
+  }
+
+  if (method === 'direct') {
+    return hasDelegationEvidence(resolution)
+      ? 'Direct attestation must not carry rule or delegation evidence'
+      : undefined;
+  }
+
+  if (method === 'auto-approved') {
+    if (!isNonblank(resolution.autoApproveRule)) {
+      return 'Auto-approved attestation requires an autoApproveRule';
+    }
+    if (
+      resolution.delegatedTo != null ||
+      resolution.delegatedAttestation != null ||
+      resolution.delegatedSignature != null
+    ) {
+      return 'Auto-approved attestation must not carry delegation evidence';
+    }
+    return undefined;
+  }
+
+  // Delegated: same trusted Resolver, one hop. The nested attestation is
+  // the delegate's own direct browser answer to the same request; the
+  // provider signature over it is verified against the same JWKS.
+  if (!isNonblank(resolution.delegatedTo)) {
+    return 'Delegated attestation requires delegatedTo';
+  }
+  if (resolution.autoApproveRule != null) {
+    return 'Delegated attestation must not carry an autoApproveRule';
+  }
+  const nested = resolution.delegatedAttestation;
+  if (!isRecord(nested)) {
+    return 'Delegated attestation requires delegatedAttestation';
+  }
+  const nestedSignature = resolution.delegatedSignature;
+  if (!isRecord(nestedSignature)) {
+    return 'Delegated attestation requires delegatedSignature';
+  }
+  if (nestedSignature.keyId !== outerKeyId) {
+    return 'Delegated attestation signature key does not match the Resolver key';
+  }
+  if (nestedSignature.algorithm !== 'ES256') {
+    return 'Delegated attestation signature algorithm is unsupported';
+  }
+
+  const nestedError = validateNestedAttestation(inner, nested, resolution.delegatedTo);
+  if (nestedError) {
+    return nestedError;
+  }
+
+  const delegated = verifySignedJson(nested, nestedSignature, jwks);
+  if (delegated.error) {
+    return delegated.error;
+  }
+  if (!delegated.valid) {
+    return 'Delegated attestation signature verification failed';
+  }
+  return undefined;
+}
+
+function validateNestedAttestation(
+  outer: ParticipationAttestation,
+  nested: Record<string, unknown>,
+  delegatedTo: string,
+): string | undefined {
+  const resolution = nested.resolution;
+  const decision = nested.decision;
+  if (!isRecord(resolution) || !isRecord(resolution.endpoint) || !isRecord(decision)) {
+    return 'Delegated attestation nested evidence is invalid';
+  }
+  if (canonicalResolutionMethod(resolution.method as ParticipationAttestation['resolution']['method']) !== 'direct') {
+    return 'Delegated attestation nested attestation must be direct';
+  }
+  if (resolution.endpoint.type !== 'browser' || resolution.endpoint.id !== `web:${delegatedTo}`) {
+    return 'Delegated attestation nested endpoint does not match delegatedTo';
+  }
+  if (!requestIdsMatch(outer.requestId, nested.requestId) || nested.version !== outer.version) {
+    return 'Delegated attestation nested attestation is bound to a different request';
+  }
+  if (!sameDecision(decision, outer.decision)) {
+    return 'Delegated attestation nested decision does not match the outer decision';
+  }
+  if (hasDelegationEvidence(resolution as unknown as ParticipationAttestation['resolution'])) {
+    return 'Delegated attestation nested attestation must not carry rule or delegation evidence';
+  }
+  return undefined;
+}
+
+function sameDecision(
+  nestedDecision: Record<string, unknown>,
+  outerDecision: ParticipationAttestation['decision'],
+): boolean {
+  if (!sameInstant(nestedDecision.timestamp, outerDecision.timestamp)) return false;
+  if (!sameDecisionValue(nestedDecision.selectedOption, outerDecision.selectedOption)) return false;
+  if (!sameDecisionValue(nestedDecision.selectedOptions, outerDecision.selectedOptions)) return false;
+  return sameDecisionValue(nestedDecision.value, outerDecision.value);
+}
+
+function verifySignedJson(
+  value: unknown,
+  signature: SignatureInfo,
+  jwks: JwkSet,
+): { valid: boolean; error?: string } {
+  // System.Text.Json emits supplementary characters as two uppercase UTF-16
+  // escapes. Older JS signers may instead have signed the literal UTF-8.
+  const json = JSON.stringify(value);
+  const canonical = json.replace(/[\uD800-\uDFFF]/g, (unit) =>
+    '\\u' + unit.charCodeAt(0).toString(16).toUpperCase(),
+  );
+  const check = (text: string) =>
+    verifyResolverSignature(Buffer.from(text, 'utf8'), signature, jwks);
+  let result = check(canonical);
+  if (!result.valid && !result.error && canonical !== json) {
+    result = check(json);
+  }
+  return result;
 }

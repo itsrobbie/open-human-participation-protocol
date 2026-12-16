@@ -7,6 +7,7 @@ namespace OHPP.Infrastructure.PostgreSQL.Repositories;
 public sealed class PendingRequestRepository : IPendingRequestRepository
 {
     private readonly AppDbContext _db;
+    private bool IsInMemory => _db.Database.ProviderName == "Microsoft.EntityFrameworkCore.InMemory";
 
     public PendingRequestRepository(AppDbContext db)
     {
@@ -20,7 +21,7 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
 
     public async Task<PendingRequest?> GetByIdForAppAsync(Guid id, Guid appRegistrationId, CancellationToken cancellationToken = default)
     {
-        return await _db.PendingRequests
+        return await _db.PendingRequests.AsNoTracking()
             .FirstOrDefaultAsync(r => r.Id == id && r.AppRegistrationId == appRegistrationId, cancellationToken);
     }
 
@@ -34,8 +35,75 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
     public async Task<IReadOnlyList<PendingRequest>> GetExpiredPendingAsync(DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         return await _db.PendingRequests
-            .Where(r => r.Status == "Pending" && r.ExpiresAt != null && r.ExpiresAt < now)
+            .Where(r => r.Status == "Pending" && r.ExpiresAt != null && r.ExpiresAt <= now)
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<PendingRequest>> GetDelegatedPendingAsync(
+        Guid delegateUserId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        return await _db.PendingRequests.AsNoTracking()
+            .Where(r => r.DelegatedToUserId == delegateUserId && r.Status == "Pending"
+                && (r.ExpiresAt == null || r.ExpiresAt > now))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<bool> TryDelegateAsync(Guid requestId, Guid ownerId, Guid delegateUserId, DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        var pending = _db.PendingRequests.Where(r => r.Id == requestId && r.UserId == ownerId
+            && r.DelegatedToUserId == null && r.Status == "Pending" && (r.ExpiresAt == null || r.ExpiresAt > now));
+
+        if (IsInMemory)
+        {
+            var request = await pending.SingleOrDefaultAsync(cancellationToken);
+            if (request is null)
+                return false;
+
+            request.DelegatedToUserId = delegateUserId;
+            await _db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+
+        return await pending.ExecuteUpdateAsync(
+            setters => setters.SetProperty(r => r.DelegatedToUserId, delegateUserId), cancellationToken) == 1;
+    }
+
+    public async Task<bool> TryCompleteAsync(ParticipationRecord record, Guid? expectedDelegateUserId,
+        DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var pending = _db.PendingRequests.Where(r => r.Id == record.RequestId && r.UserId == record.UserId
+            && r.AppRegistrationId == record.AppRegistrationId && r.Status == "Pending"
+            && r.DelegatedToUserId == expectedDelegateUserId);
+        pending = record.Status == "Expired"
+            ? pending.Where(r => r.ExpiresAt != null && r.ExpiresAt <= now)
+            : pending.Where(r => r.ExpiresAt == null || r.ExpiresAt > now);
+
+        if (IsInMemory)
+        {
+            var request = await pending.SingleOrDefaultAsync(cancellationToken);
+            if (request is null)
+                return false;
+
+            request.Status = record.Status;
+            request.ResolvedAt = record.ResolvedAt;
+            _db.ParticipationRecords.Add(record);
+            await _db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+
+        // Lock the pending row through the insert. If saving the record fails, the terminal update rolls back.
+        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+        var updated = await pending.ExecuteUpdateAsync(setters => setters
+            .SetProperty(r => r.Status, record.Status)
+            .SetProperty(r => r.ResolvedAt, record.ResolvedAt), cancellationToken);
+        if (updated != 1)
+            return false;
+
+        _db.ParticipationRecords.Add(record);
+        await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     public async Task<PendingRequest> CreateAsync(PendingRequest request, CancellationToken cancellationToken = default)
@@ -77,10 +145,15 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
         DateTimeOffset? resolvedAt,
         CancellationToken cancellationToken = default)
     {
-        if (_db.Database.ProviderName == "Microsoft.EntityFrameworkCore.InMemory")
+        var candidates = _db.PendingRequests.Where(request => request.Id == id && request.Status == expectedStatus);
+        // Direct device resolution can race with a browser delegation. The grant reserves the decision.
+        if (status == "Resolved")
+            candidates = candidates.Where(request => request.DelegatedToUserId == null);
+
+        if (IsInMemory)
         {
-            var request = await _db.PendingRequests.FindAsync(new object[] { id }, cancellationToken);
-            if (request is null || request.Status != expectedStatus)
+            var request = await candidates.SingleOrDefaultAsync(cancellationToken);
+            if (request is null)
                 return false;
 
             request.Status = status;
@@ -89,9 +162,7 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
             return true;
         }
 
-        var affectedRows = await _db.PendingRequests
-            .Where(request => request.Id == id && request.Status == expectedStatus)
-            .ExecuteUpdateAsync(
+        var affectedRows = await candidates.ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(request => request.Status, status)
                     .SetProperty(request => request.ResolvedAt, resolvedAt),
@@ -102,9 +173,17 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
 
     public async Task CancelAllForAppRegistrationAsync(Guid appRegistrationId, CancellationToken cancellationToken = default)
     {
-        var pending = await _db.PendingRequests
-            .Where(r => r.AppRegistrationId == appRegistrationId && r.Status == "Pending")
-            .ToListAsync(cancellationToken);
+        var pendingRequests = _db.PendingRequests
+            .Where(r => r.AppRegistrationId == appRegistrationId && r.Status == "Pending");
+
+        if (!IsInMemory)
+        {
+            await pendingRequests.ExecuteUpdateAsync(
+                setters => setters.SetProperty(r => r.Status, "Cancelled"), cancellationToken);
+            return;
+        }
+
+        var pending = await pendingRequests.ToListAsync(cancellationToken);
 
         foreach (var request in pending)
         {

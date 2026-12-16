@@ -28,7 +28,7 @@ To check an implementation, start with that file. Expect the signed request ID `
 
 - **Body format.** Send the request object directly. The reference Resolver also accepts the older single string field `payload` used by the .NET client. The Node.js client sends the object.
 - **Endpoint layout.** Both SDKs use the registered Resolver origin and discovered paths. Keep the cancel path beside the status path as described in [Ceremonies](02-ceremonies.md#polling-and-status).
-- **Verification.** The shared example uses ES256. Check [SDK differences](../06-getting-started/02-integrate-requester.md#sdk-support) before relying on other algorithms. A direct method label alone does not supply device evidence.
+- **Verification.** The shared example uses ES256. Check [SDK differences](../06-getting-started/02-integrate-requester.md#sdk-support) before relying on other algorithms. A direct method label alone does not supply device evidence. Check the signed method shape and apply your direct policy to the verified method; delegated results require the same-Resolver nested proof in [Resolution methods](01-message-schemas.md#resolution-methods).
 - **Optional capabilities.** Check support for each input and method. The [local substitution example](../../demo/interop/README.md) exercises `select` with two providers. It does not establish federation.
 - **Stronger evidence.** The isolated lab and local SDK policies explore additional checks. There is no baseline wire requirement for a protected display, human identity or review of the exact action. See [evidence requirements](05-proposals.md#evidence-requirements-and-strict-transport-future-work).
 

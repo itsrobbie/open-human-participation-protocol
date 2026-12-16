@@ -18,6 +18,8 @@ import {
 import { HttpClient, extractError } from '../infrastructure/http-client.js';
 import { MetadataDiscovery } from '../infrastructure/metadata-discovery.js';
 import { AttestationVerifier } from './attestation-verifier.js';
+import type { VerifyOptions } from './attestation-verifier.js';
+import { normalizeRequestId, requestIdsMatch } from './request-id.js';
 import { validateRequest } from './request-validator.js';
 
 interface ParticipateResponse {
@@ -114,8 +116,19 @@ export class OhppRequesterClient {
 
   /**
    * Polls the Resolver for the current status of a participation request.
+   *
+   * Pass `{ requireDirect: true }` when only a direct resolution may drive
+   * action: automated and delegated results then fail closed. A valid
+   * direct device proof additionally requires
+   * {@link OhppRequesterClient.verifyDeviceAttestation}; `requireDirect`
+   * alone satisfies the declared direct-policy check over the verified
+   * Resolver-signed method, not device evidence.
    */
-  async getStatus(requestId: string, userId: string): Promise<StatusResult> {
+  async getStatus(
+    requestId: string,
+    userId: string,
+    options: { requireDirect?: boolean } = {},
+  ): Promise<StatusResult> {
     const credentials = await this.credentialStore.get(userId, this.options.resolverUrl);
     if (!credentials) {
       return { success: false, error: 'No registration for user' };
@@ -180,7 +193,10 @@ export class OhppRequesterClient {
 
       let verificationResult: VerificationResult;
       try {
-        verificationResult = await this.verifier.verify(envelope, this.options.resolverUrl);
+        verificationResult = await this.verifier.verify(envelope, this.options.resolverUrl, {
+          requireDirect: options.requireDirect,
+          expectedRequestId: pollId,
+        });
       } catch {
         return { success: false, error: 'Attestation verification failed' };
       }
@@ -244,9 +260,19 @@ export class OhppRequesterClient {
 
   /**
    * Verifies an attestation envelope against the Resolver's JWKS.
+   *
+   * Pass options to bind the result to an expected request and/or require a
+   * direct resolution; automated and delegated results then fail closed.
+   * Request IDs match by UUID value across hyphenated/compact spellings
+   * (case-insensitive); opaque IDs must match exactly. This checks the
+   * Resolver-signed evidence only — a direct device proof additionally
+   * requires {@link OhppRequesterClient.verifyDeviceAttestation}.
    */
-  async verifyAttestation(envelope: AttestationEnvelope): Promise<VerificationResult> {
-    return this.verifier.verify(envelope, this.options.resolverUrl);
+  async verifyAttestation(
+    envelope: AttestationEnvelope,
+    options: VerifyOptions = {},
+  ): Promise<VerificationResult> {
+    return this.verifier.verify(envelope, this.options.resolverUrl, options);
   }
 
   /**
@@ -332,18 +358,4 @@ export class OhppRequesterClient {
       return false;
     }
   }
-}
-
-function canonicalUuid(value: string): string | null {
-  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value)) return value.toLowerCase();
-  if (/^[0-9a-fA-F]{32}$/.test(value)) {
-    const h = value.toLowerCase();
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-  }
-  return null;
-}
-/** Canonicalises D/N UUID spellings; legacy opaque ids pass through unchanged. */
-function normalizeRequestId(value: string): string { return canonicalUuid(value) ?? value; }
-function requestIdsMatch(expected: string, actual: string): boolean {
-  return normalizeRequestId(expected) === normalizeRequestId(actual);
 }

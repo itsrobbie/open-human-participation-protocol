@@ -1,0 +1,38 @@
+*{box-sizing:border-box}
+:root{--ink:#1c1710;--muted:#6b5f4e;--bg:#fff7ea;--card:#fffdf8;--accent:#e8531a;--accent2:#ffb400;--ok:#137547;--bad:#b42318;--line:#ead9bd}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(900px 500px at 15% -10%,#ffe3b3 0,transparent 60%),radial-gradient(700px 500px at 95% 0,#ffd9c9 0,transparent 55%),var(--bg);color:var(--ink)}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:1rem clamp(1rem,4vw,2.5rem);flex-wrap:wrap}
+.brand{display:flex;gap:.7rem;align-items:center}.brand-mark{font-size:2rem;background:#fff;border:2px solid var(--line);border-radius:14px;padding:.25rem .5rem}
+.brand strong{display:block;font-size:1.15rem}.brand small{color:var(--muted)}
+.layout{width:min(1100px,100% - 2rem);margin:0 auto;display:grid;gap:1.25rem;padding-bottom:2rem}
+.card{background:var(--card);border:2px solid var(--line);border-radius:22px;padding:clamp(1.25rem,3vw,2rem);box-shadow:0 14px 35px rgba(120,70,10,.10)}
+.kicker{text-transform:uppercase;letter-spacing:.14em;font-size:.75rem;font-weight:800;color:var(--accent);margin:0 0 .4rem}
+h1{margin:.2rem 0 .6rem;font-size:clamp(1.7rem,4.5vw,2.7rem);line-height:1.08;max-width:22ch}
+.lede{font-size:1.05rem;line-height:1.55;color:#3d3425;max-width:68ch}
+.connection{display:inline-block;margin:.8rem 0 1.2rem;padding:.5rem .9rem;border-radius:999px;font-weight:700;background:#f3e8cf;border:1px solid var(--line)}
+.connection[data-state="true"]{background:#ddf3e4;border-color:#9fd3ae;color:#0b4f2c}
+.connection[data-state="false"]{background:#ffe9e0;border-color:#ffb59d;color:#7a2b0e}
+.steps{list-style:none;display:grid;grid-template-columns:repeat(5,1fr);gap:.5rem;padding:0;margin:0 0 1.2rem}
+.step{display:flex;flex-direction:column;gap:.4rem;align-items:flex-start;padding:.7rem;border-radius:14px;background:#f8efdb;color:var(--muted);font-weight:700;font-size:.9rem}
+.step-dot{width:1.6rem;height:1.6rem;border-radius:50%;background:#fff;border:2px solid var(--line);display:grid;place-items:center}
+.step.done{background:#e9f6ee;color:var(--ink)}.step.done .step-dot{background:var(--ok);border-color:var(--ok);color:#fff}
+.step.active{background:#fff;border:2px solid var(--accent2)}.step.active .step-dot{background:var(--accent);border-color:var(--accent);color:#fff}
+.message{min-height:2.6em;font-size:1.05rem;line-height:1.5;background:#fff8e8;border:1px dashed var(--accent2);border-radius:14px;padding:.9rem 1rem}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:.8rem;margin:1rem 0}
+.fact{background:#fff;border:1px solid var(--line);border-radius:14px;padding:.8rem 1rem}.fact dt{color:var(--muted);font-size:.82rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em}.fact dd{margin:.3rem 0 0;font-weight:800;word-break:break-all}
+.actions{display:flex;gap:.8rem;flex-wrap:wrap;margin-top:1rem}
+.btn{border:0;border-radius:999px;padding:.65rem 1.2rem;font-weight:800;cursor:pointer;font-size:1rem}
+.btn.primary{background:linear-gradient(135deg,var(--accent),#ff7a1a);color:#fff}.btn.primary:hover{filter:brightness(1.05)}
+.btn.secondary{background:#fff;border:2px solid var(--line);color:var(--ink)}
+.btn.ghost{background:#fff;border:2px solid var(--line)}
+.btn.large{padding:.9rem 1.6rem;font-size:1.08rem}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.result{margin-top:1rem;padding:1rem 1.2rem;border-radius:14px;font-weight:700;line-height:1.5}
+.result.confirmed{background:#ddf3e4;border:2px solid #7cc79a;color:#0b4f2c}
+.result.cancelled,.result.problem{background:#ffe4de;border:2px solid #ffa08a;color:#7a1f12}
+.help h2{margin-top:0}.help-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem}
+.help article{background:#fff;border:1px solid var(--line);border-radius:16px;padding:1rem 1.1rem;line-height:1.55}
+.note{color:var(--muted)}
+.footer{text-align:center;color:var(--muted);padding:0 1rem 2rem;font-size:.9rem}
+.signed-in{font-weight:800;margin-right:.5rem}
+@media(max-width:760px){.steps{grid-template-columns:1fr}.facts,.help-grid{grid-template-columns:1fr}.topbar{justify-content:flex-start}}

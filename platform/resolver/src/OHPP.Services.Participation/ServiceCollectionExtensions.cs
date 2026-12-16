@@ -15,6 +15,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IRequestLifecycleManager, RequestLifecycleManager>();
         services.AddScoped<IExpiryEnforcementService, ExpiryEnforcementService>();
         services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<ProviderParticipationService>();
 
         return services;
     }

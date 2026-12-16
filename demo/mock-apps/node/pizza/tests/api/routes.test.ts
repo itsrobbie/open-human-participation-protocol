@@ -49,6 +49,7 @@ function createMockOrderService() {
   return {
     create: vi.fn(async () => ({ success: true, order: { id: 'ord-1', status: 'confirmed', items: [], total: 999 } })),
     cancel: vi.fn(async (id: string, _userId: string) => {
+      if (id === 'changed') return { success: false, conflict: true, error: 'Order changed' };
       if (id === 'not-found') return { success: false, error: 'Order not found' };
       return { success: true, order: { id, status: 'cancelled' } };
     }),
@@ -203,6 +204,11 @@ describe('Pizza API Routes', () => {
   });
 
   describe('POST /api/orders/:id/cancel', () => {
+    it('maps a cancellation conflict to HTTP 409', async () => {
+      const res = await request(app).post('/api/orders/changed/cancel');
+      expect(res.status).toBe(409);
+    });
+
     it('cancels existing order', async () => {
       const res = await request(app).post('/api/orders/ord-1/cancel');
       expect(res.status).toBe(200);
@@ -315,5 +321,61 @@ describe('Pizza API Routes', () => {
       const res = await request(app).get('/api/orders/ohpp-pizza/status?flowId=flow-done');
       expect(res.body.flow.id).toBe('flow-done');
     });
+  });
+});
+
+describe('Order-agent client scope (azp=ohpp-order-agent)', () => {
+  function appWithPrincipal(azp?: string) {
+    const agentApp = express();
+    agentApp.use(express.json());
+    const auth = (req: express.Request, _res: express.Response, next: express.NextFunction) => {
+      (req as any).userId = 'test-user';
+      (req as any).tokenPayload = { ohpp_user_id: 'test-user', ...(azp ? { azp } : {}) };
+      next();
+    };
+    agentApp.use('/api', auth, createApiRoutes({
+      menuStore: createMockMenuStore(),
+      orderService: createMockOrderService(),
+      standardOrderService: createMockStandardOrderService(),
+      flowController: createMockFlowController(),
+      registrationStore: createMockRegistrationStore(),
+      challengeGenerator: new ChallengeGenerator({ appId: 'pizza.demo.test' }),
+    }));
+    return agentApp;
+  }
+
+  it('allows menu list, link status, order creation and order status polling', async () => {
+    const agentApp = appWithPrincipal('ohpp-order-agent');
+
+    expect((await request(agentApp).get('/api/menu')).status).toBe(200);
+    expect((await request(agentApp).get('/api/ohpp/status')).status).toBe(200);
+    const created = await request(agentApp).post('/api/orders').send({
+      items: [{ id: 'ci-1', menuItemId: 'margherita', name: 'Margherita', quantity: 1, unitPrice: 999, totalPrice: 999 }],
+      deliveryAddress: { line1: '1 Test St', city: 'London', postcode: 'E1 1AA' },
+    });
+    expect(created.status).toBe(200);
+    expect((await request(agentApp).get('/api/orders/ord-1/status')).status).toBe(200);
+  });
+
+  it('forbids history, detail, cancel, flow, registration and disconnect', async () => {
+    const agentApp = appWithPrincipal('ohpp-order-agent');
+
+    expect((await request(agentApp).get('/api/orders')).status).toBe(403);
+    expect((await request(agentApp).get('/api/orders/ord-1')).status).toBe(403);
+    expect((await request(agentApp).post('/api/orders/ord-1/cancel')).status).toBe(403);
+    expect((await request(agentApp).post('/api/orders/ohpp-pizza')).status).toBe(403);
+    expect((await request(agentApp).get('/api/orders/ohpp-pizza/status')).status).toBe(403);
+    expect((await request(agentApp).post('/api/orders/ohpp-pizza/flow-1/advance')).status).toBe(403);
+    expect((await request(agentApp).post('/api/orders/ohpp-pizza/flow-1/cancel')).status).toBe(403);
+    expect((await request(agentApp).post('/api/ohpp/generate-challenge')).status).toBe(403);
+    expect((await request(agentApp).delete('/api/ohpp/disconnect')).status).toBe(403);
+  });
+
+  it('leaves normal clients unrestricted', async () => {
+    const userApp = appWithPrincipal(undefined);
+
+    expect((await request(userApp).get('/api/orders')).status).toBe(200);
+    expect((await request(userApp).delete('/api/ohpp/disconnect')).status).toBe(200);
+    expect((await request(userApp).post('/api/orders/ohpp-pizza')).status).toBe(200);
   });
 });

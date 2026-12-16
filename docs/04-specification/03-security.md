@@ -63,7 +63,7 @@ A direct response with embedded device proof involves three signature checks (se
 
 | Algorithm | Key type | Curve | Notes |
 |-----------|----------|-------|-------|
-| ES256 | EC | P-256 | Resolver signatures and embedded device proof. SHA-256, 64-byte P1363 signatures, unpadded base64url. |
+| ES256 | EC | P-256 | Resolver signatures, delegated signatures and embedded device proof. SHA-256, 64-byte P1363 signatures, unpadded base64url. |
 | EdDSA | OKP | Ed25519 | Outer-signature readers may support it where the Resolver advertises it. Not used for embedded device proof in this version. |
 
 No other algorithms are permitted. This keeps the verification surface small and auditable.
@@ -73,10 +73,11 @@ No other algorithms are permitted. This keeps the verification surface small and
 Any party can verify an attestation by:
 1. Fetching the Resolver's JWKS from `endpoints.keys`
 2. Matching `outerSignature.keyId` to a `kid` in the key set and verifying the Resolver signature over the inner attestation
-3. Checking `innerAttestation.requestId` is the expected request and reading the typed answer from the verified inner attestation
-4. When device proof is required, additionally verifying `deviceAttestation` strictly: Resolver signature over the raw decoded `signedInner` bytes with the same JWKS key, device signature over the raw decoded `payload` bytes with `publicKeyJwk`, matching device key identifier (`innerAttestation.signature.keyId` = `signedInner.signature.keyId` = `publicKeyJwk.kid` = `resolution.endpoint.id`), and matching every signed field between the two copies (timestamps compared as instants). A missing or invalid proof must be rejected for direct-device-required operations; never silently downgrade it to outer-only evidence and call it device proof.
+3. Checking the signed method shape for the declared method: every method needs a nonblank endpoint type and id; `direct` excludes rule and delegation fields; `auto-approved` requires a nonblank rule and no delegation fields; `delegated` requires the nested attestation and `delegatedSignature` checks in [Resolution methods](01-message-schemas.md#resolution-methods), verified against the same JWKS key. Unknown, inconsistent, unauthenticated or incomplete results must not drive action.
+4. Checking `innerAttestation.requestId` is the expected request and reading the typed answer from the verified inner attestation
+5. When device proof is required, additionally verifying `deviceAttestation` strictly (embedded proof is direct only and must not upgrade an automated or delegated result): Resolver signature over the raw decoded `signedInner` bytes with the same JWKS key, device signature over the raw decoded `payload` bytes with `publicKeyJwk`, matching device key identifier (`innerAttestation.signature.keyId` = `signedInner.signature.keyId` = `publicKeyJwk.kid` = `resolution.endpoint.id`), and matching every signed field between the two copies (timestamps compared as instants). A missing or invalid proof must be rejected for direct-device-required operations; never silently downgrade it to outer-only evidence and call it device proof.
 
-No live connection to the signing device is needed. No service calls beyond the JWKS fetch (which can be cached). A worked example with synthetic keys is in [device-attestation.json](examples/device-attestation.json). Even fully verified embedded proof establishes only typed participation under an enrolled key: it does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the same device public key can be correlated across recipients.
+No live connection to the signing device is needed. No service calls beyond the JWKS fetch (which can be cached). A worked example with synthetic keys is in [device-attestation.json](examples/device-attestation.json). Even fully verified embedded proof establishes only typed participation under an enrolled key: it does not prove human identity, comprehension, protected presentation, exact-action review, or physical presence, and the same device public key can be correlated across recipients. Verified delegated evidence in the current profile likewise proves only that the same trusted Resolver signed the delegate's nested answer for this request; it does not prove the delegate's individual identity.
 
 ---
 

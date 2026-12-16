@@ -41,7 +41,7 @@ fi
 # at 16 stacks (89 collisions, e.g. portal 3000 vs grafana 3001 once id>=1), so it
 # is replaced by a banded layout proven collision-free for ids 0..15:
 #   id 0   -> today's exact host port for every service (identity).
-#   id>=1  -> each service owns a contiguous 15-wide band in 20000..20374;
+#   id>=1  -> each service owns a contiguous 15-wide band in 20000..20389;
 #            host port = band_base + (id - 1).
 # p <today_base> <band_base> emits the right one for the current STACK_ID.
 p() {
@@ -54,7 +54,7 @@ p() {
 
 cat <<EOF
 # Derived for STACK_ID=${STACK_ID}. Stack 0 = identity (today's exact ports);
-# ids 1..$((MAX_STACKS - 1)) use the banded range 20000..20374 (collision-free).
+# ids 1..$((MAX_STACKS - 1)) use the banded range 20000..20389 (collision-free).
 STACK_ID=${STACK_ID}
 
 # Compose identity
@@ -97,4 +97,5 @@ OHPP_PORT_LANDING=$(p 8888 20315)
 OHPP_PORT_MINIO_CONSOLE=$(p 9001 20330)
 OHPP_PORT_MINIO_API=$(p 9002 20345)
 OHPP_PORT_PROMETHEUS=$(p 9090 20360)
+OHPP_PORT_AGENT=$(p 5070 20375)
 EOF

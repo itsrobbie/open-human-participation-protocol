@@ -6,6 +6,7 @@ using OHPP.Domain.Participation;
 using OHPP.Domain.Registration;
 using OHPP.Domain.Shared;
 using OHPP.Presentation.Api.Filters;
+using OHPP.Services.Participation;
 
 namespace OHPP.Presentation.Api.Controllers;
 
@@ -21,6 +22,7 @@ public sealed class PortalController : OhppControllerBase
     private readonly ITokenGenerator _tokenGenerator;
     private readonly ICounterSigningService _counterSigningService;
     private readonly IClock _clock;
+    private readonly ProviderParticipationService _providerParticipation;
 
     public PortalController(
         IUserRepository userRepo,
@@ -30,7 +32,8 @@ public sealed class PortalController : OhppControllerBase
         IParticipationRecordRepository recordRepo,
         ITokenGenerator tokenGenerator,
         ICounterSigningService counterSigningService,
-        IClock clock)
+        IClock clock,
+        ProviderParticipationService providerParticipation)
     {
         _userRepo = userRepo;
         _deviceRepo = deviceRepo;
@@ -40,6 +43,7 @@ public sealed class PortalController : OhppControllerBase
         _tokenGenerator = tokenGenerator;
         _counterSigningService = counterSigningService;
         _clock = clock;
+        _providerParticipation = providerParticipation;
     }
 
     // --- User Profile ---
@@ -222,9 +226,10 @@ public sealed class PortalController : OhppControllerBase
             return StatusCode(403, new { error = "Web approvals are disabled when you have registered devices" });
 
         var pending = await _pendingRepo.GetPendingByUserIdAsync(UserId);
+        var delegated = await _pendingRepo.GetDelegatedPendingAsync(UserId, _clock.UtcNow, HttpContext.RequestAborted);
 
         // Deserialise RequestPayload to expose full request details to the portal
-        var enriched = pending.Select(p =>
+        var enriched = pending.Concat(delegated).Select(p =>
         {
             var payload = TryParseRequestPayload(p.RequestPayload);
             return new
@@ -241,10 +246,25 @@ public sealed class PortalController : OhppControllerBase
                 keyboard = payload?.Keyboard,
                 expiresAt = p.ExpiresAt,
                 createdAt = p.CreatedAt,
+                delegatedTo = p.DelegatedToUserId,
+                delegatedToMe = p.UserId != UserId,
             };
         });
 
         return Ok(enriched);
+    }
+
+    [HttpPost("web-approvals/{requestId:guid}/delegate", Name = "DelegateWebApproval")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> WebDelegate(Guid requestId, [FromBody] WebDelegateRequest request)
+    {
+        if (await HasActiveDeviceWithKeyAsync())
+            return StatusCode(403, new { error = "Web approvals are disabled when you have registered devices" });
+
+        var result = await _providerParticipation.DelegateAsync(
+            requestId, UserId, request.DelegateUserId, HttpContext.RequestAborted);
+
+        return result.IsSuccess ? NoContent() : WebApprovalError(result.Error!);
     }
 
     [HttpPost("web-approvals/{requestId:guid}/resolve", Name = "ResolveWebApproval")]
@@ -254,11 +274,27 @@ public sealed class PortalController : OhppControllerBase
             return StatusCode(403, new { error = "Web approvals are disabled when you have registered devices" });
 
         var pending = await _pendingRepo.GetByIdAsync(requestId);
-        if (pending is null || pending.UserId != UserId)
+        if (pending is null || (pending.UserId != UserId && pending.DelegatedToUserId != UserId))
             return NotFound();
 
-        if (pending.Status != "Pending")
-            return Conflict(new { error = $"Request is already {pending.Status}" });
+        if (pending.UserId != UserId)
+        {
+            if (request.SelectedOptions is not null || request.Value is not null)
+                return BadRequest(new { error = "Only selectedOption is supported for a delegated decision" });
+
+            var result = await _providerParticipation.ResolveDelegatedAsync(
+                pending, UserId, request.SelectedOption, HttpContext.RequestAborted);
+            return result.IsSuccess
+                ? Ok(new { status = "resolved", selectedOption = request.SelectedOption, value = request.Value })
+                : WebApprovalError(result.Error!);
+        }
+
+        if (pending.Status != "Pending"
+            || (pending.ExpiresAt is { } expiry && expiry <= _clock.UtcNow))
+            return Conflict(new { error = "The request is no longer pending" });
+
+        if (pending.DelegatedToUserId is not null)
+            return Conflict(new { error = "The request is assigned to its delegate" });
 
         // Validate the response against the request's options (for Select/Multiselect)
         var validationError = ValidateWebResponse(request, pending);
@@ -285,10 +321,6 @@ public sealed class PortalController : OhppControllerBase
 
         // Always "Resolved" — the resolver does not interpret the answer semantically.
         // The requesting app reads the decision payload to determine what the user chose.
-        pending.Status = "Resolved";
-        pending.ResolvedAt = now;
-        await _pendingRepo.UpdateStatusAsync(pending.Id, "Resolved", now);
-
         var record = new ParticipationRecord
         {
             Id = Guid.NewGuid(),
@@ -306,10 +338,19 @@ public sealed class PortalController : OhppControllerBase
             CreatedAt = pending.CreatedAt,
             ResolvedAt = now
         };
-        await _recordRepo.CreateAsync(record);
+        if (!await _pendingRepo.TryCompleteAsync(record, pending.DelegatedToUserId, _clock.UtcNow, HttpContext.RequestAborted))
+            return Conflict(new { error = "The request is no longer pending" });
 
         return Ok(new { status = "resolved", selectedOption = request.SelectedOption, value = request.Value });
     }
+
+    private IActionResult WebApprovalError(Error error) => error.Code switch
+    {
+        "VALIDATION_ERROR" => BadRequest(new { error = error.Message }),
+        "NOT_FOUND" => NotFound(),
+        "CONFLICT" => Conflict(new { error = error.Message }),
+        _ => StatusCode(503, new { error = "Could not create the participation attestation" })
+    };
 
     private static string? ValidateWebResponse(WebResolveRequest request, PendingRequest pending)
     {
@@ -362,11 +403,13 @@ public sealed class PortalController : OhppControllerBase
     private async Task<bool> HasActiveDeviceWithKeyAsync()
     {
         var devices = await _deviceRepo.GetActiveByUserIdAsync(UserId);
-        return devices.Any(d => d.PublicKey is not null);
+        return WebApprovalEligibility.HasActiveKeyedDevice(devices);
     }
 }
 
 public sealed record CreateDeviceRequest(string Name, string DeviceType, string? DeviceIdentifier = null);
+
+public sealed record WebDelegateRequest(Guid DelegateUserId);
 
 public sealed record WebResolveRequest(
     string? SelectedOption,
