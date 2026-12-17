@@ -1,9 +1,9 @@
-import type { Pool } from 'pg';
+import type { PoolClient } from 'pg';
 import type { IProductStore } from '../domain/interfaces.js';
 import type { Product, ProductCategory } from '../domain/types.js';
 
 export class PostgresProductStore implements IProductStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: PoolClient) {}
 
   async getAll(): Promise<Product[]> {
     const result = await this.pool.query(

@@ -13,7 +13,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Docker
       ConnectionStrings__PostgreSQL: "Host=postgres;Database=${OHPP_DB_NAME:-ohpp};Username=ohpp;Password=${POSTGRES_PASSWORD:-ohpp_dev_password};SSL Mode=VerifyFull;Root Certificate=/certs/root_ca.crt"
-      Resolver__BaseUrl: "http://localhost:${OHPP_PORT_RESOLVER_HTTP:-5050}"
+      # Registrations name the provider origin that the requesting apps use.
+      Resolver__BaseUrl: "https://resolver:8443"
       Resolver__InternalBaseUrl: "http://resolver:8080"
       Resolver__Name: "OHPP Demo Resolver"
       Resolver__EncryptionKey: ${RESOLVER_ENCRYPTION_KEY:-dev-encryption-key-min-32-chars!!}
@@ -91,6 +92,14 @@ services:
       dockerfile: Dockerfile
     ports:
       - "${OHPP_PORT_LANDING:-8888}:80"
+    environment:
+      OHPP_PORT_BANK: ${OHPP_PORT_BANK:-5010}
+      OHPP_PORT_INSURANCE: ${OHPP_PORT_INSURANCE:-5020}
+      OHPP_PORT_PIZZA: ${OHPP_PORT_PIZZA:-5030}
+      OHPP_PORT_MARKETPLACE: ${OHPP_PORT_MARKETPLACE:-5040}
+      OHPP_PORT_RESOLVER_HTTP: ${OHPP_PORT_RESOLVER_HTTP:-5050}
+      OHPP_PORT_PORTAL: ${OHPP_PORT_PORTAL:-3000}
+      OHPP_PORT_AGENT: ${OHPP_PORT_AGENT:-5070}
     healthcheck:
       # Use 127.0.0.1 (not localhost): nginx listens on IPv4, but localhost can
       # resolve to IPv6 ::1 first inside the container, giving a false refusal.

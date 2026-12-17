@@ -385,7 +385,7 @@
           "InsuranceClaims.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
         "summary": "Disconnect OHPP registration",
-        "description": "Revokes the signed-in user's locally stored Resolver credentials.",
+        "description": "Revokes the signed-in user's locally stored Resolver credentials. In the trusted-origin profile, refused while a claim is awaiting participation.",
         "responses": {
           "200": {
             "description": "OK",
@@ -396,6 +396,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflict"
           }
         }
       }
@@ -620,6 +623,11 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "resolverOrigin": {
+            "type": "string",
+            "nullable": true,
+            "readOnly": true
           },
           "participationRequestId": {
             "type": "string",

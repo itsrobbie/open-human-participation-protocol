@@ -180,3 +180,8 @@ a.card:hover .ext { color: var(--indigo); }
   .brand { flex-direction: column; align-items: flex-start; gap: 14px; }
   .hero-inner { padding: 40px 20px 28px; }
 }
+
+body[data-world="1"] .dev-only,
+body:not([data-world="1"]) .world-only {
+  display: none;
+}

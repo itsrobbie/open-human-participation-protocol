@@ -67,6 +67,13 @@ export async function bootstrapDatabase(pool: Pool): Promise<void> {
       app_user_id TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    ALTER TABLE marketplace.pending_challenges
+      ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS resolver_base_url TEXT;
+    ALTER TABLE marketplace.purchases
+      ADD COLUMN IF NOT EXISTS evidence JSONB,
+      ADD COLUMN IF NOT EXISTS follow_up JSONB;
   `);
 
   // Seed products (idempotent via ON CONFLICT DO NOTHING)

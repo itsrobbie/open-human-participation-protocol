@@ -1,9 +1,9 @@
 import { v4 as uuid } from 'uuid';
 import type { IOrderStore, IClock } from '../domain/interfaces.js';
-import type { Order, OrderStatus, CartItem, DeliveryAddress } from '../domain/types.js';
+import type { ParticipationRecord, Order, OrderStatus, CartItem, DeliveryAddress } from '../domain/types.js';
 import { DELIVERY_FEE } from '../domain/types.js';
 
-export interface CreateOrderParams {
+export interface CreateOrderParams extends ParticipationRecord {
   userId: string;
   items: CartItem[];
   deliveryAddress: DeliveryAddress;
@@ -67,6 +67,9 @@ export class OrderService {
       deliveryAddress: params.deliveryAddress,
       scheduledFor: params.scheduledFor,
       specialInstructions: params.specialInstructions,
+      resolverBaseUrl: params.resolverBaseUrl,
+      challengeId: params.challengeId,
+      registrationId: params.registrationId,
       participationRequestId: params.participationRequestId,
       participationStatus: params.participationRequestId ? 'pending' : undefined,
       transactionId: params.transactionId,
@@ -119,6 +122,7 @@ export class OrderService {
     userId: string,
     newStatus: 'confirmed' | 'cancelled',
     participationStatus: Order['participationStatus'],
+    resolutionMethod?: string,
   ): Promise<OrderResult> {
     const settled = await this.orderStore.transitionIfStatus(
       orderId,
@@ -127,6 +131,7 @@ export class OrderService {
       newStatus,
       participationStatus,
       this.clock.isoNow(),
+      resolutionMethod,
     );
     if (settled) {
       return { success: true, order: settled };

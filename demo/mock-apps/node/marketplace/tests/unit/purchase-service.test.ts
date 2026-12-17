@@ -111,6 +111,34 @@ describe('PurchaseService', () => {
     service = new PurchaseService(purchaseStore, productStore, ohppClient, registrationStore, clock);
   });
 
+  it.each([
+    ['pending_confirmation', 'cancelled'],
+    ['confirmed', 'confirmed'],
+  ] as const)('retires unbound legacy participation on a %s purchase locally', async (status, finalStatus) => {
+    const legacy: Purchase = {
+      id: 'legacy', buyerId: 'owner', status, participationStatus: 'pending', participationRequestId: 'old-request',
+      items: [{ productId: 'prod-1', productName: 'Test Product', quantity: 1, unitPrice: 4999, totalPrice: 4999 }],
+      subtotal: 4999, shippingCost: SHIPPING_COST, total: 4999 + SHIPPING_COST, shippingAddress: makeAddress(),
+      createdAt: '2026-07-01T00:00:00Z', updatedAt: '2026-07-01T00:00:00Z',
+    };
+    await purchaseStore.save(structuredClone(legacy));
+    vi.mocked(purchaseStore.save).mockClear();
+
+    expect((await service.resolvePurchase(legacy.id, 'other')).success).toBe(false);
+    expect((await service.resolvePurchase(legacy.id, legacy.buyerId, true)).success).toBe(false);
+    expect(purchaseStore.save).not.toHaveBeenCalled();
+    await service.resolvePurchase(legacy.id, legacy.buyerId);
+    await service.resolvePurchase(legacy.id, legacy.buyerId);
+
+    expect(purchaseStore.save).toHaveBeenCalledOnce();
+    expect(await service.getHistory(legacy.buyerId)).toEqual([{
+      ...legacy, status: finalStatus, participationStatus: 'denied', updatedAt: clock.isoNow(),
+    }]);
+    expect(ohppClient.getStatus).not.toHaveBeenCalled();
+    expect(ohppClient.cancelRequest).not.toHaveBeenCalled();
+    expect(productStore.decrementStock).not.toHaveBeenCalled();
+  });
+
   describe('createPurchase', () => {
     it('standardAmount_sendsSelectRequest', async () => {
       const result = await service.createPurchase({
@@ -572,6 +600,36 @@ describe('PurchaseService', () => {
       expect(result.error).toContain('mismatch');
     });
 
+    it('ends a resolved mismatch and permits a fresh verification without changing the signed purchase', async () => {
+      const { purchase } = await service.createPurchase({
+        buyerId: 'owner', items: [{ productId: 'prod-expensive', quantity: 1 }], shippingAddress: makeAddress(),
+      });
+      const { id, buyerId } = purchase!;
+      vi.mocked(ohppClient.getStatus).mockResolvedValueOnce({
+        success: true, status: 'resolved', value: 'signature',
+        attestation: { innerAttestation: { resolution: { method: 'direct' } } } as any,
+      });
+      const original = structuredClone((await service.resolvePurchase(id, buyerId)).purchase!);
+      expect(original.signatureAttestationId).toBe('req-123');
+      vi.mocked(ohppClient.sendRequest).mockResolvedValueOnce({ success: true, requestId: 'verify-1' });
+      await service.requestTotalVerification(id, buyerId);
+      vi.mocked(purchaseStore.save).mockClear();
+      vi.mocked(ohppClient.getStatus).mockResolvedValueOnce({ success: true, status: 'resolved', value: '1.00' });
+
+      const result = await service.resolveTotalVerification(id, buyerId);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('mismatch');
+      expect(purchaseStore.save).toHaveBeenCalledOnce();
+      expect(await service.getById(id, buyerId)).toEqual({
+        ...original, participationStatus: 'denied', participationRequestId: undefined,
+        followUp: expect.objectContaining({ requestId: 'verify-1', type: 'number' }),
+      });
+      vi.mocked(ohppClient.sendRequest).mockResolvedValueOnce({ success: true, requestId: 'verify-2' });
+      expect((await service.requestTotalVerification(id, buyerId)).purchase?.participationRequestId).toBe('verify-2');
+      expect(productStore.decrementStock).toHaveBeenCalledOnce();
+    });
+
     it('nonNumericValue_returnsError', async () => {
       registrationStore = createMockRegistrationStore(false);
       service = new PurchaseService(purchaseStore, productStore, ohppClient, registrationStore, clock);
@@ -596,5 +654,115 @@ describe('PurchaseService', () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('Non-numeric');
     });
+  });
+});
+
+describe('Provider-bound checkout', () => {
+  const reference = 'https://resolver:8443';
+  const alternate = 'https://alternate:8443';
+  const owner = 'customer';
+  const params = { buyerId: owner, items: [{ productId: 'prod-1', quantity: 1 }], shippingAddress: makeAddress() };
+  const receipt = { resolverUrl: reference, requestId: '12345678-1234-4123-8123-123456789abc', delegatedTo: 'person' };
+
+  async function setup() {
+    const products = createMockProductStore([makeProduct()]);
+    const purchases = createMockPurchaseStore();
+    const checker = createMockRegistrationStore();
+    const link = { ...(await checker.getForAppUser(owner))!, resolverBaseUrl: alternate };
+    vi.mocked(checker.getForAppUser).mockResolvedValue(link);
+    const sdk = createMockOhppClient();
+    const clock = createMockClock();
+    const service = new PurchaseService(purchases, products, sdk, checker, clock, reference);
+    const created = await service.createPurchase({ ...params, agent: true });
+    return { service, products, sdk, link, checker, clock, id: created.purchase!.id };
+  }
+
+  it('expires a suspended checkout without accepting a late child or falling back to a local poll', async () => {
+    const { service, id, sdk, clock } = await setup();
+    await service.setGrant(id, owner, 'req-123', receipt);
+    await service.withdrawGrant(id, owner, receipt.requestId);
+    clock.now = () => new Date('2026-08-01T12:11:00Z');
+    expect((await service.resolvePurchase(id, owner)).purchase?.participationStatus).toBe('expired');
+    expect(sdk.getStatus).not.toHaveBeenCalled();
+  });
+
+  it.each(['auto-approved', 'delegated'])('retains a local %s outcome and its original provider after disconnect', async method => {
+    const { service, id, sdk, checker } = await setup();
+    vi.mocked(sdk.getStatus).mockResolvedValueOnce({
+      success: true, status: 'resolved', selectedOption: 'confirm',
+      attestation: { innerAttestation: { resolution: { method } } } as any,
+    });
+    expect((await service.resolvePurchase(id, owner)).purchase?.status).toBe('confirmed');
+    vi.mocked(checker.getForAppUser).mockResolvedValue(null);
+    const [past] = await service.getHistory(owner);
+    expect(past.evidence).toMatchObject({ resolutionMethod: method, resolverBaseUrl: alternate, requestId: 'req-123' });
+    expect(sdk.getStatus).toHaveBeenCalledWith('req-123', 'resolver-user-id', {});
+  });
+
+  it('blocks unchecked and signature purchases by the agent before stock or provider calls', async () => {
+    const sdk = createMockOhppClient();
+    for (const connected of [false, true]) {
+      const products = createMockProductStore([makeProduct({ price: connected ? 9501 : 899 })]);
+      const service = new PurchaseService(createMockPurchaseStore(), products, sdk, createMockRegistrationStore(connected), createMockClock());
+      expect((await service.createPurchase({ ...params, agent: true })).success).toBe(false);
+      expect(products.decrementStock).not.toHaveBeenCalled();
+    }
+    expect(sdk.sendRequest).not.toHaveBeenCalled();
+  });
+
+  it('never sends a pending request to a replacement link, including the same provider account', async () => {
+    const { id, service, sdk, link, checker } = await setup();
+    for (const change of [{ resolverBaseUrl: reference }, { challengeId: 'fresh' }]) {
+      vi.mocked(checker.getForAppUser).mockResolvedValue({ ...link, ...change });
+      expect((await service.resolvePurchase(id, owner)).success).toBe(false);
+      expect((await service.cancelPurchase(id, owner)).success).toBe(false);
+    }
+    expect(sdk.getStatus).not.toHaveBeenCalled();
+    expect(sdk.cancelRequest).not.toHaveBeenCalled();
+  });
+
+  it('withdraws locally, rejects stale grants and never retries failed verification with local policy', async () => {
+    const { service, products, sdk, id } = await setup();
+    const parent = 'req-123';
+    const grant = (details = receipt) => service.setGrant(id, owner, parent, details);
+    expect((await service.setGrant(id, 'other', parent, receipt)).success).toBe(false);
+    expect((await service.setGrant(id, owner, 'different', receipt)).success).toBe(false);
+    expect((await grant({ ...receipt, resolverUrl: 'https://elsewhere.test' })).success).toBe(false);
+    expect((await grant()).success).toBe(true);
+    const replacement = { ...receipt, requestId: receipt.requestId.replace('1234', '5678') };
+    expect((await grant(replacement)).success).toBe(false);
+    vi.mocked(sdk.getStatus).mockResolvedValueOnce({ success: false, error: 'wrong method' });
+    expect((await service.resolvePurchase(id, owner)).success).toBe(false);
+    expect(sdk.getStatus).toHaveBeenCalledTimes(1);
+    expect(sdk.getStatus).toHaveBeenCalledWith(parent, 'resolver-user-id', { crossProvider: receipt });
+    expect((await service.withdrawGrant(id, owner, receipt.requestId)).success).toBe(true);
+    expect((await grant({ ...receipt, requestId: receipt.requestId.toUpperCase() })).success).toBe(false);
+    expect((await service.resolvePurchase(id, owner)).purchase?.status).toBe('pending_confirmation');
+    expect(sdk.getStatus).toHaveBeenCalledTimes(1);
+    expect(products.decrementStock).not.toHaveBeenCalled();
+    expect((await grant(replacement)).success).toBe(true);
+    vi.mocked(sdk.getStatus).mockResolvedValueOnce({
+      success: true, status: 'resolved', selectedOption: 'confirm',
+      attestation: { innerAttestation: { resolution: { method: 'delegated', forwarded: { resolver: reference } } } } as any,
+    });
+    await service.resolvePurchase(id, owner, true);
+    expect(sdk.getStatus).toHaveBeenLastCalledWith(parent, 'resolver-user-id', { crossProvider: replacement });
+    expect((await service.resolvePurchase(id, owner)).purchase).toMatchObject({
+      status: 'confirmed', evidence: { resolverBaseUrl: alternate, challengeId: 'ch-1', resolutionMethod: 'delegated', grant: replacement },
+    });
+    expect(products.decrementStock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a value response to select and cancels via the linked user', async () => {
+    const { service, products, sdk, id } = await setup();
+    vi.mocked(sdk.getStatus).mockResolvedValueOnce({
+      success: true, status: 'resolved', value: 'unexpected',
+      attestation: { innerAttestation: { resolution: { method: 'direct' } } } as any,
+    });
+    await service.resolvePurchase(id, owner);
+    expect(products.decrementStock).not.toHaveBeenCalled();
+    const other = await service.createPurchase(params);
+    expect((await service.cancelPurchase(other.purchase!.id, owner)).purchase?.status).toBe('cancelled');
+    expect(sdk.cancelRequest).toHaveBeenCalledWith('req-123', 'resolver-user-id');
   });
 });

@@ -647,7 +647,8 @@ function createClaimCard(claim) {
     <strong>Timeline</strong>
     <p>${claim.status === "Draft" ? "Draft saved" : "Created"} ${formatDateTime(claim.createdAt)}</p>
     <p>Last updated ${formatDateTime(claim.updatedAt)}</p>
-    ${claim.participationRequestId ? `<p>Participation request ${claim.participationRequestId}</p>` : ""}
+    ${claim.participationRequestId ? `<p>Participation request ${escapeHtml(claim.participationRequestId)}</p>` : ""}
+    ${claim.resolverOrigin ? `<p>Provider: ${escapeHtml(claim.resolverOrigin)}</p>` : ""}
   `;
   card.append(timeline);
   return card;

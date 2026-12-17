@@ -80,7 +80,8 @@ function createMockRefundService() {
 
 function createMockRegistrationStore() {
   return {
-    hasRegistration: vi.fn(async () => true), getForAppUser: vi.fn(async () => ({ challengeId: "ch", resolverBaseUrl: "http://resolver:8080", userId: "resolver-user-id", accessToken: "tok", registrationId: "r1", createdAt: "2026-07-01T10:00:00Z" })), recordPendingChallenge: vi.fn(async () => {}), deleteForAppUser: vi.fn(async () => {}),
+    hasRegistration: vi.fn(async () => true), getForAppUser: vi.fn(async () => ({ challengeId: "ch", resolverBaseUrl: "http://resolver:8080", userId: "resolver-user-id", accessToken: "tok", registrationId: "r1", createdAt: "2026-07-01T10:00:00Z" })), origins: ['http://resolver:8080'],
+    recordPendingChallenge: vi.fn(async () => true), deleteForAppUser: vi.fn(async () => true),
     store: vi.fn(async () => {}),
     get: vi.fn(async () => null),
     getAll: vi.fn(async () => []),
@@ -96,13 +97,13 @@ beforeAll(() => {
   app.use(express.json());
 
   const purchaseService = createMockPurchaseService();
-  const apiRouter = createApiRoutes({
+  const apiRouter = createApiRoutes((_buyer, run) => run({
     productService: createMockProductService(),
     purchaseService,
     refundService: createMockRefundService(),
     registrationStore: createMockRegistrationStore(),
     challengeGenerator: new ChallengeGenerator({ appId: 'marketplace.demo.test' }),
-  });
+  }));
   ;(app as unknown as { _purchaseService: PurchaseService })._purchaseService = purchaseService;
 
   app.use('/api', mockAuthMiddleware('test-user'), apiRouter);
@@ -309,4 +310,68 @@ describe('Marketplace API Routes', () => {
       expect(res.body.connected).toBe(false);
     });
   });
+});
+
+describe('World agent', () => {
+  const agent = express();
+  const purchaseService = createMockPurchaseService();
+  agent.use(express.json());
+  agent.use('/api', (req, _res, next) => {
+    Object.assign(req, { userId: 'customer', tokenPayload: { azp: 'ohpp-world-agent' } });
+    next();
+  }, createApiRoutes((_buyer, run) => run({
+    purchaseService, productService: createMockProductService(), refundService: createMockRefundService(),
+    challengeGenerator: new ChallengeGenerator({ appId: 'marketplace.demo.test' }),
+    registrationStore: createMockRegistrationStore(),
+  })));
+
+  it('allows only the catalog, customer select and owned status, with no management or receipt data', async () => {
+    await request(agent).delete('/api/ohpp/disconnect').expect(403);
+    await request(agent).post('/api/ohpp/generate-challenge').expect(403);
+    await request(agent).get('/api/ohpp/status').expect(403);
+    await request(agent).post('/api/purchases/bundle').expect(403);
+    await request(agent).post('/api/refunds').expect(403);
+    await request(agent).get('/api/purchases').expect(403);
+    await request(agent).get('/api/purchases/pur-1').expect(403);
+    await request(agent).post('/api/purchases/pur-1/grant').expect(403);
+    await request(agent).delete('/api/purchases/pur-1/grant').expect(403);
+    await request(agent).post('/api/purchases/pur-1/cancel').expect(403);
+    await request(agent).get('/api/products?sortBy=price').expect(200);
+    await request(agent).post('/api/purchases').send({
+      buyerId: 'other', agent: false, items: [{ productId: 'prod-1', quantity: 1 }],
+      shippingAddress: { line1: 'Test', city: 'Test', postcode: '123', country: 'UK' },
+    }).expect(200);
+    expect(purchaseService.createPurchase).toHaveBeenCalledWith(expect.objectContaining({ buyerId: 'customer', agent: true }));
+    vi.mocked(purchaseService.resolvePurchase).mockResolvedValueOnce({
+      success: true, purchase: { id: 'pur-1', status: 'confirmed', evidence: { grant: { delegatedTo: 'private' } }, buyerId: 'customer' } as any,
+    });
+    const status = await request(agent).get('/api/purchases/pur-1/status').expect(200);
+    expect(purchaseService.resolvePurchase).toHaveBeenCalledWith('pur-1', 'customer', true);
+    expect(status.body).toEqual({ id: 'pur-1', status: 'confirmed' });
+  });
+});
+
+it('binds each challenge to the owner’s chosen provider and returns a conflict while a checkout is pending', async () => {
+  const store = createMockRegistrationStore();
+  const origins = ['https://resolver:8443', 'https://alternate:8443'];
+  store.origins = origins;
+  const owner = express();
+  owner.use(express.json());
+  owner.use('/api', mockAuthMiddleware('owner'), createApiRoutes((_buyer, run) => run({
+    purchaseService: createMockPurchaseService(), productService: createMockProductService(),
+    refundService: createMockRefundService(), registrationStore: store,
+    challengeGenerator: new ChallengeGenerator({ appId: 'marketplace.demo.test' }),
+  })));
+  const path = '/api/ohpp/generate-challenge';
+  await request(owner).post(path).send({ resolverBaseUrl: 'https://unknown.test' }).expect(400);
+  expect(store.recordPendingChallenge).not.toHaveBeenCalled();
+  store.getForAppUser.mockResolvedValue(null);
+  const response = await request(owner).post(path).send({ resolverBaseUrl: origins[1] }).expect(200);
+  expect(store.recordPendingChallenge).toHaveBeenCalledWith(
+    response.body.challengeId, 'owner', response.body.expiresAt, origins[1],
+  );
+  store.recordPendingChallenge.mockResolvedValue(false);
+  await request(owner).post(path).send({ resolverBaseUrl: origins[0] }).expect(409);
+  store.deleteForAppUser.mockResolvedValue(false);
+  await request(owner).delete('/api/ohpp/disconnect').expect(409);
 });

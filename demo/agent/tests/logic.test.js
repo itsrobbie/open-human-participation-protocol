@@ -14,6 +14,7 @@ import {
   formatMoney,
   pollDelayMs,
   reduceAgentEvent,
+  serviceSelection,
 } from '../src/logic.js';
 
 const MENU = [
@@ -60,6 +61,24 @@ describe('classifyOrderStatus', () => {
     assert.equal(classifyOrderStatus({ status: 'cart' }), 'problem');
     assert.equal(classifyOrderStatus({}), 'problem');
     assert.equal(classifyOrderStatus(null), 'problem');
+  });
+});
+
+describe('serviceSelection', () => {
+  it('offers only Pizza and ignores saved World tasks without an explicit opt-in', () => {
+    for (const flag of [undefined, '', '0', 'true', '8180']) {
+      for (const saved of [null, 'pizza', 'bank', 'marketplace', 'insurance']) {
+        assert.deepEqual(serviceSelection(flag, saved), { services: ['pizza'], initial: 'pizza' });
+      }
+    }
+  });
+
+  it('offers all four World tasks and restores only a supported company', () => {
+    const services = ['pizza', 'bank', 'marketplace', 'insurance'];
+    for (const saved of services) {
+      assert.deepEqual(serviceSelection('1', saved), { services, initial: saved });
+    }
+    assert.equal(serviceSelection('1', 'unknown').initial, 'pizza');
   });
 });
 
@@ -175,4 +194,47 @@ describe('bounded polling', () => {
     assert.equal(boundedTimeoutMs(0), null);
     assert.equal(boundedTimeoutMs(Number.NaN), null);
   });
+});
+
+describe('World sign-in', () => {
+  it('isolates each company issuer while keeping the agent callback and public code flow', () => {
+    for (const service of ['bank', 'marketplace', 'insurance']) {
+      const origin = 'http://localhost:5070';
+      const settings = buildOidcSettings(origin, service);
+      const issuer = 'http://localhost:8080/realms/ohpp-' + service;
+      assert.equal(settings.authority, issuer);
+      assert.equal(settings.client_id, 'ohpp-world-agent');
+      assert.equal(settings.redirect_uri, origin + '/callback');
+      assert.equal(settings.post_logout_redirect_uri, origin + '/');
+      assert.equal(settings.response_type, 'code');
+      assert.equal('client_secret' in settings, false);
+      assert.equal(settings.metadata.issuer, issuer);
+      assert.equal(settings.metadata.token_endpoint, issuer + '/protocol/openid-connect/token');
+    }
+    assert.throws(() => buildOidcSettings('http://localhost:5070', 'resolver'));
+  });
+});
+
+it('pins every World login to the isolated local port and rejects arbitrary authorities', () => {
+  for (const service of ['pizza', 'bank', 'marketplace', 'insurance']) {
+    const isolated = buildOidcSettings('http://localhost:5070', service, '8180');
+    assert.equal(isolated.authority, 'http://localhost:8180/realms/ohpp-' + service);
+    for (const endpoint of Object.values(isolated.metadata)) {
+      assert.ok(endpoint.startsWith(isolated.authority));
+    }
+    assert.equal(buildOidcSettings('http://localhost:5070', service, '8080').authority,
+      buildOidcSettings('http://localhost:5070', service).authority);
+  }
+  for (const bad of ['8123', '8180@other', 'https://other', '8080/else']) {
+    assert.throws(() => buildOidcSettings('http://localhost:5070', 'bank', bad));
+  }
+});
+
+it('distinguishes the skipped Pizza wait from a completed response step', () => {
+  const started = reduceAgentEvent(createInitialState(), { type: 'RUN_STARTED' });
+  const unchecked = reduceAgentEvent(started, { type: 'ORDER_PLACED', order: { id: 'one', status: 'confirmed' } });
+  assert.equal(unchecked.skippedWait, true);
+  const pending = reduceAgentEvent(started, { type: 'ORDER_PLACED', order: { id: 'two', status: 'pending_confirmation' } });
+  const checked = reduceAgentEvent(pending, { type: 'POLL_RESULT', order: { id: 'two', status: 'confirmed' } });
+  assert.equal(checked.skippedWait, false);
 });

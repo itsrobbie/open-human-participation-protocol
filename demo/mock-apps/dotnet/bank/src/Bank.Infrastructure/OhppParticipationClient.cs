@@ -13,12 +13,18 @@ public sealed class OhppParticipationClient : IParticipationClient
 {
     private readonly IOhppRequesterClient _requesterClient;
     private readonly string _appId;
+    private readonly string[] _origins;
 
-    public OhppParticipationClient(IOhppRequesterClient requesterClient, string appId)
+    public OhppParticipationClient(IOhppRequesterClient requesterClient, string appId, string[]? origins = null)
     {
         _requesterClient = requesterClient;
         _appId = appId;
+        _origins = origins ?? [];
     }
+
+    private bool Admitted(OhppRegistration registration) =>
+        !string.IsNullOrWhiteSpace(registration.UserId) && !string.IsNullOrWhiteSpace(registration.AccessToken) &&
+        (_origins.Length == 0 || _origins.Contains(registration.ResolverUrl, StringComparer.Ordinal));
 
     public async Task<string?> RequestParticipationAsync(
         OhppRegistration registration,
@@ -26,18 +32,20 @@ public sealed class OhppParticipationClient : IParticipationClient
         string description,
         decimal amount,
         string payeeName,
+        bool requireDevice = false,
         CancellationToken cancellationToken = default)
     {
+        if (!Admitted(registration)) return null;
         var request = new ParticipationRequestBuilder()
             .ForUser(registration.UserId)
             .FromApp(_appId)
             .WithSummary(summary)
             .WithDescription(description)
-            .WithCategory("transfer")
+            .WithCategory(requireDevice ? "agent-transfer" : "transfer")
             .OfType(RequestType.Select)
             .AddOption("approve", "Approve transfer")
             .AddOption("deny", "Deny transfer")
-            .ExpiresIn(TimeSpan.FromMinutes(5))
+            .ExpiresIn(TransactionRecord.ApprovalLifetime)
             .Build();
 
         try
@@ -54,11 +62,13 @@ public sealed class OhppParticipationClient : IParticipationClient
         }
     }
 
-    public async Task<TransferStatus> CheckStatusAsync(
+    public async Task<TransferDecision> CheckStatusAsync(
         OhppRegistration registration,
         string requestId,
+        bool requireDevice = false,
         CancellationToken cancellationToken = default)
     {
+        if (!Admitted(registration)) return new(TransferStatus.Failed);
         try
         {
             var result = await _requesterClient.GetStatusAsync(
@@ -66,44 +76,55 @@ public sealed class OhppParticipationClient : IParticipationClient
 
             if (!result.Success)
             {
-                // Transient failures (network issues, resolver temporarily unavailable)
-                // should NOT terminate the polling loop — treat as still pending.
-                return TransferStatus.PendingApproval;
+                // A rejected registration or missing request cannot be retried with this binding.
+                return result.HttpStatusCode is 401 or 403 or 404 or 410
+                    ? new(TransferStatus.Failed)
+                    : new(TransferStatus.PendingApproval);
             }
 
             if (result.Status == RequestStatus.Resolved)
             {
-                if (result.Attestation is null)
-                    return TransferStatus.Failed;
-                var verification = await _requesterClient.VerifyAttestationAsync(
-                    result.Attestation,
-                    registration.ResolverUrl,
-                    cancellationToken);
-                if (!verification.Valid)
-                    return TransferStatus.Failed;
+                if (result.Attestation?.InnerAttestation?.Decision is not { SelectedOptions: null, Value: null } decision)
+                    return new(TransferStatus.Failed);
 
-                // Read the user's selected option to determine the outcome.
-                // The bank sent options ["approve", "deny"] — check which one was chosen.
-                return result.SelectedOption switch
+                var verification = requireDevice
+                    ? await _requesterClient.VerifyDirectDeviceAttestationAsync(
+                        result.Attestation, requestId, registration.ResolverUrl, cancellationToken)
+                    : await _requesterClient.VerifyDirectAttestationAsync(
+                        result.Attestation, requestId, registration.ResolverUrl, cancellationToken);
+                if (!verification.Valid)
                 {
-                    "approve" => TransferStatus.Completed,
-                    "deny" => TransferStatus.Denied,
-                    _ => TransferStatus.Failed
+                    // The SDK exposes only error text. Retry only known discovery/key fetch outages.
+                    return verification.Error is "Could not discover Resolver metadata" or "Could not fetch Resolver JWKS"
+                        ? new(TransferStatus.PendingApproval)
+                        : new(TransferStatus.Failed);
+                }
+
+                return decision.SelectedOption switch
+                {
+                    "approve" => new(TransferStatus.Completed, "direct"),
+                    "deny" => new(TransferStatus.Denied, "direct"),
+                    _ => new(TransferStatus.Failed)
                 };
             }
 
             return result.Status switch
             {
-                RequestStatus.Pending => TransferStatus.PendingApproval,
-                RequestStatus.Expired => TransferStatus.Expired,
-                RequestStatus.Cancelled => TransferStatus.Denied,
-                _ => TransferStatus.PendingApproval
+                RequestStatus.Pending => new(TransferStatus.PendingApproval),
+                RequestStatus.Expired => new(TransferStatus.Expired),
+                RequestStatus.Cancelled => new(TransferStatus.Denied),
+                _ => new(TransferStatus.Failed)
             };
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // HttpClient timed out. Caller cancellation still propagates.
+            return new(TransferStatus.PendingApproval);
         }
         catch (HttpRequestException)
         {
             // Resolver unreachable — treat as still pending, poll will retry
-            return TransferStatus.PendingApproval;
+            return new(TransferStatus.PendingApproval);
         }
     }
 }

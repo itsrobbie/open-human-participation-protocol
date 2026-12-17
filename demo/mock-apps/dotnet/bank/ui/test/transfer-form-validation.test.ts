@@ -24,6 +24,12 @@ async function loadBankUi() {
     new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
   )
   vi.stubGlobal('fetch', fetchMock)
+  // Node's Request needs an absolute URL. Browsers resolve relative paths automatically.
+  vi.stubGlobal('Request', class extends Request {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(typeof input === 'string' ? new URL(input, window.location.href) : input, init)
+    }
+  })
 
   const html = readFileSync(indexHtmlPath, 'utf8')
   const parsed = new DOMParser().parseFromString(html, 'text/html')
@@ -102,4 +108,29 @@ describe('Bank - Transfer form validation', () => {
     expect(byId('review-amount').textContent).toContain('10.00')
     expect(fetchMock).not.toHaveBeenCalled()
   })
+})
+
+it('shows the current provider, earlier transfer origin and a blocked disconnect', async () => {
+  fetchMock.mockResolvedValueOnce(Response.json([{
+    status: 'Completed', payeeName: 'Sam', amount: 10, createdAt: '2026-12-01T00:00:00Z',
+    resolverUrl: 'https://old.test', verifiedMethod: 'direct',
+  }])).mockResolvedValueOnce(Response.json({
+    balance: 30, payees: [], ohppRegistration: { resolverUrl: 'https://current.test' },
+  }))
+  byId('active-account').dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(byId('ohpp-status').textContent).toContain('https://current.test'))
+  expect(document.querySelector('[data-testid="ohpp.bank.connected-badge"]')).not.toBeNull()
+  expect(byId('transaction-list').textContent).toContain('https://old.test')
+  expect(byId('transaction-list').textContent).toContain('direct')
+  expect(byId('ohpp-connect-section').hidden).toBe(true)
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 409 }))
+  byId('disconnect-btn').click()
+  await vi.waitFor(() => expect(byId('ohpp-result').textContent).toContain('pending'))
+  expect(byId('ohpp-disconnect-section').style.display).toBe('block')
+
+  fetchMock.mockResolvedValueOnce(Response.json({ status: 'disconnected' }))
+    .mockResolvedValueOnce(Response.json({ balance: 30, payees: [], ohppRegistration: null }))
+  byId('disconnect-btn').click()
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="ohpp.bank.disconnected-notice"]')).not.toBeNull())
+  expect(byId('ohpp-connect-section').hidden).toBe(false)
 })

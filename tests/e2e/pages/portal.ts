@@ -299,14 +299,11 @@ export class PortalPage extends BasePage {
     return (await err.textContent()) ?? ''
   }
 
-  /** On the Connect-App page, paste a URI, submit, and expect either banner (success OR error). */
-  async connectAppExpectingResolution(uri: string): Promise<void> {
-    await this.goto('/register-app')
-    await this.fillTestId('ohpp.registerapp.uri', uri)
-    await this.clickTestId('ohpp.registerapp.connect')
-    await expect(
-      this.testid('ohpp.registerapp.success').or(this.testid('ohpp.registerapp.error')).first(),
-    ).toBeVisible({ timeout: 15_000 })
+  async connectAppExpectingSuccess(uri: string): Promise<void> {
+    await this.connectApp(uri)
+    const success = this.testid('ohpp.registerapp.success')
+    await expect(success).toBeVisible({ timeout: 15_000 })
+    await expect(success).toContainText('App registered')
   }
 
   /** Assert the Connect-App submit button is disabled (e.g. empty/whitespace input). */

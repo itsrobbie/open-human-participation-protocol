@@ -61,7 +61,11 @@ export function authMiddleware(config: AuthConfig) {
         const payload = decoded as Record<string, unknown>;
         const ohppUserId = payload.ohpp_user_id as string | undefined;
 
-        if (!ohppUserId) {
+        if (payload.azp !== config.audience && payload.azp !== 'ohpp-world-agent') {
+          res.status(403).json({ error: 'Unexpected client' });
+          return;
+        }
+        if (typeof ohppUserId !== 'string' || !ohppUserId.trim()) {
           res.status(401).json({ error: 'Missing ohpp_user_id claim' });
           return;
         }

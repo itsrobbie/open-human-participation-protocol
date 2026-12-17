@@ -20,11 +20,11 @@ using Xunit;
 
 namespace Bank.Tests.Unit;
 
-public sealed class BankApiTests : IClassFixture<BankApiFactory>
+public sealed partial class BankApiTests : IDisposable
 {
-    private readonly BankApiFactory _factory;
+    private readonly BankApiFactory _factory = new();
 
-    public BankApiTests(BankApiFactory factory) => _factory = factory;
+    public void Dispose() => _factory.Dispose();
 
     [Fact]
     public async Task BankApi_UnauthenticatedAccountRequest_ReturnsUnauthorized()
@@ -128,10 +128,11 @@ public sealed class BankApiTests : IClassFixture<BankApiFactory>
         Assert.Equal("callback-token", _factory.Registrations.Stored?.AccessToken);
     }
 
-    private HttpClient ClientFor(string userId)
+    private HttpClient ClientFor(string userId = "demo-user", string clientId = "ohpp-bank-app")
     {
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserHeader, userId);
+        client.DefaultRequestHeaders.Add("X-Test-Client", clientId);
         return client;
     }
 }
@@ -140,20 +141,25 @@ public sealed class BankApiFactory : WebApplicationFactory<Program>
 {
     public TestBankRegistrationStore Registrations { get; } = new();
 
+    public IOhppRequesterClient Sdk { get; } = Substitute.For<IOhppRequesterClient>();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("WorldDatabase:RunBootstrap", "false");
+        builder.UseSetting("Bank:ResolverOrigins:0", "https://resolver.test");
+        builder.UseSetting("Bank:ResolverOrigins:1", "https://alternate.test");
+        builder.UseSetting("Bank:ResolverInternalUrl", "https://legacy.test");
         builder.ConfigureTestServices(services =>
         {
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
             services.RemoveAll<IAccountStore>();
             services.RemoveAll<ITransactionStore>();
-            services.RemoveAll<IParticipationClient>();
+            services.RemoveAll<IOhppRequesterClient>();
             services.RemoveAll<IBankRegistrationStore>();
             services.RemoveAll<IRegistrationStore>();
             services.AddSingleton<IAccountStore, InMemoryAccountStore>();
             services.AddSingleton<ITransactionStore, InMemoryTransactionStore>();
-            services.AddSingleton(Substitute.For<IParticipationClient>());
+            services.AddSingleton(Sdk);
             services.AddSingleton<IBankRegistrationStore>(Registrations);
             services.AddSingleton<IRegistrationStore>(Registrations);
             services.AddAuthentication(options =>
@@ -172,11 +178,13 @@ public sealed class TestBankRegistrationStore : IBankRegistrationStore
     public RegistrationResponse? Stored { get; private set; }
 
     public void AddPending(string challengeId, string accountId, string appUserId) =>
-        _pending[challengeId] = new PendingBankRegistration(accountId, appUserId);
+        _pending[challengeId] = new PendingBankRegistration(accountId, appUserId, DateTimeOffset.UtcNow);
 
     public Task RecordChallengeAsync(string challengeId, string accountId, string appUserId, DateTimeOffset createdAt, CancellationToken cancellationToken = default)
     {
-        AddPending(challengeId, accountId, appUserId);
+        foreach (var key in _pending.Where(p => p.Value.AccountId == accountId).Select(p => p.Key).ToArray())
+            _pending.Remove(key);
+        _pending[challengeId] = new PendingBankRegistration(accountId, appUserId, createdAt);
         return Task.CompletedTask;
     }
 
@@ -187,6 +195,9 @@ public sealed class TestBankRegistrationStore : IBankRegistrationStore
         Stored = response;
         return Task.CompletedTask;
     }
+
+    public Task<PendingBankRegistration?> GetChallengeAsync(string challengeId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_pending.GetValueOrDefault(challengeId));
 
     public Task<PendingBankRegistration?> ConsumeChallengeAsync(string challengeId, CancellationToken cancellationToken = default)
     {
@@ -224,6 +235,7 @@ public sealed class TestAuthHandler : AuthenticationHandler<AuthenticationScheme
         var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "test-subject") };
         if (!missingStableId)
             claims.Add(new Claim("ohpp_user_id", userId.ToString()));
+        claims.Add(new Claim("azp", Request.Headers["X-Test-Client"].FirstOrDefault() ?? "ohpp-bank-app"));
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, SchemeName));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));
     }

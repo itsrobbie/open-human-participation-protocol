@@ -37,3 +37,25 @@ test('Pizza and its agent use separate origins and exact agent callbacks', () =>
   assert.ok(agent.webOrigins.every(origin => !pizza.webOrigins.includes(origin)))
   assert.deepEqual(agent.redirectUris, agent.webOrigins.map(origin => origin + '/callback'))
 })
+
+for (const service of ['bank', 'insurance', 'marketplace']) {
+  test(`${service} has a dedicated World PKCE client with only its own API audience`, () => {
+    const clients = name => JSON.parse(readFileSync(
+      new URL(`platform/resolver/keycloak/realm-${name}-export.json`, root), 'utf8',
+    )).clients
+    const pizza = clients('pizza').find(c => c.clientId === 'ohpp-order-agent')
+    const agents = clients(service).filter(c => c.clientId === 'ohpp-world-agent')
+    assert.equal(agents.length, 1)
+    const [agent] = agents
+    assert.equal(agent.publicClient, true)
+    assert.equal(agent.standardFlowEnabled, true)
+    assert.equal(agent.directAccessGrantsEnabled, false)
+    assert.equal(agent.attributes['pkce.code.challenge.method'], 'S256')
+    assert.deepEqual(agent.webOrigins, pizza.webOrigins)
+    assert.deepEqual(agent.redirectUris, pizza.redirectUris)
+    assert.deepEqual(agent.protocolMappers.map(m => m.config), pizza.protocolMappers.map(m =>
+      m.protocolMapper === 'oidc-audience-mapper'
+        ? { ...m.config, 'included.client.audience': `ohpp-${service}-app` }
+        : m.config))
+  })
+}

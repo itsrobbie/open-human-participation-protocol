@@ -42,6 +42,7 @@
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "List owned accounts and existing payees. Agent access excludes balances and bank details.",
         "responses": {
           "200": {
             "description": "OK",
@@ -50,7 +51,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Account"
+                    "$ref": "#/components/schemas/BankAccountResponse"
                   }
                 }
               }
@@ -64,6 +65,7 @@
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "Read the customer account and its current provider.",
         "parameters": [
           {
             "name": "id",
@@ -80,7 +82,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Account"
+                  "$ref": "#/components/schemas/BankAccountResponse"
                 }
               }
             }
@@ -91,11 +93,24 @@
         }
       }
     },
+    "/.well-known/ohpp/app-metadata": {
+      "get": {
+        "tags": [
+          "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/transfers": {
       "post": {
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "Request a transfer to an existing payee. Agent transfers require immediate execution and a linked provider.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -138,6 +153,7 @@
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "Check an owned transfer under the verification policy set at submission.",
         "parameters": [
           {
             "name": "requestId",
@@ -178,6 +194,7 @@
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "Refresh transfer history with the original provider and verified method.",
         "parameters": [
           {
             "name": "accountId",
@@ -241,6 +258,7 @@
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "Disconnect a provider when no transfers are pending.",
         "parameters": [
           {
             "name": "accountId",
@@ -254,6 +272,9 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "409": {
+            "description": "Conflict"
           },
           "404": {
             "description": "Not Found"
@@ -361,6 +382,7 @@
         "tags": [
           "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
         ],
+        "summary": "Start a new connection for an unlinked account.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -382,6 +404,9 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict"
+          },
           "404": {
             "description": "Not Found"
           }
@@ -399,57 +424,10 @@
           }
         }
       }
-    },
-    "/.well-known/ohpp/app-metadata": {
-      "get": {
-        "tags": [
-          "Bank.Presentation, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
     }
   },
   "components": {
     "schemas": {
-      "Account": {
-        "required": [
-          "balance",
-          "id",
-          "name",
-          "ownerUserId",
-          "payees"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "ownerUserId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "balance": {
-            "type": "number",
-            "format": "double"
-          },
-          "payees": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Payee"
-            }
-          },
-          "ohppRegistration": {
-            "$ref": "#/components/schemas/OhppRegistration"
-          }
-        },
-        "additionalProperties": false
-      },
       "AddPayeeRequest": {
         "required": [
           "accountId",
@@ -470,6 +448,37 @@
           },
           "sortCode": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BankAccountResponse": {
+        "required": [
+          "id",
+          "name",
+          "payees"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "payees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BankPayeeResponse"
+            }
+          },
+          "ohppRegistration": {
+            "$ref": "#/components/schemas/BankLinkResponse"
+          },
+          "balance": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -507,6 +516,42 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BankLinkResponse": {
+        "required": [
+          "resolverUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "resolverUrl": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BankPayeeResponse": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "accountNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "sortCode": {
+            "type": "string",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -601,50 +646,6 @@
         },
         "additionalProperties": false
       },
-      "OhppRegistration": {
-        "required": [
-          "accessToken",
-          "resolverUrl",
-          "userId"
-        ],
-        "type": "object",
-        "properties": {
-          "resolverUrl": {
-            "type": "string"
-          },
-          "accessToken": {
-            "type": "string"
-          },
-          "userId": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "Payee": {
-        "required": [
-          "accountNumber",
-          "id",
-          "name",
-          "sortCode"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "accountNumber": {
-            "type": "string"
-          },
-          "sortCode": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
       "RequestStatus": {
         "enum": [
           "Pending",
@@ -661,6 +662,7 @@
           "createdAt",
           "id",
           "payeeName",
+          "requiresDevice",
           "status"
         ],
         "type": "object",
@@ -686,6 +688,17 @@
             "$ref": "#/components/schemas/TransferStatus"
           },
           "participationRequestId": {
+            "type": "string",
+            "nullable": true
+          },
+          "resolverUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "requiresDevice": {
+            "type": "boolean"
+          },
+          "verifiedMethod": {
             "type": "string",
             "nullable": true
           },

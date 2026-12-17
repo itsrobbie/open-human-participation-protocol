@@ -45,6 +45,12 @@ public sealed class BankJwtAuthenticationTests : IClassFixture<BankJwtApiFactory
         Assert.Equal(HttpStatusCode.Unauthorized, (await GetAccountsAsync(
             _factory.CreateToken(expiresAt: DateTime.UtcNow.AddMinutes(-1)))).StatusCode);
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("unknown")]
+    public async Task BankAuth_RequiresKnownClient(string? clientId) =>
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAccountsAsync(_factory.CreateToken(clientId: clientId))).StatusCode);
+
     private async Task<HttpResponseMessage> GetAccountsAsync(string token)
     {
         using var client = _factory.CreateClient();
@@ -94,12 +100,15 @@ public sealed class BankJwtApiFactory : WebApplicationFactory<Program>
     public string CreateToken(
         string issuer = Issuer,
         string audience = Audience,
-        DateTime? expiresAt = null)
+        DateTime? expiresAt = null,
+        string? clientId = Audience)
     {
+        var claims = new List<Claim> { new("ohpp_user_id", "demo-user") };
+        if (clientId is not null) claims.Add(new Claim("azp", clientId));
         var token = new JwtSecurityToken(
             issuer,
             audience,
-            [new Claim("ohpp_user_id", "demo-user")],
+            claims,
             notBefore: DateTime.UtcNow.AddMinutes(-5),
             expires: expiresAt ?? DateTime.UtcNow.AddMinutes(5),
             signingCredentials: new SigningCredentials(SigningKey, SecurityAlgorithms.HmacSha256));

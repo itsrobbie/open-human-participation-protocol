@@ -40,10 +40,21 @@ builder.Services
         options.TokenValidationParameters.ValidateIssuer = true;
         options.TokenValidationParameters.ValidIssuers = new[] { authority, publicAuthority };
     });
+var trustedResolverOrigins = new TrustedResolverOrigins(
+    builder.Configuration.GetSection("Insurance:ResolverOrigins").Get<string[]>());
 builder.Services.AddAuthorization(options =>
     options.AddPolicy("AppUser", policy => policy
         .RequireAuthenticatedUser()
-        .RequireClaim("ohpp_user_id")));
+        .RequireClaim("ohpp_user_id")
+        .RequireAssertion(context =>
+        {
+            var clients = context.User.FindAll("azp").Select(c => c.Value).ToArray();
+            if (clients.Length != 1) return false;
+            return clients[0] == audience ||
+                (clients[0] == WorldAgentAccess.ClientId && trustedResolverOrigins.IsActive &&
+                 context.Resource is HttpContext http &&
+                 http.GetEndpoint()?.Metadata.GetMetadata<WorldAgentAccess>() is not null);
+        })));
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddEndpointsApiExplorer();
@@ -97,8 +108,6 @@ builder.Services.AddOhppRequester(options =>
     options.BaseUrl = builder.Configuration["Insurance:BaseUrl"] ?? "http://localhost:5020";
     options.CallbackPath = "/ohpp/callback";
 });
-var trustedResolverOrigins = new TrustedResolverOrigins(
-    builder.Configuration.GetSection("Insurance:ResolverOrigins").Get<string[]>());
 builder.Services.AddSingleton(trustedResolverOrigins);
 if (trustedResolverOrigins.IsActive)
 {
@@ -178,6 +187,7 @@ api.MapGet("/policies", async (ClaimsPrincipal principal, IPolicyRepository poli
     var userId = RequireUserId(principal);
     return Results.Ok(await policies.GetAllAsync(userId, cancellationToken));
 })
+    .WithMetadata(new WorldAgentAccess())
     .WithSummary("List policies for the signed-in user")
     .WithDescription("Returns only policies owned by the stable ohpp_user_id in the access token.")
     .Produces<IReadOnlyList<InsurancePolicy>>();
@@ -202,6 +212,7 @@ api.MapPost("/claims", async (
     var result = await service.SubmitAsync(claim, cancellationToken);
     return result.IsSuccess ? Results.Ok(claim) : Results.BadRequest(result);
 })
+    .WithMetadata(new WorldAgentAccess())
     .WithSummary("Submit a claim")
     .WithDescription("Validates a new claim, assigns ownership from the access token, and stores it.")
     .Produces<InsuranceClaim>()
@@ -269,6 +280,8 @@ api.MapPost("/claims/{id}/participation", async (
     IClaimService service,
     CancellationToken cancellationToken) =>
 {
+    if (principal.HasClaim("azp", WorldAgentAccess.ClientId) && scenario != ClaimScenario.SelectDisposition)
+        return Results.Forbid();
     var claim = await claims.GetAsync(id, RequireUserId(principal), cancellationToken);
     if (claim is null)
         return Results.NotFound();
@@ -276,6 +289,7 @@ api.MapPost("/claims/{id}/participation", async (
     return result.IsSuccess ? Results.Ok(result) : Results.BadRequest(result);
 })
     .AddEndpointFilter(WithStableLink)
+    .WithMetadata(new WorldAgentAccess())
     .WithSummary("Request human participation for a claim")
     .WithDescription("Creates one of the seven app-defined OHPP request scenarios for an owned claim.")
     .Produces<ClaimOperationResult>()
@@ -292,10 +306,13 @@ api.MapGet("/claims/{id}/participation/status", async (
     var claim = await claims.GetAsync(id, RequireUserId(principal), cancellationToken);
     if (claim is null)
         return Results.NotFound();
+    if (principal.HasClaim("azp", WorldAgentAccess.ClientId) && claim.ParticipationScenario != ClaimScenario.SelectDisposition)
+        return Results.Forbid();
     var result = await service.RefreshParticipationAsync(claim, cancellationToken);
     return result.IsSuccess ? Results.Ok(claim) : Results.BadRequest(result);
 })
     .AddEndpointFilter(WithStableLink)
+    .WithMetadata(new WorldAgentAccess())
     .WithSummary("Refresh claim participation status")
     .WithDescription("Reads the Resolver status through the requester SDK and applies the answer to the claim.")
     .Produces<InsuranceClaim>()
@@ -442,3 +459,9 @@ public sealed class StringEnumSchemaFilter : Swashbuckle.AspNetCore.SwaggerGen.I
 public partial class Program { }
 
 public partial class Program;
+
+
+internal sealed class WorldAgentAccess
+{
+    public const string ClientId = "ohpp-world-agent";
+}

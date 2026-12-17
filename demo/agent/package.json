@@ -3,9 +3,9 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "OHPP agent demo SPA: deterministic scripted agent ordering from Slice & Dice Pizza",
+  "description": "OHPP agent demo SPA: deterministic scripted agent for four local companies",
   "scripts": {
-    "test": "node --test tests/logic.test.js",
+    "test": "node --test tests/*.test.js",
     "build": "vite build",
     "dev": "vite"
   },

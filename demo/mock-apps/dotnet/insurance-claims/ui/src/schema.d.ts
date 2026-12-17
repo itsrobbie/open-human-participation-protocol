@@ -583,7 +583,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect OHPP registration
-         * @description Revokes the signed-in user's locally stored Resolver credentials.
+         * @description Revokes the signed-in user's locally stored Resolver credentials. In the trusted-origin profile, refused while a claim is awaiting participation.
          */
         delete: {
             parameters: {
@@ -602,6 +602,13 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["ConnectionStatusResponse"];
                     };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -670,6 +677,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            readonly resolverOrigin?: string | null;
             participationRequestId?: string | null;
             participationScenario?: components["schemas"]["ClaimScenario"];
             selectedOption?: string | null;

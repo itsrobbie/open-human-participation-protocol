@@ -355,6 +355,9 @@ namespace OHPP.Infrastructure.PostgreSQL.Migrations
                     b.Property<string>("RequiredDevicePublicKey")
                         .HasColumnType("text");
 
+                    b.Property<string>("RequiredDeviceType")
+                        .HasColumnType("text");
+
                     b.Property<bool>("RequiresDevice")
                         .HasColumnType("boolean");
 

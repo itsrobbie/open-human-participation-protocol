@@ -55,6 +55,15 @@ export interface WholeCaseOptions {
   firstOptionKey: string
 }
 
+/** Link once through the Portal. An existing link may still own pending requests. */
+export async function ensureConnected(portal: PortalPage, requester: RequesterDriver): Promise<void> {
+  if (await requester.isAlreadyConnected?.()) return
+
+  const challengeUri = await requester.generateChallengeUri()
+  await portal.connectAppExpectingSuccess(challengeUri)
+  await requester.confirmConnected()
+}
+
 /**
  * Run the full ceremony with the Portal web attester and assert the audit trail.
  * `portalPage` and `attesterPage` may be the same page or two tabs on one context.
@@ -71,18 +80,8 @@ export async function runWholeCaseWithPortalAttester(
   await portal.login()
   await portal.enableWebApprovals()
 
-  // 2. Requester issues a challenge; portal connects the app — UNLESS the app's
-  //    connection already persists from an earlier spec (once-only reset-db), in
-  //    which case we use the live connection (a mid-suite disconnect+reconnect
-  //    does not reliably round-trip resolver-side).
-  const alreadyConnected = requester.isAlreadyConnected
-    ? await requester.isAlreadyConnected()
-    : false
-  if (!alreadyConnected) {
-    const challengeUri = await requester.generateChallengeUri()
-    await portal.connectApp(challengeUri)
-    await requester.confirmConnected()
-  }
+  // 2. Keep a live link, including one with outstanding requests.
+  await ensureConnected(portal, requester)
 
   // 3. Requester initiates the action -> participation request(s) raised.
   //

@@ -1,18 +1,20 @@
-import type { Pool } from 'pg';
+import { transaction } from './account.js';
+import type { Pool, PoolClient } from 'pg';
 import { PostgresOrderStore } from './postgres-order-store.js';
 import type { IOhppPizzaFlowStore } from '../domain/interfaces.js';
 import type { OhppPizzaFlow, Order } from '../domain/types.js';
 
 export class PostgresFlowStore implements IOhppPizzaFlowStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool | PoolClient) {}
 
   async save(flow: OhppPizzaFlow): Promise<void> {
     await this.pool.query(
-      `INSERT INTO pizza.ohpp_pizza_flows (id, user_id, transaction_id, current_step, total_steps, status, active_request_id, selections, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO pizza.ohpp_pizza_flows (id, user_id, transaction_id, current_step, total_steps, status, active_request_id, selections, created_at, updated_at, resolver_base_url, challenge_id, registration_id, resolution_method)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        ON CONFLICT (id) DO UPDATE SET
          current_step = EXCLUDED.current_step,
          status = EXCLUDED.status,
+         resolution_method = EXCLUDED.resolution_method,
          active_request_id = EXCLUDED.active_request_id,
          selections = EXCLUDED.selections,
          updated_at = EXCLUDED.updated_at`,
@@ -27,34 +29,24 @@ export class PostgresFlowStore implements IOhppPizzaFlowStore {
         JSON.stringify(flow.selections),
         flow.createdAt,
         flow.updatedAt,
+        flow.resolverBaseUrl, flow.challengeId, flow.registrationId, flow.resolutionMethod,
       ],
     );
   }
 
   async completeWithOrder(flow: OhppPizzaFlow, order: Order): Promise<boolean> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    return transaction(this.pool, async client => {
       const claimed = await client.query(
         `UPDATE pizza.ohpp_pizza_flows
-            SET status = 'completed', selections = $4, updated_at = $5
+            SET status = 'completed', selections = $4, updated_at = $5, resolution_method = $6
           WHERE id = $1 AND user_id = $2 AND status = 'in_progress'
             AND active_request_id = $3`,
-        [flow.id, flow.userId, flow.activeRequestId, JSON.stringify(flow.selections), flow.updatedAt],
+        [flow.id, flow.userId, flow.activeRequestId, JSON.stringify(flow.selections), flow.updatedAt, flow.resolutionMethod],
       );
-      if (claimed.rowCount !== 1) {
-        await client.query('ROLLBACK');
-        return false;
-      }
+      if (claimed.rowCount !== 1) return false;
       await new PostgresOrderStore(client).save(order);
-      await client.query('COMMIT');
       return true;
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async getById(id: string, userId: string): Promise<OhppPizzaFlow | null> {
@@ -90,6 +82,10 @@ export class PostgresFlowStore implements IOhppPizzaFlowStore {
 
   private mapRow(row: Record<string, unknown>): OhppPizzaFlow {
     return {
+      resolverBaseUrl: (row.resolver_base_url as string) ?? undefined,
+      challengeId: (row.challenge_id as string) ?? undefined,
+      registrationId: (row.registration_id as string) ?? undefined,
+      resolutionMethod: (row.resolution_method as string) ?? undefined,
       id: row.id as string,
       userId: row.user_id as string,
       transactionId: row.transaction_id as string,

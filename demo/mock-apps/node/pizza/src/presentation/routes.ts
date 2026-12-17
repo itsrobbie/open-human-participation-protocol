@@ -6,15 +6,22 @@ import type { StandardOrderService } from '../services/standard-order-service.js
 import type { OhppPizzaFlowController } from '../services/ohpp-pizza-flow-controller.js';
 import type { IMenuStore } from '../domain/interfaces.js';
 import type { PostgresRegistrationStore } from '../infrastructure/postgres-registration-store.js';
+import type { OhppStatus, ParticipationRecord } from '../domain/types.js';
 import { ChallengeGenerator } from '@ohpp/sdk';
 
 export interface RoutesDeps {
   menuStore: IMenuStore;
   orderService: OrderService;
-  standardOrderService: StandardOrderService;
-  flowController: OhppPizzaFlowController;
+  standardOrderService: Pick<StandardOrderService, 'checkout' | 'resolveOrder' | 'cancel' | 'reconcilePendingOhppOrders'>;
+  flowController: Pick<OhppPizzaFlowController, 'startFlow' | 'advanceFlow' | 'cancelFlow' | 'getFlowStatus'>;
   registrationStore: PostgresRegistrationStore;
   challengeGenerator: ChallengeGenerator;
+}
+
+function publicRecord(record?: ParticipationRecord) {
+  if (!record) return undefined;
+  const { challengeId, registrationId, ...visible } = record;
+  return visible;
 }
 
 export function createApiRoutes(deps: RoutesDeps): Router {
@@ -86,14 +93,14 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json(result.order);
+    res.json(publicRecord(result.order));
   });
 
   router.get('/orders', async (req, res: Response) => {
     // Reconcile any pending OHPP orders first, so answers made on the device
     // (or any surface other than the status screen) are reflected here.
     const orders = await deps.standardOrderService.reconcilePendingOhppOrders(getUserId(req));
-    res.json(orders);
+    res.json(orders.map(publicRecord));
   });
 
   // NOTE: the generic `/orders/:id*` routes are registered AFTER the specific
@@ -108,7 +115,7 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json({ flow: result.flow });
+    res.json({ flow: publicRecord(result.flow) });
   });
 
   router.get('/orders/ohpp-pizza/status', async (req, res: Response) => {
@@ -118,7 +125,7 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(404).json({ error: result.error });
       return;
     }
-    res.json({ flow: result.flow });
+    res.json({ flow: publicRecord(result.flow) });
   });
 
   router.post('/orders/ohpp-pizza/:flowId/advance', async (req, res: Response) => {
@@ -127,7 +134,7 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json({ flow: result.flow, order: result.order });
+    res.json({ flow: publicRecord(result.flow), order: publicRecord(result.order) });
   });
 
   router.post('/orders/ohpp-pizza/:flowId/cancel', async (req, res: Response) => {
@@ -136,7 +143,7 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json({ flow: result.flow });
+    res.json({ flow: publicRecord(result.flow) });
   });
 
   // --- Generic order routes (registered AFTER the specific ohpp-pizza routes
@@ -150,7 +157,7 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(404).json({ error: 'Order not found' });
       return;
     }
-    res.json(order);
+    res.json(publicRecord(order));
   });
 
   router.get('/orders/:id/status', async (req, res: Response) => {
@@ -159,43 +166,42 @@ export function createApiRoutes(deps: RoutesDeps): Router {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json(result.order);
+    res.json(publicRecord(result.order));
   });
 
   router.post('/orders/:id/cancel', async (req, res: Response) => {
-    const result = await deps.orderService.cancel(req.params.id, getUserId(req));
+    const result = await deps.standardOrderService.cancel(req.params.id, getUserId(req));
     if (!result.success) {
       res.status(result.conflict ? 409 : 400).json({ error: result.error });
       return;
     }
-    res.json(result.order);
+    res.json(publicRecord(result.order));
   });
 
   // --- OHPP Connection ---
   router.post('/ohpp/generate-challenge', async (req, res: Response) => {
-    // Guard against re-connecting an already-connected app: without this, each
-    // click spawns a fresh registration ceremony. The resolver now updates in
-    // place, but short-circuiting here avoids the pointless round-trip and a
-    // confusing "reconnected" UX.
-    const alreadyConnected = await deps.registrationStore.hasRegistration(getUserId(req));
-    if (alreadyConnected) {
+    const challenge = deps.challengeGenerator.createChallenge(10 * 60 * 1000);
+    const recorded = await deps.registrationStore.recordPendingChallenge(
+      challenge.challengeId, getUserId(req), challenge.expiresAt,
+    );
+    if (!recorded) {
       res.status(409).json({ error: 'Already connected to OHPP', connected: true });
       return;
     }
-    const challenge = deps.challengeGenerator.createChallenge(10 * 60 * 1000);
     const uri = ChallengeGenerator.buildChallengeUri(challenge);
-    // Record which app user generated this challenge so we can link them on callback
-    await deps.registrationStore.recordPendingChallenge(challenge.challengeId, getUserId(req));
     res.json({ uri, challengeId: challenge.challengeId, expiresAt: challenge.expiresAt });
   });
 
-  router.get('/ohpp/status', async (req, res: Response) => {
-    const connected = await deps.registrationStore.hasRegistration(getUserId(req));
-    res.json({ connected });
+  router.get('/ohpp/status', async (req, res: Response<OhppStatus>) => {
+    const link = await deps.registrationStore.getForAppUser(getUserId(req));
+    res.json({ connected: !!link, resolverBaseUrl: link?.resolverBaseUrl });
   });
 
   router.delete('/ohpp/disconnect', async (req, res: Response) => {
-    await deps.registrationStore.deleteForAppUser(getUserId(req));
+    if (!await deps.registrationStore.deleteForAppUser(getUserId(req))) {
+      res.status(409).json({ error: 'Finish or cancel pending orders and OHPP Pizza steps before disconnecting.' });
+      return;
+    }
     res.json({ connected: false });
   });
 

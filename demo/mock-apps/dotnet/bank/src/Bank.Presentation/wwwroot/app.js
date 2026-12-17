@@ -484,7 +484,7 @@ async function loadAccounts() {
     const name = document.createElement("strong");
     name.textContent = account.name;
     const balance = document.createElement("p");
-    balance.textContent = formatMoney(account.balance);
+    balance.textContent = account.balance == null ? "" : formatMoney(account.balance);
     const identifier = document.createElement("small");
     identifier.textContent = account.id;
     card.append(name, balance, identifier);
@@ -502,15 +502,15 @@ async function loadAccount() {
   });
   if (!data) return;
   const account = data;
-  balanceEl.textContent = formatMoney(account.balance);
+  balanceEl.textContent = account.balance == null ? "" : formatMoney(account.balance);
   ohppStatusEl.replaceChildren();
   if (account.ohppRegistration) {
     const badge = document.createElement("span");
     badge.className = "ohpp-badge";
     badge.dataset.testid = "ohpp.bank.connected-badge";
     badge.textContent = "OHPP Connected";
-    ohppStatusEl.append(badge, " Transfers require approval");
-    generateBtn.textContent = "Generate new connection link";
+    ohppStatusEl.append(badge, ` ${account.ohppRegistration.resolverUrl} \xB7 Transfers require approval`);
+    document.getElementById("ohpp-connect-section").hidden = true;
     document.getElementById("ohpp-disconnect-section").style.display = "block";
   } else {
     const disconnected = document.createElement("span");
@@ -581,7 +581,9 @@ function renderTransactions() {
     metadata.className = "txn-meta";
     const request = txn.participationRequestId ? ` \xB7 Request ${txn.participationRequestId}` : "";
     const scheduled = txn.scheduledFor ? ` \xB7 Scheduled ${new Date(txn.scheduledFor).toLocaleString()}` : "";
-    metadata.textContent = `${time}${ref}${scheduled}${request}`;
+    const provider = txn.resolverUrl ? ` \xB7 ${txn.resolverUrl}` : "";
+    const method = txn.verifiedMethod ? ` \xB7 ${txn.verifiedMethod}` : "";
+    metadata.textContent = `${time}${ref}${scheduled}${request}${provider}${method}`;
     left.append(payee, metadata);
     const right = document.createElement("div");
     right.className = "txn-right";
@@ -632,6 +634,8 @@ async function loadWorkspace() {
 }
 activeAccountEl.addEventListener("change", async () => {
   activeAccountId = activeAccountEl.value;
+  challengeDisplay.style.display = "none";
+  ohppResultEl.style.display = "none";
   transferReviewEl.hidden = true;
   pendingTransfer = null;
   await loadTransactions();
@@ -759,16 +763,16 @@ var generateBtn = document.getElementById("generate-challenge-btn");
 var challengeDisplay = document.getElementById("challenge-display");
 var challengeUriEl = document.getElementById("challenge-uri");
 var copyBtn = document.getElementById("copy-challenge");
-var disconnectSection = document.getElementById("ohpp-disconnect-section");
 var disconnectBtn = document.getElementById("disconnect-btn");
 generateBtn.addEventListener("click", async () => {
+  const accountId = activeAccountId;
   const { data } = await client.POST("/api/ohpp/generate-challenge", {
-    body: { accountId: activeAccountId }
+    body: { accountId }
   });
-  if (!data) return;
+  if (!data || activeAccountId !== accountId) return;
   challengeUriEl.value = data.challengeUri;
   challengeDisplay.style.display = "block";
-  pollForConnection();
+  pollForConnection(accountId);
 });
 copyBtn.addEventListener("click", () => {
   challengeUriEl.select();
@@ -779,19 +783,25 @@ copyBtn.addEventListener("click", () => {
   }, 2e3);
 });
 disconnectBtn.addEventListener("click", async () => {
-  await client.DELETE("/api/ohpp/disconnect", { params: { query: { accountId: activeAccountId } } });
-  loadAccount();
-  disconnectSection.style.display = "none";
+  const { response } = await client.DELETE("/api/ohpp/disconnect", { params: { query: { accountId: activeAccountId } } });
+  if (!response.ok) {
+    ohppResultEl.style.display = "block";
+    ohppResultEl.className = "status error";
+    ohppResultEl.textContent = response.status === 409 ? "Finish pending transfers before disconnecting. Refresh the transaction history and try again." : "Could not disconnect. Try again.";
+    return;
+  }
+  ohppResultEl.style.display = "none";
+  await loadAccount();
 });
-async function pollForConnection() {
+async function pollForConnection(accountId) {
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setTimeout(r, 3e3));
+    if (activeAccountId !== accountId) return;
     const { data } = await client.GET("/api/accounts/{id}", {
       params: { path: { id: activeAccountId } }
     });
-    const account = data;
-    if (!account) continue;
-    if (account.ohppRegistration) {
+    if (activeAccountId !== accountId) return;
+    if (data?.ohppRegistration) {
       ohppResultEl.style.display = "block";
       ohppResultEl.className = "status success";
       ohppResultEl.textContent = "\u2713 OHPP connected via registration ceremony!";

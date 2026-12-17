@@ -74,7 +74,7 @@ def main():
         # each client without reformatting unrelated fields in the export.
         chunks = re.split(r'(?="clientId":)', text)
         for i, chunk in enumerate(chunks):
-            agent = re.match(r'"clientId":\s*"ohpp-order-agent"', chunk)
+            agent = re.match(r'"clientId":\s*"ohpp-(?:order|world)-agent"', chunk)
             client_ports = ports_for(["OHPP_PORT_AGENT"]) if agent else ports
             suffix = "/callback" if agent else "/*"
             origins = [f"http://localhost:{p}" for p in client_ports]

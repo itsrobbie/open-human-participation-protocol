@@ -1,7 +1,7 @@
 import { v4 as uuid } from 'uuid';
-import type { OhppRequesterClient } from '@ohpp/sdk';
+import type { OhppRequesterClient, RegistrationCredentials, CrossProviderVerification } from '@ohpp/sdk';
 import type { IPurchaseStore, IProductStore, IClock, IRegistrationChecker } from '../domain/interfaces.js';
-import type { Purchase, PurchaseItem, ShippingAddress } from '../domain/types.js';
+import type { LinkBinding, Purchase, PurchaseItem, ShippingAddress } from '../domain/types.js';
 import {
   HIGH_VALUE_THRESHOLD,
   SHIPPING_COST,
@@ -9,7 +9,17 @@ import {
   BUSINESS_HOURS,
 } from '../domain/types.js';
 
+function binding(link: RegistrationCredentials, requestId: string): LinkBinding {
+  return { resolverBaseUrl: link.resolverBaseUrl, challengeId: link.challengeId, requestId };
+}
+
+function matches(link: RegistrationCredentials | null, purchase: Purchase, expected?: LinkBinding): link is RegistrationCredentials {
+  return !!link && !!expected && expected.requestId === purchase.participationRequestId &&
+    expected.resolverBaseUrl === link.resolverBaseUrl && expected.challengeId === link.challengeId;
+}
+
 export interface CreatePurchaseParams {
+  agent?: boolean;
   buyerId: string;
   items: { productId: string; quantity: number }[];
   shippingAddress: ShippingAddress;
@@ -33,19 +43,27 @@ export class PurchaseService {
   constructor(
     private readonly purchaseStore: IPurchaseStore,
     private readonly productStore: IProductStore,
-    private readonly ohppClient: OhppRequesterClient,
+    private readonly ohppClient: OhppRequesterClient | null,
     private readonly registrationChecker: IRegistrationChecker,
     private readonly clock: IClock,
+    private readonly forwardTo?: string,
   ) {}
 
-  /** Resolve the Resolver's userId for a given app user. */
-  private async getResolverUserId(appUserId: string): Promise<string | null> {
-    const reg = await this.registrationChecker.getForAppUser(appUserId);
-    return reg?.userId ?? null;
+  private async takeStock(items: { productId: string; quantity: number }[]) {
+    for (const item of items) {
+      if (!await this.productStore.decrementStock(item.productId, item.quantity)) {
+        // Roll back the entire purchase, including earlier items.
+        throw new Error('Insufficient stock');
+      }
+    }
   }
 
   async createPurchase(params: CreatePurchaseParams): Promise<PurchaseResult> {
-    // Validate and resolve products
+    if (!Array.isArray(params.items) || !params.items.length || !params.shippingAddress ||
+        params.items.some(item => !item || typeof item.productId !== 'string' ||
+          !Number.isSafeInteger(item.quantity) || item.quantity <= 0)) {
+      return { success: false, error: 'Valid items and shipping address required' };
+    }
     const purchaseItems: PurchaseItem[] = [];
     for (const item of params.items) {
       const product = await this.productStore.getById(item.productId);
@@ -71,14 +89,14 @@ export class PurchaseService {
     const total = subtotal + SHIPPING_COST;
     const isHighValue = total >= HIGH_VALUE_THRESHOLD;
 
-    // Check OHPP connection
-    const isConnected = await this.registrationChecker.hasRegistration(params.buyerId);
+    const registration = await this.registrationChecker.getForAppUser(params.buyerId);
+    if (params.agent && (!registration || isHighValue || params.items.length !== 1 || params.items[0].quantity !== 1)) {
+      return { success: false, error: 'Agent requires a linked account and one low-value item' };
+    }
 
-    if (!isConnected) {
+    if (!registration) {
       // No OHPP - confirm directly and decrement stock
-      for (const item of params.items) {
-        await this.productStore.decrementStock(item.productId, item.quantity);
-      }
+      await this.takeStock(params.items);
 
       const purchase: Purchase = {
         id: uuid().replace(/-/g, ''),
@@ -97,12 +115,8 @@ export class PurchaseService {
       return { success: true, purchase };
     }
 
-    // OHPP connected - get Resolver credentials for this app user
-    const registration = await this.registrationChecker.getForAppUser(params.buyerId);
-    if (!registration) {
-      return { success: false, error: 'OHPP registration not found' };
-    }
-
+    if (!this.ohppClient) return { success: false, error: 'Provider no longer configured' };
+    const expiresAt = new Date(this.clock.now().getTime() + (isHighValue ? 15 : 10) * 60_000);
     // Send request using the Resolver's userId (not the app's internal userId)
     const totalFormatted = `£${(total / 100).toFixed(2)}`;
     const itemList = purchaseItems
@@ -118,7 +132,7 @@ export class PurchaseService {
             description: `**Your Purchase**\n\n${itemList}\n\n**Total**: ${totalFormatted}\n\nThis purchase requires your signature due to its value.`,
             category: 'purchases',
           },
-          expiresInMs: 15 * 60 * 1000,
+          expiresAt,
         }
       : {
           userId: registration.userId,
@@ -132,7 +146,7 @@ export class PurchaseService {
             { key: 'confirm', label: `Confirm Purchase (${totalFormatted})` },
             { key: 'cancel', label: 'Cancel' },
           ],
-          expiresInMs: 10 * 60 * 1000,
+          expiresAt,
         };
 
     const sendResult = await this.ohppClient.sendRequest(sendParams);
@@ -150,6 +164,11 @@ export class PurchaseService {
       total,
       status: 'pending_confirmation',
       shippingAddress: params.shippingAddress,
+      evidence: {
+        ...binding(registration, sendResult.requestId), type: sendParams.type, agent: params.agent,
+        expiresAt: expiresAt.toISOString(),
+        forwardTo: isHighValue ? undefined : this.forwardTo,
+      },
       participationRequestId: sendResult.requestId,
       participationStatus: 'pending',
       createdAt: this.clock.isoNow(),
@@ -165,9 +184,8 @@ export class PurchaseService {
    * with all bundle-eligible products as options.
    */
   async startBundlePurchase(buyerId: string, shippingAddress: ShippingAddress): Promise<PurchaseResult> {
-    const resolverUserId = await this.getResolverUserId(buyerId);
-    const isConnected = await this.registrationChecker.hasRegistration(buyerId);
-    if (!isConnected) {
+    const registration = await this.registrationChecker.getForAppUser(buyerId);
+    if (!registration || !this.ohppClient) {
       return { success: false, error: 'OHPP connection required for bundle purchases' };
     }
 
@@ -183,8 +201,9 @@ export class PurchaseService {
       label: `${p.name} (£${(p.price / 100).toFixed(2)})`,
     }));
 
+    const expiresAt = new Date(this.clock.now().getTime() + 10 * 60_000);
     const sendResult = await this.ohppClient.sendRequest({
-      userId: resolverUserId!,
+      userId: registration.userId,
       type: 'multiselect',
       action: {
         summary: 'Choose items for your bundle deal',
@@ -193,7 +212,7 @@ export class PurchaseService {
       },
       options,
       inputValidation: { min: 2, max: 5 },
-      expiresInMs: 10 * 60 * 1000,
+      expiresAt,
     });
 
     if (!sendResult.success || !sendResult.requestId) {
@@ -210,6 +229,7 @@ export class PurchaseService {
       total: SHIPPING_COST,
       status: 'pending_confirmation',
       shippingAddress,
+      evidence: { ...binding(registration, sendResult.requestId), type: 'multiselect', expiresAt: expiresAt.toISOString() },
       participationRequestId: sendResult.requestId,
       participationStatus: 'pending',
       createdAt: this.clock.isoNow(),
@@ -294,6 +314,7 @@ export class PurchaseService {
     }
 
     purchase.deliverySlot = deliverySlot;
+    if (purchase.followUp?.type === 'datetime') purchase.participationStatus = 'confirmed';
     purchase.updatedAt = this.clock.isoNow();
     await this.purchaseStore.save(purchase);
     return { success: true, purchase };
@@ -303,23 +324,22 @@ export class PurchaseService {
    * Sends a datetime OHPP request for the user to choose a delivery slot.
    */
   async requestDeliverySlot(purchaseId: string, buyerId: string): Promise<PurchaseResult> {
-    const resolverUserId = await this.getResolverUserId(buyerId);
+    const registration = await this.registrationChecker.getForAppUser(buyerId);
     const purchase = await this.purchaseStore.getById(purchaseId, buyerId);
     if (!purchase) {
       return { success: false, error: 'Purchase not found' };
     }
 
-    if (purchase.status !== 'confirmed') {
+    if (purchase.status !== 'confirmed' || purchase.participationStatus === 'pending') {
       return { success: false, error: 'Delivery slot can only be requested for confirmed purchases' };
     }
 
-    const isConnected = await this.registrationChecker.hasRegistration(buyerId);
-    if (!isConnected) {
+    if (!registration || !this.ohppClient) {
       return { success: false, error: 'OHPP connection required for delivery slot selection' };
     }
 
     const sendResult = await this.ohppClient.sendRequest({
-      userId: resolverUserId!,
+      userId: registration.userId,
       type: 'datetime',
       action: {
         summary: 'Choose your delivery slot',
@@ -334,6 +354,7 @@ export class PurchaseService {
       return { success: false, error: sendResult.error ?? 'Failed to send delivery slot OHPP request' };
     }
 
+    purchase.followUp = { ...binding(registration, sendResult.requestId), type: 'datetime' };
     purchase.participationRequestId = sendResult.requestId;
     purchase.participationStatus = 'pending';
     purchase.updatedAt = this.clock.isoNow();
@@ -345,18 +366,17 @@ export class PurchaseService {
    * Sends a number OHPP request for the user to confirm the purchase total.
    */
   async requestTotalVerification(purchaseId: string, buyerId: string): Promise<PurchaseResult> {
-    const resolverUserId = await this.getResolverUserId(buyerId);
+    const registration = await this.registrationChecker.getForAppUser(buyerId);
     const purchase = await this.purchaseStore.getById(purchaseId, buyerId);
     if (!purchase) {
       return { success: false, error: 'Purchase not found' };
     }
 
-    if (purchase.status !== 'confirmed') {
+    if (purchase.status !== 'confirmed' || purchase.participationStatus === 'pending') {
       return { success: false, error: 'Total verification can only be requested for confirmed purchases' };
     }
 
-    const isConnected = await this.registrationChecker.hasRegistration(buyerId);
-    if (!isConnected) {
+    if (!registration || !this.ohppClient) {
       return { success: false, error: 'OHPP connection required for total verification' };
     }
 
@@ -366,7 +386,7 @@ export class PurchaseService {
       .join('\n');
 
     const sendResult = await this.ohppClient.sendRequest({
-      userId: resolverUserId!,
+      userId: registration.userId,
       type: 'number',
       action: {
         summary: `Confirm your purchase total: £${totalFormatted}`,
@@ -383,6 +403,7 @@ export class PurchaseService {
       return { success: false, error: sendResult.error ?? 'Failed to send verification OHPP request' };
     }
 
+    purchase.followUp = { ...binding(registration, sendResult.requestId), type: 'number' };
     purchase.participationRequestId = sendResult.requestId;
     purchase.participationStatus = 'pending';
     purchase.updatedAt = this.clock.isoNow();
@@ -390,96 +411,140 @@ export class PurchaseService {
     return { success: true, purchase };
   }
 
-  async resolvePurchase(purchaseId: string, buyerId: string): Promise<PurchaseResult> {
-    const resolverUserId = await this.getResolverUserId(buyerId);
+  private async pending(id: string, buyer: string) {
+    const purchase = await this.purchaseStore.getById(id, buyer);
+    if (purchase?.status !== 'pending_confirmation' || !purchase.evidence) return null;
+    const link = await this.registrationChecker.getForAppUser(buyer);
+    if (!matches(link, purchase, purchase.evidence) ||
+        this.clock.now().getTime() >= Date.parse(purchase.evidence.expiresAt)) return null;
+    return { purchase, link, evidence: purchase.evidence };
+  }
+
+  async setGrant(id: string, buyer: string, parent: string, receipt: CrossProviderVerification): Promise<PurchaseResult> {
+    const current = await this.pending(id, buyer);
+    const child = receipt?.requestId;
+    const delegate = receipt?.delegatedTo;
+    if (!current || !this.forwardTo || current.evidence.forwardTo !== this.forwardTo ||
+        current.evidence.type !== 'select' || current.evidence.grant ||
+        current.evidence.requestId !== parent || receipt?.resolverUrl !== this.forwardTo ||
+        typeof child !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(child) ||
+        child.toLowerCase() === parent.toLowerCase() || current.evidence.withdrawn?.includes(child.toLowerCase()) ||
+        typeof delegate !== 'string' || !delegate.trim() || delegate !== delegate.trim()) {
+      return { success: false, error: 'Expected a fresh forwarding receipt for this pending purchase' };
+    }
+    current.evidence.grant = { resolverUrl: this.forwardTo, requestId: child.toLowerCase(), delegatedTo: delegate };
+    return this.save(current.purchase);
+  }
+
+  async withdrawGrant(id: string, buyer: string, child: string): Promise<PurchaseResult> {
+    const current = await this.pending(id, buyer);
+    if (!current?.evidence.grant || current.evidence.grant.requestId !== child) {
+      return { success: false, error: 'No matching active forwarding grant' };
+    }
+    (current.evidence.withdrawn ??= []).push(child);
+    delete current.evidence.grant;
+    return this.save(current.purchase);
+  }
+
+  private async save(purchase: Purchase): Promise<PurchaseResult> {
+    purchase.updatedAt = this.clock.isoNow();
+    await this.purchaseStore.save(purchase);
+    return { success: true, purchase };
+  }
+
+  async cancelPurchase(id: string, buyer: string): Promise<PurchaseResult> {
+    const current = await this.pending(id, buyer);
+    if (!current || !this.ohppClient) return { success: false, error: 'No matching pending purchase' };
+    const { purchase, link, evidence } = current;
+    const cancelled = await this.ohppClient.cancelRequest(evidence.requestId, link.userId);
+    if (!cancelled.success) return { success: false, error: 'Provider did not confirm cancellation' };
+    purchase.status = 'cancelled';
+    purchase.participationStatus = 'denied';
+    return this.save(purchase);
+  }
+
+  async resolvePurchase(purchaseId: string, buyerId: string, agent = false): Promise<PurchaseResult> {
     const purchase = await this.purchaseStore.getById(purchaseId, buyerId);
-    if (!purchase || !purchase.participationRequestId) {
-      return { success: false, error: 'Purchase not found or has no pending request' };
+    if (!purchase || (agent && !purchase.evidence?.agent)) {
+      return { success: false, error: 'Purchase not found' };
     }
-
-    if (purchase.status !== 'pending_confirmation') {
-      return { success: true, purchase };
+    // Pre-binding requests cannot be attributed to the current link. Retire
+    // them locally, keeping the old request ID and any completed purchase.
+    if (purchase.participationStatus === 'pending' && !purchase.evidence && !purchase.followUp) {
+      if (purchase.status === 'pending_confirmation') purchase.status = 'cancelled';
+      purchase.participationStatus = 'denied';
+      return this.save(purchase);
     }
+    if (purchase.status !== 'pending_confirmation') return { success: true, purchase };
 
-    const status = await this.ohppClient.getStatus(purchase.participationRequestId, resolverUserId!);
-    if (!status.success) {
-      return { success: false, error: status.error };
-    }
-
-    if (status.status === 'pending') {
-      return { success: true, purchase };
-    }
-
-    if (status.status === 'expired') {
+    const link = await this.registrationChecker.getForAppUser(buyerId);
+    const evidence = purchase.evidence;
+    if (evidence && this.clock.now().getTime() >= Date.parse(evidence.expiresAt)) {
       purchase.status = 'cancelled';
       purchase.participationStatus = 'expired';
-      purchase.updatedAt = this.clock.isoNow();
-      await this.purchaseStore.save(purchase);
-      return { success: true, purchase };
+      return this.save(purchase);
     }
+    if (!this.ohppClient || !evidence || !matches(link, purchase, evidence)) {
+      return { success: false, error: 'Original purchase connection required' };
+    }
+    const grant = evidence.grant;
+    if (grant && (grant.resolverUrl !== this.forwardTo || evidence.forwardTo !== this.forwardTo ||
+        evidence.withdrawn?.includes(grant.requestId))) {
+      return { success: false, error: 'Forwarding grant no longer valid' };
+    }
+    // Withdrawal suspends this checkout. Never fall back to an ordinary
+    // status poll, even when a stale child has already been answered.
+    if (!grant && evidence.withdrawn?.length) return { success: true, purchase };
 
+    const status = await this.ohppClient.getStatus(evidence.requestId, link.userId, grant ? { crossProvider: grant } : {});
+    if (!status.success) return { success: false, error: status.error };
+    if (status.status === 'pending') return { success: true, purchase };
     if (status.status === 'resolved') {
-      // Handle multiselect (bundle) resolution
-      if (status.selectedOptions && status.selectedOptions.length > 0) {
+      // The public SDK has verified the signed decision against the poll ID.
+      const resolution = status.attestation?.innerAttestation.resolution;
+      if (!resolution || !!resolution.forwarded !== !!grant || (grant && resolution.method !== 'delegated')) {
+        return { success: false, error: 'Missing or unexpected resolution evidence' };
+      }
+      evidence.resolutionMethod = resolution.method;
+      evidence.delegatedTo = resolution.delegatedTo;
+      evidence.autoApproveRule = resolution.autoApproveRule;
+      evidence.signerKeyId = status.attestation?.outerSignature?.keyId;
+
+      if (evidence.type === 'multiselect' && status.selectedOptions?.length &&
+          status.selectedOption === undefined && status.value === undefined) {
         return this.resolveBundleFromOhpp(purchase, status.selectedOptions);
       }
-
-      // Handle select (confirm/cancel)
-      if (status.selectedOption === 'confirm') {
-        for (const item of purchase.items) {
-          await this.productStore.decrementStock(item.productId, item.quantity);
-        }
+      const confirmed = evidence.type === 'select' && status.selectedOption === 'confirm' &&
+        status.value === undefined && status.selectedOptions === undefined;
+      const signed = evidence.type === 'signature' && status.value?.trim() &&
+        status.selectedOption === undefined && status.selectedOptions === undefined;
+      if (confirmed || signed) {
+        await this.takeStock(purchase.items);
         purchase.status = 'confirmed';
         purchase.participationStatus = 'confirmed';
-        purchase.updatedAt = this.clock.isoNow();
-        await this.purchaseStore.save(purchase);
-        return { success: true, purchase };
+        if (signed) purchase.signatureAttestationId = evidence.requestId;
+        return this.save(purchase);
       }
-
-      // Handle signature resolution (value present, no select/multiselect)
-      if (status.value && !status.selectedOption && (!status.selectedOptions || status.selectedOptions.length === 0)) {
-        for (const item of purchase.items) {
-          await this.productStore.decrementStock(item.productId, item.quantity);
-        }
-        purchase.status = 'confirmed';
-        purchase.participationStatus = 'confirmed';
-        purchase.signatureAttestationId = purchase.participationRequestId;
-        purchase.updatedAt = this.clock.isoNow();
-        await this.purchaseStore.save(purchase);
-        return { success: true, purchase };
-      }
-
-      // Handle cancel
-      if (status.selectedOption === 'cancel') {
-        purchase.status = 'cancelled';
-        purchase.participationStatus = 'denied';
-        purchase.updatedAt = this.clock.isoNow();
-        await this.purchaseStore.save(purchase);
-        return { success: true, purchase };
-      }
-
-      // Fallback: treat any unrecognized resolution as denied
-      purchase.status = 'cancelled';
-      purchase.participationStatus = 'denied';
-      purchase.updatedAt = this.clock.isoNow();
-      await this.purchaseStore.save(purchase);
-      return { success: true, purchase };
     }
-
-    return { success: true, purchase };
+    purchase.status = 'cancelled';
+    purchase.participationStatus = status.status === 'expired' ? 'expired' : 'denied';
+    return this.save(purchase);
   }
 
   /**
    * Resolves delivery slot from an OHPP datetime response.
    */
   async resolveDeliverySlotFromOhpp(purchaseId: string, buyerId: string): Promise<PurchaseResult> {
-    const resolverUserId = await this.getResolverUserId(buyerId);
+    const registration = await this.registrationChecker.getForAppUser(buyerId);
     const purchase = await this.purchaseStore.getById(purchaseId, buyerId);
     if (!purchase || !purchase.participationRequestId) {
       return { success: false, error: 'Purchase not found or has no pending request' };
     }
 
-    const status = await this.ohppClient.getStatus(purchase.participationRequestId, resolverUserId!);
+    if (!this.ohppClient || purchase.followUp?.type !== 'datetime' || !matches(registration, purchase, purchase.followUp)) {
+      return { success: false, error: 'Original connection and request required' };
+    }
+    const status = await this.ohppClient.getStatus(purchase.participationRequestId, registration.userId);
     if (!status.success) {
       return { success: false, error: status.error };
     }
@@ -488,7 +553,7 @@ export class PurchaseService {
       return { success: true, purchase };
     }
 
-    if (status.status === 'expired') {
+    if (status.status === 'expired' || status.status === 'cancelled') {
       purchase.participationStatus = 'expired';
       purchase.participationRequestId = undefined;
       purchase.updatedAt = this.clock.isoNow();
@@ -507,13 +572,16 @@ export class PurchaseService {
    * Resolves total verification from an OHPP number response.
    */
   async resolveTotalVerification(purchaseId: string, buyerId: string): Promise<PurchaseResult> {
-    const resolverUserId = await this.getResolverUserId(buyerId);
+    const registration = await this.registrationChecker.getForAppUser(buyerId);
     const purchase = await this.purchaseStore.getById(purchaseId, buyerId);
     if (!purchase || !purchase.participationRequestId) {
       return { success: false, error: 'Purchase not found or has no pending request' };
     }
 
-    const status = await this.ohppClient.getStatus(purchase.participationRequestId, resolverUserId!);
+    if (!this.ohppClient || purchase.followUp?.type !== 'number' || !matches(registration, purchase, purchase.followUp)) {
+      return { success: false, error: 'Original connection and request required' };
+    }
+    const status = await this.ohppClient.getStatus(purchase.participationRequestId, registration.userId);
     if (!status.success) {
       return { success: false, error: status.error };
     }
@@ -522,7 +590,7 @@ export class PurchaseService {
       return { success: true, purchase };
     }
 
-    if (status.status === 'expired') {
+    if (status.status === 'expired' || status.status === 'cancelled') {
       purchase.participationStatus = 'expired';
       purchase.participationRequestId = undefined;
       purchase.updatedAt = this.clock.isoNow();
@@ -539,17 +607,12 @@ export class PurchaseService {
       const expectedPounds = purchase.total / 100;
       const tolerance = 0.01;
 
-      if (Math.abs(submittedAmount - expectedPounds) <= tolerance) {
-        // Total matches - verification passed
-        purchase.participationStatus = 'confirmed';
-        purchase.participationRequestId = undefined;
-        purchase.updatedAt = this.clock.isoNow();
-        await this.purchaseStore.save(purchase);
-        return { success: true, purchase };
-      } else {
-        // Mismatch - flag for review
-        return { success: false, error: `Total mismatch: expected £${expectedPounds.toFixed(2)}, received £${submittedAmount.toFixed(2)}` };
-      }
+      const matched = Math.abs(submittedAmount - expectedPounds) <= tolerance;
+      purchase.participationStatus = matched ? 'confirmed' : 'denied';
+      purchase.participationRequestId = undefined;
+      const result = await this.save(purchase);
+      if (matched) return result;
+      return { success: false, error: `Total mismatch: expected £${expectedPounds.toFixed(2)}, received £${submittedAmount.toFixed(2)}` };
     }
 
     return { success: true, purchase };
@@ -603,9 +666,7 @@ export class PurchaseService {
     purchase.participationStatus = 'confirmed';
     purchase.updatedAt = this.clock.isoNow();
 
-    for (const item of purchaseItems) {
-      await this.productStore.decrementStock(item.productId, item.quantity);
-    }
+    await this.takeStock(purchaseItems);
 
     await this.purchaseStore.save(purchase);
     return { success: true, purchase };

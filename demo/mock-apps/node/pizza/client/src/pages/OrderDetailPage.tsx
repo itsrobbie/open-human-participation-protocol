@@ -4,22 +4,8 @@ import { toast } from 'sonner';
 import { api } from '../lib/api.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { CountdownTimer } from '../components/CountdownTimer.tsx';
-
-interface Order {
-  id: string;
-  items: { name: string; quantity: number; totalPrice: number }[];
-  total: number;
-  deliveryFee: number;
-  tip: number;
-  subtotal: number;
-  status: string;
-  orderMode: string;
-  deliveryAddress?: { line1: string; city: string; postcode: string };
-  participationRequestId?: string;
-  participationStatus?: string;
-  createdAt: string;
-  scheduledFor?: string;
-}
+import { OrderParticipation } from '../components/OrderParticipation.tsx';
+import type { Order } from '../../../src/domain/types.ts';
 
 const STATUS_STEPS = ['confirmed', 'preparing', 'out_for_delivery', 'delivered'];
 
@@ -31,14 +17,9 @@ export function OrderDetailPage() {
   const { data: order, isLoading } = useQuery({
     queryKey: ['order', id],
     queryFn: () => api.get<Order>(`/api/orders/${id}`),
-  });
-
-  // Poll status if pending
-  useQuery({
-    queryKey: ['order-status', id],
-    queryFn: () => api.get<Order>(`/api/orders/${id}/status`),
-    enabled: order?.status === 'pending_confirmation',
-    refetchInterval: 5000,
+    // The detail endpoint reconciles the order. Refresh this same record
+    // so the status and provider method change together.
+    refetchInterval: query => query.state.data?.status === 'pending_confirmation' ? 5000 : false,
   });
 
   const cancelOrder = useMutation({
@@ -69,6 +50,8 @@ export function OrderDetailPage() {
           <span className="text-xs bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded">Via OHPP</span>
         )}
       </div>
+
+      <OrderParticipation order={order} />
 
       {/* Pending confirmation banner */}
       {order.status === 'pending_confirmation' && (

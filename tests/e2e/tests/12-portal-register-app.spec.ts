@@ -1,6 +1,6 @@
-import { test, expect } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { PortalPage } from '../pages/portal'
-import { BankPage } from '../pages/bank'
+import { test } from '../fixtures/bank-challenge'
 
 /**
  * Portal Connect-App full user journey — converted to page objects (Phase 4.1).
@@ -32,16 +32,10 @@ test.describe('Portal — Connect App (full user journey)', () => {
     await portal.connectAppExpectingError('not-a-valid-uri')
   })
 
-  test('end-to-end: generate link in bank, paste in portal, connect app', async ({ page, context }) => {
-    // Generate a real challenge in the bank via its page object.
-    const bankPage = await context.newPage()
-    const challengeUri = await new BankPage(bankPage).generateChallengeUri()
-    await bankPage.close()
+  test('end-to-end: generate link in bank, paste in portal, connect app', async ({ page, challengeUri }) => {
     expect(challengeUri).toContain('ohpp://register?challenge=')
 
-    // Paste in the portal and connect — resolves (success or error), never a
-    // decode crash (which would surface as neither banner appearing).
     const portal = new PortalPage(page)
-    await portal.connectAppExpectingResolution(challengeUri)
+    await portal.connectAppExpectingSuccess(challengeUri)
   })
 })

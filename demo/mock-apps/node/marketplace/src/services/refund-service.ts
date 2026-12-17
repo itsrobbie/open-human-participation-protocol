@@ -17,7 +17,7 @@ export class RefundService {
   constructor(
     private readonly refundStore: IRefundStore,
     private readonly purchaseStore: IPurchaseStore,
-    private readonly ohppClient: OhppRequesterClient,
+    private readonly ohppClient: OhppRequesterClient | null,
     private readonly registrationChecker: IRegistrationChecker,
     private readonly clock: IClock,
   ) {}
@@ -47,7 +47,7 @@ export class RefundService {
     }
 
     // Check OHPP connection and send select request
-    const isConnected = await this.registrationChecker.hasRegistration(buyerId);
+    const registration = await this.registrationChecker.getForAppUser(buyerId);
 
     const refund: RefundRequest = {
       id: uuid().replace(/-/g, ''),
@@ -59,13 +59,14 @@ export class RefundService {
       createdAt: this.clock.isoNow(),
     };
 
-    if (isConnected) {
+    if (registration) {
+      if (!this.ohppClient) return { success: false, error: 'Provider no longer configured' };
       const itemList = purchase.items
         .map((i) => `- ${i.productName} x${i.quantity}`)
         .join('\n');
 
       const sendResult = await this.ohppClient.sendRequest({
-        userId: buyerId,
+        userId: registration.userId,
         type: 'select',
         action: {
           summary: `Confirm refund for £${(purchase.total / 100).toFixed(2)}`,

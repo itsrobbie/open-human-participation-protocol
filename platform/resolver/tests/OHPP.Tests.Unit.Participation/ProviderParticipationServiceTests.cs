@@ -46,6 +46,55 @@ public sealed class ProviderParticipationServiceTests
         _service = new ProviderParticipationService(_requests, Substitute.For<IRuleRepository>(), _users, _signer, _clock, _devices);
     }
 
+    [Theory]
+    [InlineData("default", false, null)]
+    [InlineData("overlap", false, null)]
+    [InlineData("owner", false, null)]
+    [InlineData("owner", true, "ios")]
+    [InlineData("opt-in", true, null)]
+    [InlineData("other-category", false, "cli")]
+    [InlineData("other-app", false, "cli")]
+    public async Task DeviceRequirement_StrictestMatchingScopeWinsBeforeCountingEnrollments(
+        string policy, bool includeIos, string? expectedType)
+    {
+        Device Enrolled(string type) => new()
+        {
+            Id = Guid.NewGuid(), UserId = _owner, Name = type, DeviceType = type, DeviceToken = type,
+            IsActive = true, KeyAlgorithm = "ES256", PublicKey = type + "-key"
+        };
+        var devices = new List<Device> { Enrolled("cli") };
+        if (includeIos)
+            devices.Add(Enrolled("ios"));
+        _devices.GetActiveByUserIdAsync(_owner, Arg.Any<CancellationToken>()).Returns(devices);
+
+        var scopes = new List<DeviceRequiredScope>();
+        if (policy != "default")
+            scopes.Add(new() { AppId = _request.AppId, Category = "selected", AllowCli = true });
+        if (policy is "default" or "overlap" or "other-category" or "other-app")
+            scopes.Add(new()
+            {
+                AppId = policy == "other-app" ? "other.example" : _request.AppId,
+                Category = policy == "other-category" ? "Selected" : "selected"
+            });
+        var rules = Substitute.For<IRuleRepository>();
+        if (policy == "owner")
+            rules.GetByUserIdAsync(_owner, Arg.Any<CancellationToken>()).Returns(new[]
+            {
+                new ParticipationRule
+                {
+                    UserId = _owner, AppId = _request.AppId, Name = "Require iOS", Priority = 1,
+                    AuthLevel = ParticipationRule.RequiredDeviceAuthLevel,
+                    Conditions = [new RuleCondition { Field = "category", Operator = "equals", Value = "selected" }]
+                }
+            });
+        var service = new ProviderParticipationService(_requests, rules, _users, _signer, _clock, _devices, scopes);
+
+        var (required, device) = await service.GetDeviceRequirementAsync(_owner, _request.AppId, "selected", default);
+
+        Assert.True(required);
+        Assert.Equal(expectedType, device?.DeviceType);
+    }
+
     [Fact]
     public async Task Delegate_RejectsTargetWithActiveKeyedDevice_WithoutDisclosingDeviceDetailsOrPersisting()
     {

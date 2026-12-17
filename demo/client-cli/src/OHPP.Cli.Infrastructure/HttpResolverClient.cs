@@ -11,9 +11,11 @@ namespace OHPP.Cli.Infrastructure;
 public sealed class HttpResolverClient : IResolverClient
 {
     private readonly IResolverApiClient _apiClient;
+    private readonly bool _requirePendingSnapshot;
 
-    public HttpResolverClient(HttpClient httpClient, CliConfig config)
+    public HttpResolverClient(HttpClient httpClient, CliConfig config, bool requirePendingSnapshot = false)
     {
+        _requirePendingSnapshot = requirePendingSnapshot;
         httpClient.BaseAddress = new Uri(config.ResolverUrl!);
         httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.DeviceToken);
         _apiClient = new ResolverApiClient(httpClient);
@@ -65,8 +67,11 @@ public sealed class HttpResolverClient : IResolverClient
         {
             return null; // Token is invalid/revoked
         }
-        catch (ApiException)
+        catch (ApiException ex)
         {
+            // An empty baseline would make older requests look new on a reused device.
+            if (_requirePendingSnapshot)
+                throw new HttpRequestException("Could not read pending requests.", ex);
             return Array.Empty<IncomingRequest>();
         }
     }

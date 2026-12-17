@@ -1,9 +1,9 @@
-import type { Pool } from 'pg';
+import type { PoolClient } from 'pg';
 import type { IRefundStore } from '../domain/interfaces.js';
 import type { RefundRequest, RefundStatus } from '../domain/types.js';
 
 export class PostgresRefundStore implements IRefundStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: PoolClient) {}
 
   async save(refund: RefundRequest): Promise<void> {
     await this.pool.query(

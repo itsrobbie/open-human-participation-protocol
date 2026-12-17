@@ -2,15 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.ts';
 import { StatusBadge } from '../components/StatusBadge.tsx';
-
-interface Order {
-  id: string;
-  items: { name: string }[];
-  total: number;
-  status: string;
-  orderMode: string;
-  createdAt: string;
-}
+import { OrderParticipation } from '../components/OrderParticipation.tsx';
+import type { Order } from '../../../src/domain/types.ts';
 
 export function OrdersPage() {
   const navigate = useNavigate();
@@ -50,6 +43,7 @@ export function OrdersPage() {
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{order.items.map((i) => i.name).join(', ')}</p>
                 <p className="text-sm text-stone-500 dark:text-stone-400">{new Date(order.createdAt).toLocaleDateString()}</p>
+                <OrderParticipation order={order} />
               </div>
               <p className="font-medium">£{(order.total / 100).toFixed(2)}</p>
               <StatusBadge status={order.status} />

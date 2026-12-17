@@ -3,11 +3,52 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>OHPP Agent Demo — Slice &amp; Dice Pizza</title>
-    <meta name="description" content="A deterministic scripted agent that orders from Slice & Dice Pizza with or without OHPP human confirmation." />
+    <title>OHPP Agent Demo</title>
+    <meta name="description" content="Choose a local company, run a scripted customer task and follow the company’s decision." />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand" data-testid="app-title"><span aria-hidden="true">↗</span> OHPP Agent Demo</div>
+        <div class="auth" data-testid="auth-area">
+          <span data-testid="signed-in-user" hidden></span>
+          <button data-testid="sign-out" hidden>Leave demo</button>
+          <button class="primary" data-testid="sign-in" disabled>Sign in</button>
+        </div>
+      </header>
+
+      <main>
+        <nav aria-label="Choose a company"></nav>
+        <section class="workspace" aria-labelledby="task-title">
+          <div class="task">
+            <p class="kicker" id="company"></p>
+            <h1 id="task-title"></h1>
+            <p id="description"></p>
+            <label for="choice"></label>
+            <select id="choice" disabled aria-describedby="connection"></select>
+            <p id="connection" data-testid="connection-status" role="status"></p>
+            <div class="actions">
+              <button class="primary" data-testid="start-run" disabled>Start agent run</button>
+              <button data-testid="reset-run" disabled>Reset</button>
+            </div>
+          </div>
+          <div class="progress">
+            <h2>Run progress</h2>
+            <ol data-testid="steps" aria-label="Agent steps"></ol>
+            <p data-testid="run-message" role="status"></p>
+            <p data-testid="result" role="status" hidden></p>
+          </div>
+          <dl data-testid="run-facts"></dl>
+        </section>
+
+        <section class="help" data-testid="help" aria-labelledby="help-title">
+          <h2 id="help-title"></h2>
+          <div class="notes"></div>
+        </section>
+      </main>
+
+      <footer data-testid="footer-note">Scripted local demo · Synthetic accounts only · No real payments, claims or deliveries</footer>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

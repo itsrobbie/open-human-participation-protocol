@@ -56,54 +56,18 @@ export class MarketplacePage implements RequesterDriver {
   }
 
   async isAlreadyConnected(): Promise<boolean> {
-    // Marketplace's OHPP connection persists across the once-only reset, and a
-    // mid-suite disconnect+reconnect does not round-trip resolver-side. Sign in
-    // (so the later initiateAction has a session) and report whether it is
-    // already connected.
-    //
-    // isConnected is a react-query cache (['ohpp-status'] from /api/ohpp/status)
-    // that resolves AFTER first paint, so a one-shot check races it. Settle
-    // deterministically: the Settings page renders EXACTLY one of
-    // generate-challenge-button (!isConnected) or disconnect-button (isConnected).
-    // Poll reload-until one of them is visible, then return which.
     await this.signIn()
     await this.page.getByTestId('nav-settings').click()
-    const generateBtn = this.page.getByTestId('generate-challenge-button')
-    const disconnectBtn = this.page.getByTestId('disconnect-button')
-    const deadline = Date.now() + 20_000
-    for (;;) {
-      if (await disconnectBtn.isVisible().catch(() => false)) return true
-      if (await generateBtn.isVisible().catch(() => false)) return false
-      if (Date.now() > deadline) return false // unsettled -> treat as not-connected; connect path follows
-      await this.page.waitForTimeout(500)
-    }
+    const generate = this.page.getByTestId('generate-challenge-button')
+    const disconnect = this.page.getByTestId('disconnect-button')
+    await expect(generate.or(disconnect)).toBeVisible({ timeout: 20_000 })
+    // Marketplace renders Generate disabled until the provider list arrives.
+    await expect(generate.or(disconnect)).toBeEnabled({ timeout: 20_000 })
+    return disconnect.isVisible()
   }
 
   async generateChallengeUri(): Promise<string> {
-    await this.signIn()
-    await this.page.getByTestId('nav-settings').click()
-    // Clean slate for the NOT-already-connected path: disconnect any stale
-    // connection, then generate a fresh challenge. generate-challenge-button +
-    // challenge-uri render ONLY when !isConnected; isConnected is a react-query
-    // cache (['ohpp-status']) so after the disconnect mutation the UI flips only
-    // once that query refetches — poll reload-until the generate button appears.
-    const disconnect = this.page.getByTestId('disconnect-button')
-    if (await disconnect.isVisible().catch(() => false)) {
-      await disconnect.click()
-    }
-    const generateBtn = this.page.getByTestId('generate-challenge-button')
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      if (await generateBtn.isVisible().catch(() => false)) break
-      if (Date.now() > deadline) {
-        await expect(generateBtn).toBeVisible({ timeout: 5_000 })
-        break
-      }
-      await this.page.reload()
-      await this.page.getByTestId('nav-settings').click()
-      await this.page.waitForTimeout(1_000) // between polls only; disconnect is async server-side
-    }
-    await generateBtn.click()
+    await this.page.getByTestId('generate-challenge-button').click()
     const uri = this.page.getByTestId('challenge-uri')
     await expect(uri).toBeVisible({ timeout: 10_000 })
     const value = (await uri.textContent())?.trim() ?? ''
@@ -112,22 +76,8 @@ export class MarketplacePage implements RequesterDriver {
   }
 
   async confirmConnected(): Promise<void> {
-    // The marketplace app reflects the async resolver->app callback on the
-    // Settings page; poll reload-then-check until connected, bounded, no fixed
-    // sleep. Connected is signalled by disconnect-button rendering (renders only
-    // when isConnected).
-    const connectedSignal = this.page.getByTestId('disconnect-button')
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      await this.page.getByTestId('nav-settings').click()
-      if (await connectedSignal.isVisible().catch(() => false)) return
-      if (Date.now() > deadline) {
-        await expect(connectedSignal).toBeVisible({ timeout: 5_000 })
-        return
-      }
-      await this.page.reload()
-      await this.page.waitForTimeout(1_000) // between polls only; connect is async server-side
-    }
+    // Settings polls for the registration callback.
+    await expect(this.page.getByTestId('disconnect-button')).toBeVisible({ timeout: 35_000 })
   }
 
   async initiateAction(): Promise<void> {

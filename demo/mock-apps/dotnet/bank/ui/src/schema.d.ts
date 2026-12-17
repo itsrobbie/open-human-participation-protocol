@@ -79,6 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List owned accounts and existing payees. Agent access excludes balances and bank details. */
         get: {
             parameters: {
                 query?: never;
@@ -94,7 +95,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Account"][];
+                        "application/json": components["schemas"]["BankAccountResponse"][];
                     };
                 };
             };
@@ -114,6 +115,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read the customer account and its current provider. */
         get: {
             parameters: {
                 query?: never;
@@ -131,11 +133,44 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Account"];
+                        "application/json": components["schemas"]["BankAccountResponse"];
                     };
                 };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/ohpp/app-metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -160,6 +195,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Request a transfer to an existing payee. Agent transfers require immediate execution and a linked provider. */
         post: {
             parameters: {
                 query?: never;
@@ -213,6 +249,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Check an owned transfer under the verification policy set at submission. */
         get: {
             parameters: {
                 query: {
@@ -259,6 +296,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Refresh transfer history with the original provider and verified method. */
         get: {
             parameters: {
                 query: {
@@ -357,6 +395,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Disconnect a provider when no transfers are pending. */
         delete: {
             parameters: {
                 query: {
@@ -377,6 +416,13 @@ export interface paths {
                 };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Conflict */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -508,6 +554,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Start a new connection for an unlinked account. */
         post: {
             parameters: {
                 query?: never;
@@ -532,6 +579,13 @@ export interface paths {
                 };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Conflict */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -578,57 +632,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/.well-known/ohpp/app-metadata": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        Account: {
-            id: string;
-            ownerUserId: string;
-            name: string;
-            /** Format: double */
-            balance: number;
-            payees: components["schemas"]["Payee"][];
-            ohppRegistration?: components["schemas"]["OhppRegistration"];
-        };
         AddPayeeRequest: {
             accountId: string;
             name: string;
             accountNumber: string;
             sortCode: string;
+        };
+        BankAccountResponse: {
+            id: string;
+            name: string;
+            payees: components["schemas"]["BankPayeeResponse"][];
+            ohppRegistration?: components["schemas"]["BankLinkResponse"];
+            /** Format: double */
+            balance?: number | null;
         };
         BankAuthConfigResponse: {
             authority: string;
@@ -639,6 +659,15 @@ export interface components {
             challengeId: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        BankLinkResponse: {
+            resolverUrl: string;
+        };
+        BankPayeeResponse: {
+            id: string;
+            name: string;
+            accountNumber?: string | null;
+            sortCode?: string | null;
         };
         /** @enum {string} */
         BankProtocolScenario: "TransferDecision" | "TransferControls" | "PaymentReference" | "TransferAmount" | "PaymentDate" | "PaymentDateTime" | "HighValueAcknowledgement";
@@ -661,17 +690,6 @@ export interface components {
         GenerateBankChallengeRequest: {
             accountId: string;
         };
-        OhppRegistration: {
-            resolverUrl: string;
-            accessToken: string;
-            userId: string;
-        };
-        Payee: {
-            id: string;
-            name: string;
-            accountNumber: string;
-            sortCode: string;
-        };
         /** @enum {string} */
         RequestStatus: "Pending" | "Resolved" | "Expired" | "Cancelled";
         TransactionRecord: {
@@ -683,6 +701,9 @@ export interface components {
             reference?: string | null;
             status: components["schemas"]["TransferStatus"];
             participationRequestId?: string | null;
+            resolverUrl?: string | null;
+            requiresDevice: boolean;
+            verifiedMethod?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */

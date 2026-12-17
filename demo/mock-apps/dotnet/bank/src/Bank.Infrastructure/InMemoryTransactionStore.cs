@@ -3,7 +3,7 @@ using Bank.Domain;
 
 namespace Bank.Infrastructure;
 
-public sealed class InMemoryTransactionStore : ITransactionStore
+public sealed class InMemoryTransactionStore(IAccountStore accounts) : ITransactionStore
 {
     private readonly ConcurrentDictionary<string, TransactionRecord> _records = new();
 
@@ -13,24 +13,30 @@ public sealed class InMemoryTransactionStore : ITransactionStore
         return Task.CompletedTask;
     }
 
-    public Task<bool> TryResolveAsync(
+    public async Task<bool> TryResolveAsync(
         string id,
         TransferStatus status,
         DateTimeOffset resolvedAt,
+        string? verifiedMethod = null,
         CancellationToken cancellationToken = default)
     {
         if (_records.TryGetValue(id, out var record))
         {
+            var account = await accounts.GetByIdAsync(record.AccountId, cancellationToken);
+            if (account is null) return false;
             lock (record)
             {
                 if (record.Status != TransferStatus.PendingApproval)
-                    return Task.FromResult(false);
+                    return false;
+                if (status == TransferStatus.Completed)
+                    account.Balance -= record.Amount;
+                record.VerifiedMethod = verifiedMethod;
                 record.Status = status;
                 record.ResolvedAt = resolvedAt;
             }
-            return Task.FromResult(true);
+            return true;
         }
-        return Task.FromResult(false);
+        return false;
     }
 
     public Task<TransactionRecord?> GetByParticipationRequestIdAsync(string requestId, CancellationToken cancellationToken = default)

@@ -2,6 +2,8 @@
 
 Run commands from the repository root. The [quick start](../docs/06-getting-started/01-quick-start.md) explains prerequisites, sample accounts, ports and shutdown.
 
+For one scripted agent across four companies, follow [OHPP World](world.md) instead of starting the standard stack below.
+
 ```sh
 make check
 make dev

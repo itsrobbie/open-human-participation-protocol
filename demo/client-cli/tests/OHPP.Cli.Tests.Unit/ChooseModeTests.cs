@@ -1,4 +1,5 @@
 using FluentAssertions;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -83,6 +84,165 @@ public sealed class ChooseModeTests
         submitted.RootElement.GetProperty("decision").GetProperty("selectedOption").GetString().Should().Be("decline");
         submitted.RootElement.GetProperty("resolution").GetProperty("endpoint").GetProperty("id")
             .GetString().Should().Be(FakeTransport.EnrolledDeviceId.ToString());
+    }
+
+    [Fact]
+    public async Task World_ReusesOnlyTheChosenProvidersEnrollmentAcrossServices()
+    {
+        var transport = new FakeTransport();
+        var first = new FakeDeviceClient();
+        var second = new FakeDeviceClient();
+        var stale = SelectRequest("other.test");
+        var fresh = SelectRequest("other.test");
+        first.PendingQueue.Enqueue([]);
+        first.PendingQueue.Enqueue([SelectRequest()]);
+        first.PendingQueue.Enqueue([stale]);
+        first.PendingQueue.Enqueue([stale, fresh]);
+        second.PendingQueue.Enqueue([]);
+        second.PendingQueue.Enqueue([SelectRequest()]);
+        var session = new ChooseSession(transport,
+            config => (config.ResolverUrl, config.DeviceToken) switch
+            {
+                (var url, "device-token-456") when url == ProviderA.ToString() => first,
+                (var url, "device-b") when url == ProviderB.ToString() => second,
+                _ => throw new InvalidOperationException("Unexpected provider or device token.")
+            },
+            new Es256KeyPairGenerator(), new DirectSelectAttestationBuilder(), new ChallengeProcessor(),
+            pollDelay: TimeSpan.Zero);
+        using var input = new StringReader(string.Join("\n",
+            "1", "alex", "device-a", ValidChallengeUri(), "1",
+            "2", "sam", "device-b", ValidChallengeUri(), "2",
+            "1", ValidChallengeUri("other.test"), "2", "q"));
+        var output = new StringWriter();
+
+        await session.RunAsync([ProviderA, ProviderB], input, output, () => Task.FromResult<string?>("pw"), world: true);
+
+        transport.Logins.Should().Equal(ProviderA, ProviderB);
+        transport.Enrollments.Should().Equal(ProviderA, ProviderB);
+        transport.Challenges.Should().Equal((ProviderA, "access-token-123"), (ProviderB, "access-b"),
+            (ProviderA, "access-token-123"));
+        first.KeyRegistrations.Should().Be(1);
+        second.KeyRegistrations.Should().Be(1);
+        first.RegisteredPublicKey.Should().NotBe(second.RegisteredPublicKey);
+        first.Submissions.Should().Equal(SelectRequestId, fresh.RequestId);
+        VerifyDirectSelectPayload(first.SubmittedPayload!, first.SubmittedSignature!, first.RegisteredPublicKey!,
+            FakeTransport.EnrolledDeviceId, "decline", fresh.RequestId);
+        VerifyDirectSelectPayload(second.SubmittedPayload!, second.SubmittedSignature!, second.RegisteredPublicKey!,
+            FakeTransport.OtherDeviceId);
+        output.ToString().Should().Contain($"Signed in as alex at {ProviderA}", Exactly.Twice())
+            .And.Contain($"Signed in as sam at {ProviderB}");
+    }
+
+    [Fact]
+    public async Task World_ExpiredLoginRetainsDeviceAndRequiresAnotherExplicitLinkAndDecision()
+    {
+        var provider = new IdentityProvider(HttpStatusCode.OK, HttpStatusCode.Unauthorized, HttpStatusCode.OK);
+        var device = new FakeDeviceClient();
+        var stale = SelectRequest("other.test");
+        var fresh = SelectRequest("other.test");
+        device.PendingQueue.Enqueue([]);
+        device.PendingQueue.Enqueue([SelectRequest()]);
+        device.PendingQueue.Enqueue([]);
+        device.PendingQueue.Enqueue([stale]);
+        device.PendingQueue.Enqueue([stale, fresh]);
+        var replacement = ValidChallengeUri("other.test");
+        using var input = new StringReader(string.Join("\n",
+            "2", "sam", "", ValidChallengeUri(), "1",
+            "2", ValidChallengeUri("other.test"),
+            "2", replacement, "2", "q"));
+        var output = new StringWriter();
+        var passwords = new Queue<string>(["first-pass", "fresh-pass"]);
+
+        await CreateSession(provider.Transport, device).RunAsync([ProviderA, ProviderB], input, output,
+            () => Task.FromResult<string?>(passwords.Dequeue()), world: true);
+
+        provider.Logins.Should().Equal(("sam", "first-pass"), ("sam", "fresh-pass"));
+        provider.Enrollments.Should().Be(1);
+        provider.ChallengeTokens.Should().Equal("identity-1", "identity-1", "identity-2");
+        provider.LastPayload.Should().Be(replacement.Split("challenge=")[1]);
+        device.KeyRegistrations.Should().Be(1);
+        device.Submissions.Should().Equal(SelectRequestId, fresh.RequestId);
+        VerifyDirectSelectPayload(device.SubmittedPayload!, device.SubmittedSignature!, device.RegisteredPublicKey!,
+            FakeTransport.OtherDeviceId, "decline", fresh.RequestId);
+        output.ToString().Should().Contain($"Sign in again as sam at {ProviderB}")
+            .And.NotContain("fresh-pass").And.NotContain("identity-2");
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    [InlineData(true, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(false, HttpStatusCode.Unauthorized)]
+    public async Task ChallengeFailure_DoesNotRenewOrReplay(bool world, HttpStatusCode status)
+    {
+        var provider = new IdentityProvider(status);
+        var device = new FakeDeviceClient();
+        using var input = new StringReader(string.Join("\n", "1", "sam", "", ValidChallengeUri(), "q"));
+        var output = new StringWriter();
+
+        await CreateSession(provider.Transport, device).RunAsync([ProviderB], input, output,
+            () => Task.FromResult<string?>("pw"), world: world);
+
+        output.ToString().Should().Contain("Challenge processing failed").And.Contain("Password: ", Exactly.Once());
+        provider.Logins.Should().ContainSingle();
+        provider.ChallengeTokens.Should().ContainSingle();
+        device.Submissions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task World_FailedReauthenticationCannotUseTheExpiredTokenOrReplaceTheAccount()
+    {
+        var provider = new IdentityProvider(HttpStatusCode.Unauthorized, HttpStatusCode.OK);
+        var device = new FakeDeviceClient();
+        device.PendingQueue.Enqueue([]);
+        device.PendingQueue.Enqueue([]);
+        device.PendingQueue.Enqueue([SelectRequest()]);
+        using var input = new StringReader(string.Join("\n", "1", "sam", "", ValidChallengeUri(),
+            "1", ValidChallengeUri()));
+        var output = new StringWriter();
+        var passwords = new Queue<string>(["first", "wrong", "correct"]);
+
+        await CreateSession(provider.Transport, device).RunAsync([ProviderB], input, output,
+            () => Task.FromResult<string?>(passwords.Dequeue()), world: true);
+
+        output.ToString().Should().Contain("Sign-in failed").And.EndWith("Select option (number): ");
+        provider.Logins.Should().Equal(("sam", "first"), ("sam", "wrong"), ("sam", "correct"));
+        provider.ChallengeTokens.Should().Equal("identity-1", "identity-3");
+        provider.Enrollments.Should().Be(1);
+        device.KeyRegistrations.Should().Be(1);
+        device.Submissions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task World_InvalidFirstLinkKeepsTheSignedInDeviceForTheCorrectedLink()
+    {
+        var transport = new FakeTransport();
+        var device = new FakeDeviceClient();
+        using var input = new StringReader(string.Join("\n",
+            "1", "alex", "", "invalid", "1", ValidChallengeUri(), "q"));
+        var output = new StringWriter();
+
+        await CreateSession(transport, device).RunAsync([ProviderA], input, output,
+            () => Task.FromResult<string?>("pw"), world: true);
+
+        output.ToString().Should().Contain("Challenge not accepted");
+        transport.Enrollments.Should().ContainSingle();
+        transport.Challenges.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ChooseWithoutWorld_StartsFreshOnTheSameProvider()
+    {
+        var transport = new FakeTransport();
+        var device = new FakeDeviceClient();
+        using var input = new StringReader(string.Join("\n",
+            "1", "alex", "", ValidChallengeUri(), "1", "sam", "", ValidChallengeUri(), "q"));
+
+        await CreateSession(transport, device).RunAsync([ProviderA], input, TextWriter.Null,
+            () => Task.FromResult<string?>("pw"));
+
+        transport.LoginUser.Should().Be("sam");
+        transport.Enrollments.Should().Equal(ProviderA, ProviderA);
+        device.KeyRegistrations.Should().Be(2);
     }
 
     [Fact]
@@ -228,19 +388,19 @@ public sealed class ChooseModeTests
         }
     };
 
-    private static string ValidChallengeUri()
+    private static string ValidChallengeUri(string appId = "service.test")
     {
         var challenge = new RegistrationChallenge
         {
             ChallengeId = Guid.NewGuid().ToString("N"),
-            RequesterAppId = "service.test",
+            RequesterAppId = appId,
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
             CreatedAt = DateTimeOffset.UtcNow
         };
         return ChallengeGenerator.BuildChallengeUri(challenge);
     }
 
-    private static ChooseSession CreateSession(FakeTransport transport, FakeDeviceClient device) => new(
+    private static ChooseSession CreateSession(IChooseTransport transport, FakeDeviceClient device) => new(
         transport,
         _ => device,
         new Es256KeyPairGenerator(),
@@ -249,8 +409,61 @@ public sealed class ChooseModeTests
         maxPolls: 3,
         pollDelay: TimeSpan.Zero);
 
+    private sealed class IdentityProvider(params HttpStatusCode[] results)
+    {
+        public HttpChooseTransport Transport => new(() => new Handler(this));
+        public List<(string User, string Password)> Logins { get; } = [];
+        public int Enrollments { get; private set; }
+        public List<string?> ChallengeTokens { get; } = [];
+        public string? LastPayload { get; private set; }
+
+        private async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.RequestUri!.GetLeftPart(UriPartial.Authority).Should().Be(ProviderB.GetLeftPart(UriPartial.Authority));
+            switch (request.RequestUri.AbsolutePath)
+            {
+                case "/api/auth/login":
+                    using (var login = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
+                    {
+                        var user = login.RootElement.GetProperty("username").GetString()!;
+                        var password = login.RootElement.GetProperty("password").GetString()!;
+                        Logins.Add((user, password));
+                        if (password == "wrong") return new(HttpStatusCode.Unauthorized);
+                        return Json(new { accessToken = $"identity-{Logins.Count}" });
+                    }
+                case "/api/users/me":
+                    return new(HttpStatusCode.OK);
+                case "/api/devices":
+                    Enrollments++;
+                    return Json(new { deviceToken = "device-b", id = FakeTransport.OtherDeviceId });
+                case "/api/registrations/process-challenge":
+                    using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
+                        LastPayload = body.RootElement.GetProperty("challengePayload").GetString();
+                    ChallengeTokens.Add(request.Headers.Authorization?.Parameter);
+                    return new(results[ChallengeTokens.Count - 1]);
+                default:
+                    throw new InvalidOperationException("Unexpected provider call.");
+            }
+        }
+
+        private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(value))
+        };
+
+        private sealed class Handler(IdentityProvider provider) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+                provider.RespondAsync(request, ct);
+        }
+    }
+
     private sealed class FakeTransport : IChooseTransport
     {
+        public List<Uri> Logins { get; } = [];
+        public List<Uri> Enrollments { get; } = [];
+        public List<(Uri, string)> Challenges { get; } = [];
+        public static readonly Guid OtherDeviceId = Guid.NewGuid();
         public Uri? LoginOrigin { get; private set; }
         public string? LoginUser { get; private set; }
         public string? LoginPassword { get; private set; }
@@ -260,8 +473,9 @@ public sealed class ChooseModeTests
 
         public Task<string?> LoginAsync(Uri origin, string username, string password, CancellationToken ct = default)
         {
+            Logins.Add(origin);
             LoginOrigin = origin; LoginUser = username; LoginPassword = password;
-            return Task.FromResult<string?>("access-token-123");
+            return Task.FromResult<string?>(origin == ProviderA ? "access-token-123" : "access-b");
         }
 
         public Task<bool> EnsureUserAsync(Uri origin, string accessToken, CancellationToken ct = default)
@@ -274,20 +488,25 @@ public sealed class ChooseModeTests
 
         public Task<(string? DeviceToken, Guid DeviceId)> CreateDeviceAsync(Uri origin, string accessToken, string name, CancellationToken ct = default)
         {
+            Enrollments.Add(origin);
             CreatedDeviceName = name;
+            if (origin == ProviderB) return Task.FromResult<(string?, Guid)>(("device-b", OtherDeviceId));
             return Task.FromResult<(string?, Guid)>(("device-token-456", EnrolledDeviceId));
         }
 
-        public Task<bool> ProcessChallengeAsync(Uri origin, string accessToken, string challengePayload, CancellationToken ct = default)
+        public Task<IdentityOperationResult> ProcessChallengeAsync(Uri origin, string accessToken, string challengePayload, CancellationToken ct = default)
         {
+            Challenges.Add((origin, accessToken));
             ProcessedChallengePayload = challengePayload;
-            return Task.FromResult(true);
+            return Task.FromResult(IdentityOperationResult.Succeeded);
         }
     }
 
     private sealed class FakeDeviceClient : IResolverClient
     {
         public Queue<IReadOnlyList<IncomingRequest>> PendingQueue { get; } = new();
+        public int KeyRegistrations { get; private set; }
+        public List<Guid> Submissions { get; } = [];
         public bool AcceptKey { get; init; } = true;
         public string? RegisteredPublicKey { get; private set; }
         public Guid? SubmittedRequestId { get; private set; }
@@ -296,6 +515,7 @@ public sealed class ChooseModeTests
 
         public Task<bool> RegisterPublicKeyAsync(string publicKeyPem, string algorithm, CancellationToken ct = default)
         {
+            KeyRegistrations++;
             RegisteredPublicKey = publicKeyPem;
             return Task.FromResult(AcceptKey);
         }
@@ -306,6 +526,7 @@ public sealed class ChooseModeTests
 
         public Task<bool> SubmitAttestationAsync(Guid requestId, string attestationPayload, string signature, CancellationToken ct = default)
         {
+            Submissions.Add(requestId);
             SubmittedRequestId = requestId; SubmittedPayload = attestationPayload; SubmittedSignature = signature;
             return Task.FromResult(true);
         }

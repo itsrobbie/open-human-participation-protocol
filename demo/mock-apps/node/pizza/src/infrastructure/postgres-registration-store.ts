@@ -1,118 +1,103 @@
 import type { Pool } from 'pg';
 import type { CredentialStore, RegistrationCredentials } from '@ohpp/sdk';
+import { withAccount } from './account.js';
 
-/**
- * Postgres-backed credential store for the Pizza app.
- * Implements the SDK's CredentialStore interface and links registrations
- * to the app's own user identity via a pending_challenges table.
- *
- * Flow:
- * 1. App generates challenge, records (challengeId, appUserId) in pending_challenges
- * 2. Resolver callback arrives with (challengeId, userId, accessToken, ...)
- * 3. Store looks up appUserId from pending_challenges using challengeId
- * 4. Stores registration with both userId (Resolver's) and appUserId (app's)
- * 5. Lookups by appUserId find the Resolver's credentials for OHPP requests
- */
+export class InvalidRegistration extends Error {}
+
+function mapRow(row: Record<string, string>): RegistrationCredentials {
+  return {
+    challengeId: row.challenge_id, resolverBaseUrl: row.resolver_base_url, userId: row.user_id,
+    accessToken: row.access_token, registrationId: row.resolver_registration_id ?? row.registration_id,
+    createdAt: row.created_at,
+  };
+}
+
+export function accountLinks(db: Pick<Pool, 'query'>) {
+  return {
+    async getForAppUser(appUserId: string): Promise<RegistrationCredentials | null> {
+      const { rows } = await db.query(
+        'SELECT * FROM pizza.registrations WHERE app_user_id = $1 ORDER BY created_at DESC LIMIT 1', [appUserId],
+      );
+      return rows.length ? mapRow(rows[0]) : null;
+    },
+  };
+}
+
 export class PostgresRegistrationStore implements CredentialStore {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool, private readonly origins: ReadonlySet<string>) {}
 
-  /** Record that this app user generated a challenge (before callback arrives). */
-  async recordPendingChallenge(challengeId: string, appUserId: string): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO pizza.pending_challenges (challenge_id, app_user_id, created_at)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (challenge_id) DO UPDATE SET app_user_id = EXCLUDED.app_user_id, created_at = EXCLUDED.created_at`,
-      [challengeId, appUserId, new Date().toISOString()],
-    );
+  getForAppUser(appUserId: string) {
+    return accountLinks(this.pool).getForAppUser(appUserId);
   }
 
-  /** SDK CredentialStore.store - called by the callback handler when registration completes. */
-  async store(credentials: RegistrationCredentials): Promise<void> {
-    // Look up which app user generated this challenge
-    const pendingResult = await this.pool.query(
-      'SELECT app_user_id FROM pizza.pending_challenges WHERE challenge_id = $1',
-      [credentials.challengeId],
-    );
-    const appUserId = pendingResult.rows[0]?.app_user_id as string | undefined;
-    if (!appUserId) {
-      // Challenge not found - store with the Resolver's userId as fallback
-      console.warn(`No pending challenge found for ${credentials.challengeId}, using Resolver userId`);
-    }
-
-    await this.pool.query(
-      `INSERT INTO pizza.registrations (registration_id, challenge_id, resolver_base_url, user_id, app_user_id, access_token, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (registration_id) DO UPDATE SET
-         app_user_id = EXCLUDED.app_user_id,
-         access_token = EXCLUDED.access_token,
-         created_at = EXCLUDED.created_at`,
-      [
-        credentials.registrationId,
-        credentials.challengeId,
-        credentials.resolverBaseUrl,
-        credentials.userId,
-        appUserId ?? credentials.userId,
-        credentials.accessToken,
-        credentials.createdAt,
-      ],
-    );
+  async recordPendingChallenge(challengeId: string, appUserId: string, expiresAt: string): Promise<boolean> {
+    return withAccount(this.pool, appUserId, async db => {
+      if (await accountLinks(db).getForAppUser(appUserId)) return false;
+      await db.query('DELETE FROM pizza.pending_challenges WHERE app_user_id = $1', [appUserId]);
+      await db.query(
+        `INSERT INTO pizza.pending_challenges (challenge_id, app_user_id, created_at, expires_at)
+         VALUES ($1, $2, $3, $4)`, [challengeId, appUserId, new Date().toISOString(), expiresAt],
+      );
+      return true;
+    });
   }
 
-  /** SDK CredentialStore.get - used by OhppRequesterClient for sending requests. */
-  async get(userId: string, _resolverBaseUrl: string): Promise<RegistrationCredentials | null> {
-    // Look up by user_id only (this app talks to a single Resolver)
-    const result = await this.pool.query(
-      'SELECT * FROM pizza.registrations WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1',
-      [userId],
+  async store(link: RegistrationCredentials): Promise<void> {
+    if (!this.origins.has(link.resolverBaseUrl)) throw new InvalidRegistration();
+    const { rows } = await this.pool.query(
+      'SELECT app_user_id FROM pizza.pending_challenges WHERE challenge_id = $1', [link.challengeId],
     );
-    if (result.rows.length === 0) return null;
-    return this.mapRow(result.rows[0]);
+    const owner = rows[0]?.app_user_id;
+    if (!owner) throw new InvalidRegistration();
+
+    await withAccount(this.pool, owner, async db => {
+      const consumed = await db.query(
+        `DELETE FROM pizza.pending_challenges
+           WHERE app_user_id = $1 AND challenge_id = $2 AND expires_at > clock_timestamp()`,
+        [owner, link.challengeId],
+      );
+      if (consumed.rowCount !== 1 || await accountLinks(db).getForAppUser(owner)) throw new InvalidRegistration();
+      // Keep the existing primary key local. Providers may issue equal IDs.
+      await db.query(
+        `INSERT INTO pizza.registrations (registration_id, resolver_registration_id, challenge_id,
+           resolver_base_url, user_id, app_user_id, access_token, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [link.challengeId, link.registrationId, link.challengeId, link.resolverBaseUrl,
+          link.userId, owner, link.accessToken, new Date().toISOString()],
+      );
+    });
+  }
+
+  async deleteForAppUser(appUserId: string): Promise<boolean> {
+    return withAccount(this.pool, appUserId, async db => {
+      const pending = await db.query(
+        `SELECT 1 FROM pizza.orders WHERE user_id = $1 AND status = 'pending_confirmation'
+         UNION ALL SELECT 1 FROM pizza.ohpp_pizza_flows WHERE user_id = $1 AND status = 'in_progress'
+         LIMIT 1`, [appUserId],
+      );
+      if (pending.rows.length) return false;
+      await db.query('DELETE FROM pizza.pending_challenges WHERE app_user_id = $1', [appUserId]);
+      await db.query('DELETE FROM pizza.registrations WHERE app_user_id = $1', [appUserId]);
+      return true;
+    });
+  }
+
+  // Only the SDK callback uses this store. An outbound client cannot select
+  // a Pizza registration by a provider user ID shared among accounts.
+  async get(userId: string, origin: string): Promise<RegistrationCredentials | null> {
+    if (!this.origins.has(origin)) return null;
+    const { rows } = await this.pool.query(
+      'SELECT * FROM pizza.registrations WHERE user_id = $1 AND resolver_base_url = $2 LIMIT 2', [userId, origin],
+    );
+    return rows.length === 1 ? mapRow(rows[0]) : null;
   }
 
   async getAll(): Promise<RegistrationCredentials[]> {
-    const result = await this.pool.query('SELECT * FROM pizza.registrations ORDER BY created_at DESC');
-    return result.rows.map(this.mapRow);
+    const { rows } = await this.pool.query('SELECT * FROM pizza.registrations ORDER BY created_at DESC');
+    return rows.map(mapRow);
   }
 
-  async delete(userId: string, resolverBaseUrl: string): Promise<void> {
-    await this.pool.query(
-      'DELETE FROM pizza.registrations WHERE user_id = $1 AND resolver_base_url = $2',
-      [userId, resolverBaseUrl],
-    );
-  }
-
-  /** Get registration for an app user (looks up by app_user_id, not Resolver userId). */
-  async getForAppUser(appUserId: string): Promise<RegistrationCredentials | null> {
-    const result = await this.pool.query(
-      'SELECT * FROM pizza.registrations WHERE app_user_id = $1 ORDER BY created_at DESC LIMIT 1',
-      [appUserId],
-    );
-    if (result.rows.length === 0) return null;
-    return this.mapRow(result.rows[0]);
-  }
-
-  /** Check if an app user has an active OHPP registration. */
-  async hasRegistration(appUserId: string): Promise<boolean> {
-    const result = await this.pool.query(
-      'SELECT 1 FROM pizza.registrations WHERE app_user_id = $1 LIMIT 1',
-      [appUserId],
-    );
-    return result.rows.length > 0;
-  }
-
-  /** Delete all registrations for an app user (disconnect). */
-  async deleteForAppUser(appUserId: string): Promise<void> {
-    await this.pool.query('DELETE FROM pizza.registrations WHERE app_user_id = $1', [appUserId]);
-  }
-
-  private mapRow(row: Record<string, unknown>): RegistrationCredentials {
-    return {
-      challengeId: row.challenge_id as string,
-      resolverBaseUrl: row.resolver_base_url as string,
-      userId: row.user_id as string,
-      accessToken: row.access_token as string,
-      registrationId: row.registration_id as string,
-      createdAt: row.created_at as string,
-    };
+  async delete(): Promise<void> {
+    throw new Error('Disconnect requires the Pizza account');
   }
 }

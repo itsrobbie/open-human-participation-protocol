@@ -4,6 +4,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.js ./
 COPY src ./src
+ARG VITE_WORLD_KEYCLOAK_PORT=8080
+ARG VITE_OHPP_WORLD=0
 RUN npm run build
 
 FROM nginx:1.27-alpine

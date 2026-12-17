@@ -2,7 +2,9 @@ import { test, expect } from '@playwright/test'
 import { BANK_URL } from '../test-urls'
 import { PortalPage } from '../pages/portal'
 import { PortalAttester } from '../pages/portal-attester'
+import { ensureConnected } from '../fixtures/whole-case-scenario'
 import { BankPage } from '../pages/bank'
+import { BankUiPage } from '../pages/bank-ui'
 
 /**
  * Batch scenario: several transfers created before any are resolved (a day's
@@ -26,14 +28,12 @@ test.describe('Bank — Batch transfers (multiple pending, then resolve)', () =>
 
     const portal = new PortalPage(portalPage)
     const attester = new PortalAttester(portalPage)
-    const bank = new BankPage(bankPage)
+    const bank = new BankUiPage(bankPage)
 
     // --- Portal setup: login + web approvals, then connect the bank app ---
     await portal.login()
     await portal.enableWebApprovals()
-    const challengeUri = await bank.generateChallengeUri()
-    await portal.connectApp(challengeUri)
-    await bank.confirmConnected()
+    await ensureConnected(portal, new BankPage(bankPage))
 
     // --- Record starting balance (bank page is on the Overview after connect) ---
     await bankPage.goto(BANK_URL)
@@ -71,7 +71,8 @@ test.describe('Bank — Batch transfers (multiple pending, then resolve)', () =>
     // --- Verify transaction history shows at least 3 pending ---
     await bankPage.goto(BANK_URL)
     await expect(bankPage.locator('#balance')).not.toHaveText('Loading...', { timeout: 15_000 })
-    await bankPage.getByTestId('nav-transactions').click()
+    await bank.gotoNav('transactions')
+    await bank.searchTransactions('Batch test ')
     await expect(bankPage.locator('.txn-item').first()).toBeVisible({ timeout: 10_000 })
     expect(await bankPage.locator('.txn-status.pendingapproval').count()).toBeGreaterThanOrEqual(3)
 
@@ -99,7 +100,8 @@ test.describe('Bank — Batch transfers (multiple pending, then resolve)', () =>
         async () => {
           await bankPage.goto(BANK_URL)
           await expect(bankPage.locator('#balance')).not.toHaveText('Loading...', { timeout: 15_000 })
-          await bankPage.getByTestId('nav-transactions').click()
+          await bank.gotoNav('transactions')
+          await bank.searchTransactions('Batch test ')
           await expect(bankPage.locator('.txn-item').first()).toBeVisible({ timeout: 10_000 })
           const completed = await bankPage.locator('.txn-status.completed').count()
           const denied = await bankPage.locator('.txn-status.denied').count()

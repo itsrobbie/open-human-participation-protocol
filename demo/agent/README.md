@@ -2,7 +2,9 @@
 
 [Run the two-order walkthrough](../../docs/06-getting-started/01-quick-start.md#watch-an-agent-wait-for-you) from a fresh local demo stack. Use the **Agent** address printed by `make urls`. Stack 0 uses `http://localhost:5070`.
 
-The agent runs a predefined task in the browser. It selects the first available pizza from the current menu, submits one synthetic order and follows it to completion. It uses no language model or paid service.
+For Pizza, Bank, Marketplace and Insurance together, use the separate [OHPP World walkthrough](../world.md). Sign in to each company separately. The agent runs preset tasks only.
+
+In the standard comparison, Pizza is the only service. By default the agent picks the first available pizza from the current menu, submits one synthetic order and follows it to completion. It uses no language model or paid service.
 
 | Pizza account | What the agent sees | What to check |
 | --- | --- | --- |

@@ -120,7 +120,8 @@ public sealed class ParticipationRequestService : IParticipationRequestService
             ResolvedAt = null,
             RequiresDevice = requiresDevice,
             RequiredDeviceId = eligibleDevice?.Id,
-            RequiredDevicePublicKey = eligibleDevice?.PublicKey
+            RequiredDevicePublicKey = eligibleDevice?.PublicKey,
+            RequiredDeviceType = eligibleDevice?.DeviceType
         };
 
         try

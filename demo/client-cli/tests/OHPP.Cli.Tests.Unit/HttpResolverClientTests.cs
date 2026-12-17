@@ -43,6 +43,17 @@ public sealed class HttpResolverClientTests
         results[0].Options.Should().ContainSingle(option => option.Key == "approve");
     }
 
+    [Fact]
+    public async Task World_FailedSnapshotCannotBeMistakenForAnEmptyInbox()
+    {
+        var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var client = new HttpResolverClient(new HttpClient(handler), CreateConfig(), requirePendingSnapshot: true);
+
+        var snapshot = () => client.GetPendingRequestsAsync();
+
+        await snapshot.Should().ThrowAsync<HttpRequestException>();
+    }
+
     private static CliConfig CreateConfig() => new()
     {
         DeviceToken = "ohpp_dev_test",

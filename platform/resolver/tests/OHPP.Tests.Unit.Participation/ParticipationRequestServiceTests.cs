@@ -685,6 +685,7 @@ public class ParticipationRequestServiceTests
 
     [Theory]
     [InlineData("owned", true)]
+    [InlineData("cli", true)]
     [InlineData("missing", true)]
     [InlineData("ambiguous", true)]
     [InlineData("different-category", false)]
@@ -695,7 +696,8 @@ public class ParticipationRequestServiceTests
         var signer = Substitute.For<ICounterSigningService>();
         var enrolled = new Device
         {
-            Id = Guid.NewGuid(), UserId = _userId, Name = "Enrolled test device", DeviceType = "ios",
+            Id = Guid.NewGuid(), UserId = _userId, Name = "Enrolled test device",
+            DeviceType = scenario == "cli" ? "cli" : "ios",
             DeviceToken = "unit-test-token", IsActive = true, KeyAlgorithm = "ES256", PublicKey = "enrolled-public-key"
         };
         IReadOnlyList<Device> devices = scenario switch
@@ -714,7 +716,8 @@ public class ParticipationRequestServiceTests
                 new DeviceRequiredScope
                 {
                     AppId = scenario == "different-app" ? "other.test" : AppId,
-                    Category = scenario == "different-category" ? "other" : "selected"
+                    Category = scenario == "different-category" ? "other" : "selected",
+                    AllowCli = scenario == "cli"
                 }
             ]);
         var service = new ParticipationRequestService(
@@ -734,8 +737,10 @@ public class ParticipationRequestServiceTests
         var saved = result.Value!;
         Assert.True(result.IsSuccess);
         Assert.Equal(required, saved.RequiresDevice);
-        Assert.Equal(scenario == "owned" ? enrolled.Id : null, saved.RequiredDeviceId);
-        Assert.Equal(scenario == "owned" ? enrolled.PublicKey : null, saved.RequiredDevicePublicKey);
+        var expected = scenario is "owned" or "cli" ? enrolled : null;
+        Assert.Equal(expected?.Id, saved.RequiredDeviceId);
+        Assert.Equal(expected?.PublicKey, saved.RequiredDevicePublicKey);
+        Assert.Equal(expected?.DeviceType, saved.RequiredDeviceType);
         await _pendingRequestRepo.Received(1).CreateAsync(Arg.Is<PendingRequest>(p =>
             p.RequiresDevice == required && p.RequiredDeviceId == saved.RequiredDeviceId), Arg.Any<CancellationToken>());
         var delivery = DeviceParticipationRequestMapper.Map(saved);

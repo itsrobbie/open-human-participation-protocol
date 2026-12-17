@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using OHPP.Protocol;
 
 namespace InsuranceClaims.Domain;
@@ -50,7 +51,9 @@ public sealed record InsuranceClaim
     public ClaimStatus Status { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset UpdatedAt { get; set; }
+    [JsonIgnore]
     public ParticipationBinding? ParticipationBinding { get; set; }
+    public string? ResolverOrigin => ParticipationBinding?.ResolverOrigin;
     public string? ParticipationRequestId { get; set; }
     public ClaimScenario? ParticipationScenario { get; set; }
     public string? SelectedOption { get; set; }
