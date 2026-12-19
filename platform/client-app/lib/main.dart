@@ -13,6 +13,7 @@ import 'core/api/cert_pinning_adapter.dart';
 import 'core/api/dio_adapter.dart';
 import 'core/api/logging_interceptor.dart';
 import 'core/api/resolver_api_client.dart';
+import 'core/api/resolver_auth.dart';
 import 'core/api/resolver_data_sources.dart';
 import 'core/api/sse_client.dart';
 import 'core/api/typed_api_client.dart';
@@ -31,6 +32,7 @@ import 'core/observability/umami_analytics_sink.dart';
 import 'core/telemetry/otlp_telemetry_service.dart';
 import 'core/telemetry/telemetry_service.dart';
 import 'features/login/login_screen.dart';
+import 'features/login/phone_activation.dart';
 import 'features/pending/attestation_builder.dart';
 import 'features/pending/pending_screen.dart';
 import 'features/rules/rule_engine.dart';
@@ -42,21 +44,18 @@ import 'shared/providers/crash_reporter_provider.dart';
 import 'shared/providers/developer_settings_provider.dart';
 import 'shared/providers/history_provider.dart';
 import 'shared/providers/pending_provider.dart';
-import 'shared/providers/user_profile_provider.dart';
 import 'shared/providers/rules_provider.dart';
 import 'shared/providers/telemetry_service_provider.dart';
+import 'shared/providers/user_profile_provider.dart';
 
 /// Resolver API base URL (configurable per environment).
-const _resolverBaseUrl = String.fromEnvironment(
-  'RESOLVER_URL',
-  defaultValue: 'http://localhost:5050',
-);
+const _resolverBaseUrl = providerUrl;
 
 // --- Observability config (U7.1) - all empty by default => the app runs with
 // no-op seams unless explicitly configured at build time via --dart-define. ---
 
 /// OpenTelemetry Collector base endpoint for app traces (OTLP/HTTP), e.g.
-/// http://<host-lan-ip>:4318. Empty => telemetry export disabled.
+/// `http://<host-lan-ip>:4318`. Empty => telemetry export disabled.
 const _otelEndpoint = String.fromEnvironment('OTEL_ENDPOINT', defaultValue: '');
 
 /// GlitchTip DSN (Sentry-compatible) for crash reporting. Empty => disabled.
@@ -120,25 +119,35 @@ Future<void> main() async {
   // Secure storage for auth tokens
   const storage = FlutterSecureStorage();
 
-  // Auth interceptor with token refresh via Keycloak
+  late final AuthNotifier session;
+  final transport = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 30),
+    ),
+  );
   final authInterceptor = AuthInterceptor(
+    transport: transport,
     storage: storage,
     refreshUrl: '$_resolverBaseUrl/api/auth/refresh',
     onSessionExpired: () {
-      // Will be handled by the auth provider listener in the widget tree
+      if (session.isAuthenticated) session.logout();
     },
+    onDeviceRejected: () => session.requireRepair(),
   );
 
   // Dio instance with auth and retry interceptors
-  final dio = Dio(BaseOptions(
-    baseUrl: _resolverBaseUrl,
-    connectTimeout: const Duration(seconds: 10),
-    receiveTimeout: const Duration(seconds: 30),
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-    },
-  ));
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: _resolverBaseUrl,
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 30),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+    ),
+  );
   dio.interceptors.add(authInterceptor);
   dio.interceptors.add(RetryInterceptor(dio: dio));
   // Diagnostic logging (after auth so it can report the attached token type).
@@ -154,11 +163,13 @@ Future<void> main() async {
     devRootCaPem: _devRootCaPem.isEmpty ? null : _devRootCaPem,
   );
 
+  // Refresh and one-shot read replay share TLS policy without recursive auth.
+  transport.httpClientAdapter = dio.httpClientAdapter;
+
   // Typed API client (instrumented with telemetry; no-op unless OTEL_ENDPOINT set)
   final typedApi = TypedApiClient(dio: DioAdapter(dio), telemetry: telemetry);
 
   // Real data sources backed by the API client
-  final pendingSource = ResolverPendingDataSource(api: typedApi);
   final rulesSource = ResolverRulesDataSource(api: typedApi);
   final appsSource = ResolverAppsDataSource(api: typedApi);
   final historySource = ResolverHistoryDataSource(api: typedApi);
@@ -172,7 +183,7 @@ Future<void> main() async {
   // Anti-agent primitives, selected ONCE at the composition root by build flag.
   // real  -> Secure Enclave signing + real biometric prompt (release/device).
   // test  -> software ES256 signer + auto-approve biometric (sim/automation).
-  final CryptoServiceInterface cryptoService =
+  final DeviceKeyStore cryptoService =
       _isAgentTestMode ? AgentCryptoService(storage: storage) : RealCryptoService();
   final BiometricProvider biometricProvider = _isAgentTestMode
       ? const AutoApproveBiometricProvider()
@@ -180,110 +191,106 @@ Future<void> main() async {
   DevLog.instance.info('auth',
       'Anti-agent mode: $_antiAgentMode (${_isAgentTestMode ? 'software signer + auto-approve' : 'Secure Enclave + real biometric'})');
 
+  final deviceWrites = DeviceSessionQueue();
+  Future<void> clearSession() async {
+    await authInterceptor.endSession();
+    await Future.wait([
+      for (final key in ['access_token', 'refresh_token', 'token_expires_at'])
+        storage.delete(key: key),
+      deviceWrites.run(deviceService.clearRegistration),
+    ]);
+  }
+
+  session = AuthNotifier(
+    validToken: authInterceptor.validToken,
+    clearSession: clearSession,
+    resume: (token, current) => deviceWrites.run(() {
+      if (!current()) throw StateError('Session ended');
+      return resumePhone(
+        dio: transport,
+        identityToken: token,
+        device: deviceService,
+        publicKey: cryptoService.existingPublicKey,
+        current: current,
+      );
+    }),
+    activate:
+        (token) => deviceWrites.run(() => activatePhone(
+          identityToken: token,
+          device: deviceService,
+          publicKey: cryptoService.ensurePublicKey,
+        )),
+  );
+
   runApp(
     ProviderScope(
       overrides: [
+        authProvider.overrideWith((ref) {
+          // Recreate account-scoped state only after successful activation.
+          // Rebuilding PendingNotifier during sign-out would start a fetch.
+          final remove = session.addListener((auth) {
+            if (auth.state != AuthState.authenticated) return;
+            ref.invalidate(pendingProvider);
+            ref.invalidate(historyProvider);
+            ref.invalidate(appsProvider);
+            ref.invalidate(rulesProvider);
+            ref.invalidate(profileDataProvider);
+          }, fireImmediately: false);
+          ref.onDispose(remove);
+          return session;
+        }),
         loginProvider.overrideWith((ref) {
-          // Auth goes through the RESOLVER's /api/auth, never the identity
-          // provider directly: the provider stays hidden and swappable, and the
-          // app names no IdP. Shared post-auth step (store tokens -> enroll
-          // device -> publish key -> set auth state) is reused by register too.
-          Future<bool> afterAuth(Map<String, dynamic> data, String username) async {
-            final accessToken = data['accessToken'] as String;
-            final refreshToken = data['refreshToken'] as String?;
-            final expiresIn = (data['expiresInSeconds'] as num?)?.toInt() ?? 300;
-            final expiresAt =
-                DateTime.now().toUtc().add(Duration(seconds: expiresIn));
+          // Only a confirmed returning device bypasses setup.
+          final broker = ResolverAuth(transport, _resolverBaseUrl);
+          Future<bool> submit(
+            String email, String password, {bool create = false}
+          ) async {
+            final attempt = ref.read(authProvider);
+            if (attempt.state != AuthState.unauthenticated) return false;
+            bool current() => identical(ref.read(authProvider), attempt);
+            final account = await broker.authenticate(
+              email, password, create: create,
+            );
+            if (account == null) return false;
+            final accessToken = account.accessToken;
+            final refreshToken = account.refreshToken;
+            final expiresIn = account.expiresInSeconds;
+            final expiresAt = DateTime.now().toUtc().add(
+              Duration(seconds: expiresIn),
+            );
 
+            if (!current()) return false;
             await storage.write(key: 'access_token', value: accessToken);
             if (refreshToken != null) {
               await storage.write(key: 'refresh_token', value: refreshToken);
+            } else {
+              await storage.delete(key: 'refresh_token');
             }
             await storage.write(
-                key: 'token_expires_at', value: expiresAt.toIso8601String());
+              key: 'token_expires_at',
+              value: expiresAt.toIso8601String(),
+            );
 
-            DevLog.instance.info('device', 'ensureRegistered() starting');
-            final deviceId =
-                await deviceService.ensureRegistered(identityToken: accessToken);
-            if (deviceId == null) {
-              DevLog.instance.error('device',
-                  'Device registration FAILED (no deviceId/deviceToken stored). '
-                  'Device-scoped calls will 401.');
-            } else {
-              DevLog.instance.info('device', 'Device registered: $deviceId');
-              try {
-                final pub = await cryptoService.ensurePublicKey();
-                final keyOk = await deviceService.registerPublicKey(
-                  publicKeyPem: pub.publicKeyPem,
-                  algorithm: pub.algorithm,
-                );
-                DevLog.instance.info('device',
-                    'Public key registration ${keyOk ? 'OK' : 'FAILED'} (${pub.algorithm})');
-              } catch (e) {
-                DevLog.instance.error('device',
-                    'Public key registration threw', detail: e.toString());
-              }
-            }
-
+            if (!current()) return false;
+            authInterceptor.startSession();
             ref.read(authProvider.notifier).login(
-                  userId: username,
-                  accessToken: accessToken,
-                );
+              userId: account.userId,
+              email: account.email,
+              accessToken: accessToken,
+            );
             return true;
           }
 
           return LoginNotifier(
-            onLogin: (username, password) async {
-              final authDio = Dio();
-              try {
-                final response = await authDio.post<Map<String, dynamic>>(
-                  '$_resolverBaseUrl/api/auth/login',
-                  options: Options(contentType: 'application/json'),
-                  data: {'username': username, 'password': password},
-                );
-                if (response.statusCode == 200 && response.data != null) {
-                  DevLog.instance.info('auth', 'Login OK for "$username"');
-                  return await afterAuth(response.data!, username);
-                }
-                DevLog.instance
-                    .warning('auth', 'Login returned ${response.statusCode}');
-                return false;
-              } on DioException catch (e) {
-                DevLog.instance.error('auth', 'Login threw ${e.type.name}',
-                    detail: 'status=${e.response?.statusCode} message=${e.message}');
-                return false;
-              }
-            },
-            onRegister: (username, email, password) async {
-              final authDio = Dio();
-              try {
-                final response = await authDio.post<Map<String, dynamic>>(
-                  '$_resolverBaseUrl/api/auth/register',
-                  options: Options(contentType: 'application/json'),
-                  data: {
-                    'username': username,
-                    'email': email,
-                    'password': password,
-                  },
-                );
-                if ((response.statusCode == 200 || response.statusCode == 201) &&
-                    response.data != null) {
-                  DevLog.instance.info('auth', 'Register OK for "$username"');
-                  return await afterAuth(response.data!, username);
-                }
-                DevLog.instance
-                    .warning('auth', 'Register returned ${response.statusCode}');
-                return false;
-              } on DioException catch (e) {
-                DevLog.instance.error('auth', 'Register threw ${e.type.name}',
-                    detail: 'status=${e.response?.statusCode} message=${e.message}');
-                return false;
-              }
-            },
+            onLogin: submit,
+            onRegister: (email, password) => submit(email, password, create: true),
           );
         }),
         pendingProvider.overrideWith((ref) {
-          return PendingNotifier(dataSource: pendingSource, analytics: analytics);
+          return PendingNotifier(
+            dataSource: ResolverPendingDataSource(api: typedApi),
+            analytics: analytics,
+          );
         }),
         historyProvider.overrideWith((ref) {
           return HistoryNotifier(dataSource: historySource);
@@ -294,28 +301,36 @@ Future<void> main() async {
         appsProvider.overrideWith((ref) {
           return AppsNotifier(dataSource: appsSource);
         }),
-        profileDataLoaderProvider.overrideWith((ref) => () async {
-              final auth = ref.read(authProvider);
-              final currentId = await deviceService.getDeviceId();
-              List<Map<String, dynamic>> devices = const [];
-              try {
-                final raw = await typedApi.getDevices();
-                devices = raw
-                    .map((d) => {...d, 'isCurrent': d['id'] == currentId})
+        profileDataLoaderProvider.overrideWith(
+          (ref) => () async {
+            final auth = ref.read(authProvider);
+            final currentId = await deviceService.getDeviceId();
+            final raw = await typedApi.getDevices();
+            final devices =
+                raw
+                    .map(
+                      (d) => {
+                        ...d,
+                        'isCurrent': currentId != null && d['id'] == currentId,
+                      },
+                    )
                     .toList();
-              } catch (_) {
-                // Fail-open: an empty device list beats a crashed Profile.
-              }
-              return ProfileData(
-                user: {'userId': auth.userId ?? ''},
-                devices: devices,
-              );
-            }),
+            return ProfileData(
+              user: {
+                'email': auth.email ?? '',
+                'resolverUrl': providerOrigin,
+              },
+              devices: devices,
+            );
+          },
+        ),
         attestationServiceProvider.overrideWithValue(
           AttestationService(
             ruleEngine: RuleEngine(),
             biometricService: BiometricService(provider: biometricProvider),
-            attestationBuilder: AttestationBuilder(cryptoService: cryptoService),
+            attestationBuilder: AttestationBuilder(
+              cryptoService: cryptoService,
+            ),
             api: typedApi,
             getDeviceId: deviceService.getDeviceId,
             getRules: () => [],
@@ -329,6 +344,7 @@ Future<void> main() async {
             // /api/devices/me/* routes), read from secure storage.
             getAuthToken: () => storage.read(key: 'ohpp_device_token'),
             onEvent: (event) {
+              if (!session.isAuthenticated) return;
               switch (event.type) {
                 case 'new_request':
                   // Payload is the full DeviceParticipationRequest JSON.
@@ -344,9 +360,7 @@ Future<void> main() async {
               // Drive the poll-fallback: poll only while SSE is NOT live.
               ref.read(sseConnectedProvider.notifier).state = connected;
             },
-            onAuthExpired: () {
-              // Handled by auth interceptor
-            },
+            onAuthExpired: session.requireRepair,
           );
         }),
         // Observability seams (U7.1). Resolved above from --dart-define; default

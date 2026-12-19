@@ -55,8 +55,8 @@ Future<String?> getBankToken() async {
     request.write(Uri(queryParameters: {
       'grant_type': 'password',
       'client_id': e2eBankClientId,
-      'username': e2eTestUsername,
-      'password': e2eTestPassword,
+      'username': 'demo',
+      'password': 'demo',
     }).query);
     final response = await request.close();
     final body = await response.transform(utf8.decoder).join();
@@ -163,10 +163,10 @@ void main() {
       'transfer -> shows in app -> approve in app -> resolved on both sides',
       (tester) async {
     // --- Arrange: signed-in app + a registered device with a published key. ---
-    final identityToken = await getAccessToken();
-    expect(identityToken, isNotNull,
-        reason: 'demo user should authenticate against Keycloak');
-    final device = await setupDevice(identityToken!);
+    final account = await fixtureAccount(e2eResolverUrl);
+    expect(account, isNotNull, reason: 'OHPP account must sign in through the resolver');
+    final identityToken = account!.accessToken;
+    final device = await setupDevice(identityToken);
     expect(device, isNotNull, reason: 'device registration should succeed');
 
     final harness = E2EHarness.create(deviceToken: device!.deviceToken, deviceId: device.deviceId);
@@ -199,7 +199,7 @@ void main() {
 
     // --- Act 2: open the app (already signed in) and wait for the request. ---
     await tester.pumpWidget(harness.buildAppSignedIn(
-      identityToken: identityToken,
+      account: account,
       deviceToken: device.deviceToken,
     ));
     await tester.pumpAndSettle();
@@ -226,10 +226,13 @@ void main() {
     final approveChip = find.byKey(const Key('select-chip-approve'));
     expect(approveChip, findsOneWidget,
         reason: 'bank transfer request should offer an approve option');
+    await tester.ensureVisible(approveChip);
     await tester.tap(approveChip);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('detail-submit')));
+    final submit = find.byKey(const Key('detail-submit'));
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
 
     // Poll for a SnackBar so a failed submit surfaces its message.
     final successText = find.text('Response submitted');

@@ -254,7 +254,9 @@
                                 <button id="disconnect-ohpp" data-testid="disconnect-ohpp" type="button" class="danger">Revoke connection</button>
                             </div>
                             <div id="challenge-panel" class="challenge-box" hidden>
-                                <label for="challenge-uri">Challenge URI (paste into Portal)</label>
+                                <p>Scan with your OHPP app or paste the link into Connect App in Portal.</p>
+                                <img id="challenge-qr" data-testid="challenge-qr" alt="Scan this code with your OHPP app to connect" width="288" style="display:block;max-width:100%;margin:1rem auto;">
+                                <label for="challenge-uri">Private connection link</label>
                                 <textarea id="challenge-uri" data-testid="challenge-uri" readonly rows="3"></textarea>
                                 <button id="copy-challenge" data-testid="copy-challenge" type="button" class="secondary" style="margin-top:.5rem;">Copy to clipboard</button>
                             </div>

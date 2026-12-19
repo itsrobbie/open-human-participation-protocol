@@ -1,15 +1,15 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import 'package:ohpp_client/core/theme/app_colors.dart';
 import 'package:ohpp_client/features/pending/request_detail_sheet.dart';
 import 'package:ohpp_client/features/pending/strict_pending.dart';
-import 'package:ohpp_client/shared/models/attestation.dart';
+import 'package:ohpp_client/shared/models/enums.dart';
 import 'package:ohpp_client/shared/models/participation_request.dart';
 import 'package:ohpp_client/shared/providers/attestation_service_provider.dart';
 import 'package:ohpp_client/shared/providers/pending_provider.dart';
 
-/// Pending participation requests screen (Tab 1).
 class PendingScreen extends ConsumerWidget {
   const PendingScreen({
     super.key,
@@ -23,312 +23,264 @@ class PendingScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (strictReview) return const StrictPending();
     final state = ref.watch(pendingProvider);
-
+    final refresh = ref.read(pendingProvider.notifier).refresh;
+    final theme = Theme.of(context);
+    final count = state.requests.length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Pending'),
+        title: const Text('Questions'),
         actions: [
           if (state.offlineQueueCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
+            Tooltip(
+              message: 'Waiting for delivery',
               child: Badge(
                 key: const Key('pending-queue-badge'),
                 label: Text('${state.offlineQueueCount}'),
                 child: const Icon(Icons.cloud_upload_outlined),
               ),
             ),
+          IconButton(
+            tooltip: 'Refresh questions',
+            icon: const Icon(Icons.refresh),
+            onPressed: state.isLoading ? null : refresh,
+          ),
         ],
       ),
       body: RefreshIndicator(
         key: const Key('pending-refresh'),
-        onRefresh: () => ref.read(pendingProvider.notifier).refresh(),
-        child: _buildBody(context, ref, state),
+        onRefresh: refresh,
+        child: ListView(
+          key: const Key('pending-list'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [
+            if (state.isLoading)
+              const LinearProgressIndicator(key: Key('pending-skeleton')),
+            if (state.error != null)
+              Padding(
+                key: const Key('pending-error'),
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.cloud_off_outlined,
+                      size: 40,
+                      color: theme.colorScheme.error,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Couldn’t update questions',
+                      style: theme.textTheme.titleLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Check your connection and retry. If this continues, check your device setup in Account.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      key: const Key('pending-retry'),
+                      onPressed: refresh,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              )
+            else if (count == 0 && !state.isLoading)
+              Padding(
+                key: const Key('pending-empty'),
+                padding: const EdgeInsets.fromLTRB(32, 64, 32, 16),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.mark_email_read_outlined,
+                      size: 56,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'No questions waiting',
+                      style: theme.textTheme.titleLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Questions from connected services appear here. Open Services and tap Connect to scan a QR code or paste a link.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              )
+            else if (count > 0) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: Text(
+                  '$count waiting for you',
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              for (final (index, item) in state.requests.indexed)
+                _card(context, ref, item, index),
+            ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, WidgetRef ref, PendingState state) {
-    if (state.isLoading && state.requests.isEmpty) {
-      return const _LoadingSkeleton();
-    }
-
-    if (state.error != null && state.requests.isEmpty) {
-      return _ErrorState(error: state.error!);
-    }
-
-    if (state.requests.isEmpty) {
-      return const _EmptyState();
-    }
-
-    return ListView.builder(
-      key: const Key('pending-list'),
-      itemCount: state.requests.length,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemBuilder: (context, index) {
-        final requestMap = state.requests[index];
-        // P1: key by the stable requestId, not render order. In a multi-step
-        // flow the list reorders as requests resolve, so an index-based key can
-        // point at a different request between steps (the ambiguity that made
-        // the headless ceremony drive flaky). Fall back to index only if a
-        // request somehow lacks an id.
-        final requestId = (requestMap['requestId'] ?? '').toString();
-        final cardKey = requestId.isNotEmpty
-            ? Key('ohpp.pending.card.$requestId')
-            : Key('pending-card-$index');
-        return _RequestCard(
-          key: cardKey,
-          request: requestMap,
-          onTap: () => _openRequestDetail(context, ref, requestMap),
-        );
-      },
+  Widget _card(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> item,
+    int index,
+  ) {
+    final request = ParticipationRequest.fromJson(item);
+    final theme = Theme.of(context);
+    final remaining = request.expiry?.difference(DateTime.now());
+    final urgent = remaining != null && remaining.inMinutes < 15;
+    final supported = RequestType.values.any(
+      (type) => type.name == item['type']?.toString().toLowerCase(),
+    );
+    return Card(
+      key:
+          request.requestId.isEmpty
+              ? Key('pending-card-$index')
+              : Key('ohpp.pending.card.${request.requestId}'),
+      child: InkWell(
+        onTap:
+            supported && !ref.read(pendingProvider).isLoading
+                ? () => _open(context, ref, item, request)
+                : null,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                request.appId,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(request.summary, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 12),
+              if (request.requiresDevice)
+                const Text('Enrolled iPhone and Face ID required'),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      !supported
+                          ? 'Unsupported question format'
+                          : switch (request.type) {
+                            RequestType.select => 'Choose one',
+                            RequestType.multiselect => 'Choose one or more',
+                            RequestType.text => 'Write an answer',
+                            RequestType.number => 'Enter a number',
+                            RequestType.date => 'Choose a date',
+                            RequestType.datetime => 'Choose a date and time',
+                            RequestType.signature => 'Handwriting unavailable',
+                          },
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (supported) const Icon(Icons.chevron_right),
+                ],
+              ),
+              if (urgent)
+                Text(
+                  remaining.isNegative
+                      ? 'Expired'
+                      : remaining.inMinutes < 5
+                      ? 'Under 5 minutes left'
+                      : 'Under 15 minutes left',
+                  key: const Key('urgent-badge'),
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
-  void _openRequestDetail(
+  Future<void> _open(
     BuildContext context,
     WidgetRef ref,
-    Map<String, dynamic> requestMap,
-  ) {
-    final request = ParticipationRequest.fromJson(requestMap);
-
-    showModalBottomSheet(
+    Map<String, dynamic> item,
+    ParticipationRequest request,
+  ) async {
+    // A refresh can remove or replace a request during review. Never carry a
+    // draft to different content or a different device requirement.
+    bool current(PendingState state) =>
+        state.error == null &&
+        state.requests.any(
+          (r) =>
+              r['requestId'] == request.requestId &&
+              (identical(item, r) || jsonEncode(item) == jsonEncode(r)),
+        );
+    final result = await showModalBottomSheet<SubmitResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => RequestDetailSheet(
-        request: request,
-        onSubmit: (decision) {
-          Navigator.of(context).pop(); // Close sheet
-          _submitAttestation(context, ref, request, decision);
-        },
-      ),
+      isDismissible: false,
+      enableDrag: false,
+      showDragHandle: false,
+      builder:
+          (_) => Consumer(
+            builder: (context, ref, _) {
+              final state = ref.watch(pendingProvider);
+              return RequestDetailSheet(
+                request: request,
+                masked: item['masked'] == true,
+                unavailable: state.error == null && !current(state),
+                refreshFailed: state.error != null,
+                onRefresh: () async {
+                  await ref.read(pendingProvider.notifier).refresh();
+                  return context.mounted && current(ref.read(pendingProvider));
+                },
+                onSubmit: (answer) async {
+                  if (!current(ref.read(pendingProvider))) {
+                    return const SubmitResult(success: false);
+                  }
+                  return ref
+                      .read(attestationServiceProvider)
+                      .submit(request, answer);
+                },
+              );
+            },
+          ),
     );
-  }
-
-  Future<void> _submitAttestation(
-    BuildContext context,
-    WidgetRef ref,
-    ParticipationRequest request,
-    AttestationDecision decision,
-  ) async {
-    AttestationService? service;
-    try {
-      service = ref.read(attestationServiceProvider);
-    } catch (_) {
-      // Provider not overridden (e.g. in tests) - no-op
-      return;
-    }
-
-    final result = await service!.submit(request, decision);
-
-    if (!context.mounted) return;
-
-    if (result.success) {
-      // Refresh the pending list to remove the resolved request
-      ref.read(pendingProvider.notifier).refresh();
-
-      ScaffoldMessenger.of(context).showSnackBar(
+    if (!context.mounted || result == null) return;
+    final notifier = ref.read(pendingProvider.notifier);
+    if (result.success) notifier.removeById(request.requestId);
+    unawaited(notifier.refresh());
+    if (!result.success) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
         SnackBar(
-          content: Text(result.queued
-              ? 'Response queued for delivery'
-              : 'Response submitted'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.error ?? 'Submission failed'),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.red,
-        ),
-      );
-    }
-  }
-}
-
-class _RequestCard extends StatelessWidget {
-  final Map<String, dynamic> request;
-  final VoidCallback onTap;
-
-  const _RequestCard({super.key, required this.request, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final appId = request['appId'] as String? ?? '';
-    final summary = request['summary'] as String? ?? '';
-    final type = request['type'] as String? ?? 'select';
-    final expiry = request['expiry'] as String?;
-    final isUrgent = _isUrgent(expiry);
-
-    return Card(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(
-                backgroundColor: AppColors.indigo.withValues(alpha: 0.1),
-                child: Text(appId.isNotEmpty ? appId[0].toUpperCase() : '?',
-                  style: const TextStyle(color: AppColors.indigo, fontWeight: FontWeight.bold)),
+              Text(
+                result.queued
+                    ? 'Saved on this phone. Waiting for delivery.'
+                    : 'Response submitted',
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(appId, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                    const SizedBox(height: 4),
-                    Text(summary, style: const TextStyle(fontSize: 15)),
-                  ],
+              if (!result.queued)
+                const Text(
+                  'Open History for the provider’s record. Check with the service for the outcome.',
                 ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _TypeBadge(type: type),
-                  if (isUrgent) ...[
-                    const SizedBox(height: 4),
-                    Container(
-                      key: const Key('urgent-badge'),
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: _isNearExpiry(expiry) ? AppColors.red.withValues(alpha: 0.1) : AppColors.amber.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        _isNearExpiry(expiry) ? '< 5m' : '< 15m',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: _isNearExpiry(expiry) ? AppColors.red : AppColors.amber,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  bool _isUrgent(String? expiry) {
-    if (expiry == null) return false;
-    final exp = DateTime.tryParse(expiry);
-    if (exp == null) return false;
-    return exp.difference(DateTime.now()).inMinutes < 15;
-  }
-
-  bool _isNearExpiry(String? expiry) {
-    if (expiry == null) return false;
-    final exp = DateTime.tryParse(expiry);
-    if (exp == null) return false;
-    return exp.difference(DateTime.now()).inMinutes < 5;
-  }
-}
-
-class _TypeBadge extends StatelessWidget {
-  final String type;
-  const _TypeBadge({required this.type});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: AppColors.slate100,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(type, style: const TextStyle(fontSize: 11, color: AppColors.slate600)),
-    );
-  }
-}
-
-class _LoadingSkeleton extends StatelessWidget {
-  const _LoadingSkeleton();
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView.builder(
-      key: const Key('pending-skeleton'),
-      itemCount: 3,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemBuilder: (_, __) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(width: 40, height: 40, decoration: BoxDecoration(color: AppColors.slate200, shape: BoxShape.circle)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(width: 100, height: 12, color: AppColors.slate200),
-                    const SizedBox(height: 8),
-                    Container(width: double.infinity, height: 14, color: AppColors.slate200),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      key: const Key('pending-empty'),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.check_circle_outline, size: 64, color: AppColors.emerald.withValues(alpha: 0.5)),
-          const SizedBox(height: 16),
-          const Text('All clear', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          const Text('No requests waiting for you.', style: TextStyle(color: AppColors.slate500)),
-        ],
-      ),
-    );
-  }
-}
-
-class _ErrorState extends StatelessWidget {
-  final String error;
-  const _ErrorState({required this.error});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      key: const Key('pending-error'),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.error_outline, size: 64, color: AppColors.red),
-          const SizedBox(height: 16),
-          const Text('Something went wrong', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Text(error, style: const TextStyle(color: AppColors.slate500), textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            key: const Key('pending-retry'),
-            onPressed: () {},
-            icon: const Icon(Icons.refresh),
-            label: const Text('Retry'),
-          ),
-        ],
-      ),
-    );
+      );
   }
 }

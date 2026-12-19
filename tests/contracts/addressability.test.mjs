@@ -65,6 +65,21 @@ const WEB_INTERACTIVE = /<button[\s>]|<form[\s>]|<input[\s>]|<select[\s>]|<texta
 // JSX onClick/onSubmit on a non-button host (e.g. a div) also counts.
 const WEB_HANDLER = /on(Click|Submit)=|addEventListener\(|\.onclick/;
 
+// Only standalone window lifecycle and cross-tab subscriptions with named handlers.
+const WINDOW_NOTIFICATION = /^\s*window\.addEventListener\((['"])(?:storage|pageshow)\1,\s*[\w$]+\);?\s*$/;
+
+function isInteractiveWebLine(line) {
+  return WEB_INTERACTIVE.test(line) || (WEB_HANDLER.test(line) && !WINDOW_NOTIFICATION.test(line));
+}
+
+test('addressability ignores only standalone window storage and pageshow subscriptions', () => {
+  assert.equal(isInteractiveWebLine("window.addEventListener('storage', checkSession)"), false);
+  assert.equal(isInteractiveWebLine('window.addEventListener("pageshow", check);'), false);
+  assert.equal(isInteractiveWebLine("window.addEventListener('click', check)"), true);
+  assert.equal(isInteractiveWebLine("element.addEventListener('storage', check)"), true);
+  assert.equal(isInteractiveWebLine("window.addEventListener('pageshow', check); button.onclick = send"), true);
+});
+
 function lintWeb(surfaces, exts) {
   const violations = [];
   for (const rel of surfaces) {
@@ -74,7 +89,7 @@ function lintWeb(surfaces, exts) {
       const lines = readFileSync(file, 'utf8').split('\n');
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        const isInteractive = WEB_INTERACTIVE.test(line) || WEB_HANDLER.test(line);
+        const isInteractive = isInteractiveWebLine(line);
         if (!isInteractive) continue;
         // Skip obviously non-interactive matches (type-only, comments).
         if (line.trim().startsWith('//') || line.trim().startsWith('*')) continue;

@@ -1,17 +1,13 @@
 import 'package:flutter/material.dart';
 
-import 'package:ohpp_client/core/theme/app_colors.dart';
+import 'rule_scope.dart';
 
 /// Rule editor for creating/editing participation rules with conditions.
 class RuleEditorScreen extends StatefulWidget {
   final Map<String, dynamic>? existingRule;
   final void Function(Map<String, dynamic> rule) onSave;
 
-  const RuleEditorScreen({
-    super.key,
-    this.existingRule,
-    required this.onSave,
-  });
+  const RuleEditorScreen({super.key, this.existingRule, required this.onSave});
 
   @override
   State<RuleEditorScreen> createState() => _RuleEditorScreenState();
@@ -28,10 +24,13 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
   void initState() {
     super.initState();
     final rule = widget.existingRule;
-    _nameController = TextEditingController(text: rule?['name'] as String? ?? '');
+    _nameController = TextEditingController(
+      text: rule?['name'] as String? ?? '',
+    );
     _authLevel = rule?['authLevel'] as String? ?? 'biometric';
     _autoRespond = rule?['autoRespondEnabled'] as bool? ?? false;
-    _conditions = (rule?['conditions'] as List?)
+    _conditions =
+        (rule?['conditions'] as List?)
             ?.map((c) => Map<String, dynamic>.from(c as Map))
             .toList() ??
         [];
@@ -64,12 +63,13 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => _ConditionEditorSheet(
-        onSave: (condition) {
-          setState(() => _conditions.add(condition));
-          Navigator.pop(ctx);
-        },
-      ),
+      builder:
+          (ctx) => _ConditionEditorSheet(
+            onSave: (condition) {
+              setState(() => _conditions.add(condition));
+              Navigator.pop(ctx);
+            },
+          ),
     );
   }
 
@@ -80,6 +80,7 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.existingRule != null;
+    final scope = RuleScope(widget.existingRule ?? {});
 
     return Scaffold(
       appBar: AppBar(
@@ -99,11 +100,25 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
           children: [
             _buildNameField(),
             const SizedBox(height: 24),
-            _buildConditionsSection(),
-            const SizedBox(height: 24),
-            _buildAuthLevelSection(),
-            const SizedBox(height: 24),
-            _buildAutoRespondSection(),
+            if (scope.managed)
+              Text(scope.description)
+            else ...[
+              Text(
+                'Applies to ${scope.service}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Text(
+                'All conditions must match. With no conditions, this covers every question in scope. A matching rule can prevent a lower priority automatic answer.',
+              ),
+              const SizedBox(height: 16),
+              _buildConditionsSection(),
+              const SizedBox(height: 20),
+              _buildAuthLevelSection(),
+            ],
+            const Divider(height: 32),
+            const Text(
+              'Manage automatic answers and iPhone requirements in your provider’s Portal. This editor can’t turn off required device checks.',
+            ),
           ],
         ),
       ),
@@ -116,7 +131,7 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
       controller: _nameController,
       decoration: InputDecoration(
         labelText: 'Rule name',
-        hintText: 'e.g. Low value orders',
+        hintText: 'e.g. Visit questions',
         errorText: _nameError,
       ),
       onChanged: (_) {
@@ -130,58 +145,37 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
       key: const Key('rule-conditions-list'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 16,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text(
-              'CONDITIONS',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.slate400,
-                letterSpacing: 0.8,
-              ),
-            ),
+            Text('Conditions', style: Theme.of(context).textTheme.titleMedium),
             TextButton.icon(
               key: const Key('rule-add-condition'),
               onPressed: _addCondition,
-              icon: const Icon(Icons.add, size: 18),
+              icon: const Icon(Icons.add),
               label: const Text('Add'),
             ),
           ],
         ),
         if (_conditions.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.slate50,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.slate200),
-            ),
-            child: const Text(
-              'No conditions. Rule matches all requests.',
-              style: TextStyle(color: AppColors.slate500, fontSize: 13),
-            ),
-          )
+          const Text('No conditions')
         else
-          ...List.generate(_conditions.length, (i) {
-            final c = _conditions[i];
-            return Card(
+          ...List.generate(
+            _conditions.length,
+            (i) => Card(
               margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
-                dense: true,
-                title: Text(
-                  '${c['field']} ${c['operator']} "${c['value']}"',
-                  style: const TextStyle(fontSize: 14),
-                ),
+                title: Text(describeCondition(_conditions[i])),
                 trailing: IconButton(
-                  icon: const Icon(Icons.close, size: 18),
+                  key: Key('ohpp.rule.remove-condition.$i'),
+                  tooltip: 'Remove condition',
+                  icon: const Icon(Icons.close),
                   onPressed: () => _removeCondition(i),
                 ),
               ),
-            );
-          }),
+            ),
+          ),
       ],
     );
   }
@@ -191,74 +185,37 @@ class _RuleEditorScreenState extends State<RuleEditorScreen> {
       key: const Key('rule-auth-level'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text(
+          'Preferred device check',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const Text(
-          'AUTHENTICATION LEVEL',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppColors.slate400,
-            letterSpacing: 0.8,
-          ),
+          'This phone still applies its own checks. Saving a preference here won’t change how this app verifies an answer.',
         ),
         const SizedBox(height: 12),
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'none', label: Text('None')),
-            ButtonSegment(value: 'devicePasscode', label: Text('Passcode')),
-            ButtonSegment(value: 'biometric', label: Text('Biometric')),
-          ],
-          selected: {_authLevel},
-          onSelectionChanged: (sel) => setState(() => _authLevel = sel.first),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAutoRespondSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
           children: [
-            const Text(
-              'AUTO-RESPOND',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.slate400,
-                letterSpacing: 0.8,
+            for (final choice
+                in const {
+                  'biometric': 'Biometric',
+                  'devicePasscode': 'Passcode',
+                  'none': 'None',
+                }.entries)
+              ChoiceChip(
+                key: Key('ohpp.rule.auth-level.${choice.key}'),
+                label: Text(choice.value),
+                selected: _authLevel == choice.key,
+                onSelected: (_) => setState(() => _authLevel = choice.key),
               ),
-            ),
-            Switch(
-              key: const Key('rule-auto-respond-toggle'),
-              value: _autoRespond,
-              onChanged: (val) => setState(() => _autoRespond = val),
-            ),
           ],
         ),
-        if (_autoRespond)
-          Container(
-            key: const Key('rule-auto-respond-config'),
-            width: double.infinity,
-            margin: const EdgeInsets.only(top: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.emerald.withValues(alpha: 0.05),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.emerald.withValues(alpha: 0.2)),
-            ),
-            child: const Text(
-              'Automatic answers need a matching app and option. In Portal, open Pending to set up saved choices.',
-              style: TextStyle(fontSize: 13, color: AppColors.slate600),
-            ),
-          ),
       ],
     );
   }
 }
 
-/// Bottom sheet for adding/editing a single rule condition.
 class _ConditionEditorSheet extends StatefulWidget {
   final void Function(Map<String, dynamic> condition) onSave;
 
@@ -270,11 +227,23 @@ class _ConditionEditorSheet extends StatefulWidget {
 
 class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
   String _field = 'summary';
-  String _operator = 'contains';
+  String _operator = 'equals';
   final _valueController = TextEditingController();
 
-  static const _fields = ['Summary', 'Category', 'App ID', 'Type', 'Description'];
-  static const _fieldValues = ['summary', 'category', 'appId', 'type', 'description'];
+  static const _fields = [
+    'Summary',
+    'Category',
+    'App ID',
+    'Type',
+    'Description',
+  ];
+  static const _fieldValues = [
+    'summary',
+    'category',
+    'appId',
+    'type',
+    'description',
+  ];
 
   @override
   void dispose() {
@@ -284,9 +253,14 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SingleChildScrollView(
       key: const Key('condition-editor-sheet'),
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        16,
+        24,
+        32 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -298,7 +272,8 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
           const SizedBox(height: 20),
           DropdownButtonFormField<String>(
             key: const Key('condition-field-dropdown'),
-            value: _field,
+            initialValue: _field,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Field'),
             items: List.generate(_fields.length, (i) {
               return DropdownMenuItem(
@@ -311,14 +286,13 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             key: const Key('condition-operator-dropdown'),
-            value: _operator,
+            initialValue: _operator,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Operator'),
             items: const [
               DropdownMenuItem(value: 'equals', child: Text('Equals')),
               DropdownMenuItem(value: 'notEquals', child: Text('Not equals')),
               DropdownMenuItem(value: 'contains', child: Text('Contains')),
-              DropdownMenuItem(value: 'greaterThan', child: Text('Greater than')),
-              DropdownMenuItem(value: 'lessThan', child: Text('Less than')),
             ],
             onChanged: (val) => setState(() => _operator = val!),
           ),
@@ -326,6 +300,7 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
           TextField(
             key: const Key('condition-value-field'),
             controller: _valueController,
+            onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(
               labelText: 'Value',
               hintText: 'Enter match value...',
@@ -336,13 +311,16 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
             width: double.infinity,
             child: ElevatedButton(
               key: const Key('condition-save'),
-              onPressed: () {
-                widget.onSave({
-                  'field': _field,
-                  'operator': _operator,
-                  'value': _valueController.text.trim(),
-                });
-              },
+              onPressed:
+                  _valueController.text.trim().isEmpty
+                      ? null
+                      : () {
+                        widget.onSave({
+                          'field': _field,
+                          'operator': _operator,
+                          'value': _valueController.text.trim(),
+                        });
+                      },
               child: const Text('Add Condition'),
             ),
           ),

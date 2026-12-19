@@ -9,7 +9,8 @@
     "build": "npm run generate-api && npm run typecheck && esbuild src/app.ts --bundle --outfile=../src/InsuranceClaims.Presentation/wwwroot/app.js --format=esm --target=es2020"
   },
   "dependencies": {
-    "openapi-fetch": "^0.10.0"
+    "openapi-fetch": "^0.10.0",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "esbuild": "^0.21.5",

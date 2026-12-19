@@ -88,18 +88,9 @@ export class PizzaPage implements RequesterDriver {
   }
 
   async assertDoneState(): Promise<void> {
-    // The orders LIST shows the status at load and does NOT poll — the standard
-    // order's pending_confirmation -> confirmed transition is computed on demand
-    // when the client polls /api/orders/{id}/status, which only the ORDER DETAIL
-    // page does (its query is enabled while status === 'pending_confirmation').
-    // So open the order's detail page and wait there: its polling drives the
-    // transition and renders status-badge-confirmed.
-    await this.page.getByTestId('nav-orders').click()
+    // The list reconciles outstanding orders without opening their details.
     const list = this.page.getByTestId('orders-list')
-    await expect(list).toBeVisible({ timeout: 10_000 })
-    await list.locator('[data-testid^="order-row-"]').first().click()
-    // On the detail page the status timeline / badge advances to Confirmed as
-    // the page polls the resolved participation outcome.
-    await expect(this.page.getByTestId('status-badge-confirmed')).toBeVisible({ timeout: 30_000 })
+    const newest = list.locator('[data-testid^="order-row-"]').first()
+    await expect(newest.getByTestId('status-badge-confirmed')).toBeVisible({ timeout: 30_000 })
   }
 }

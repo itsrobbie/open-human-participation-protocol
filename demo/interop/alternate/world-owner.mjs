@@ -1,5 +1,5 @@
 // Run on stdin inside World's Alternate container as the synthetic owner.
-const { ACTION, REQUEST_ID, ORIGIN, DEMO_USERNAME, DEMO_PASSWORD } = process.env
+const { ACTION, REQUEST_ID, ORIGIN, DEMO_EMAIL, DEMO_PASSWORD } = process.env
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const nonBlank = value => typeof value === 'string' && value.trim().length > 0
 
@@ -16,10 +16,10 @@ async function ownerAction() {
   if (!['link', 'grant', 'withdraw'].includes(ACTION) || (!link && !uuid.test(REQUEST_ID))) {
     return console.error('Use ACTION=link, grant or withdraw. Grant and withdraw require a UUID in REQUEST_ID.')
   }
-  if (ORIGIN !== 'https://alternate:8443' || !DEMO_USERNAME || !DEMO_PASSWORD) throw new Error()
+  if (ORIGIN !== 'https://alternate:8443' || !DEMO_EMAIL || !DEMO_PASSWORD) throw new Error()
 
   const { accessToken } = await call('/api/auth/login', 'POST', { 'content-type': 'application/json' },
-    JSON.stringify({ username: DEMO_USERNAME, password: DEMO_PASSWORD }))
+    JSON.stringify({ email: DEMO_EMAIL, password: DEMO_PASSWORD }))
   if (!nonBlank(accessToken)) throw new Error()
   const headers = { authorization: 'Bearer ' + accessToken }
 

@@ -34,32 +34,25 @@ void main() {
     final driver = OhppLifecycleDriver(tester);
     final attester = OhppAttester(tester);
 
-    // Seed a device token for the harness API client; the real enrollment that
-    // runs on register re-derives the device from the brokered identity token.
-    final seedIdentity = await getAccessToken();
-    expect(seedIdentity, isNotNull);
-    final seedDevice = await setupDevice(seedIdentity!);
-    expect(seedDevice, isNotNull);
-
-    final harness = E2EHarness.create(deviceToken: seedDevice!.deviceToken);
-    await tester.pumpWidget(harness.buildAppForAuth(deviceToken: seedDevice.deviceToken));
+    final harness = E2EHarness.create();
+    await tester.pumpWidget(harness.buildAppForAuth());
     await tester.pumpAndSettle();
 
     // --- Act 1: a brand-new user signs up IN-APP. ---
     final unique = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e_$unique';
+    final email = 'e2e_$unique@example.test';
     final password = 'Pw-$unique!';
-    await driver.registerViaApp(username, '$username@example.com', password);
+    await driver.registerViaApp(email, password);
     expect(find.byKey(const Key('tab-pending')), findsOneWidget,
-        reason: 'the new user should land authenticated on Pending');
+        reason: 'the new user should land authenticated on Questions');
 
     // --- Act 2: a requester app raises a participation request for this user. ---
     // Use the Protocol Lab (a dev requester hosted in the Resolver) to raise a
     // request for the new user through the real ceremony — the only out-of-band
     // step, and a requester's job, not the human's.
-    final identity = await getAccessTokenFor(username, password);
+    final identity = await getAccessTokenFor(email, password);
     expect(identity, isNotNull,
-        reason: 'the in-app-created account must authenticate against the realm');
+        reason: 'the in-app-created account must sign in through the Resolver');
     final requestId = await raiseLabRequest(identityToken: identity!);
     expect(requestId, isNotNull,
         reason: 'the Protocol Lab should raise a request for the new user');

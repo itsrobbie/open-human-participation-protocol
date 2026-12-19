@@ -1,24 +1,53 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ohpp_client/core/theme/brand.dart';
 
-import 'package:ohpp_client/core/theme/app_colors.dart';
-import 'package:ohpp_client/shared/providers/telemetry_provider.dart';
-
-/// Onboarding flow shown on first launch.
-/// 4 screens: Welcome, How it works, Security, Get started (with telemetry toggle).
-class OnboardingFlow extends ConsumerStatefulWidget {
+class OnboardingFlow extends StatefulWidget {
   final VoidCallback onComplete;
-
-  const OnboardingFlow({super.key, required this.onComplete});
+  final VoidCallback? onCreate;
+  const OnboardingFlow({super.key, required this.onComplete, this.onCreate});
 
   @override
-  ConsumerState<OnboardingFlow> createState() => _OnboardingFlowState();
+  State<OnboardingFlow> createState() => _OnboardingFlowState();
 }
 
-class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
+class _OnboardingFlowState extends State<OnboardingFlow> {
   final _controller = PageController();
-  int _currentPage = 0;
-  bool _telemetryEnabled = true;
+  int _page = 0;
+
+  static const _pages = [
+    (
+      'welcome',
+      'Questions from services you connect.',
+      'Choose how to answer. See what you decided later in History.',
+      null,
+      null,
+      null,
+    ),
+    (
+      'how-it-works',
+      'You choose who can ask.',
+      'Check the service address before you connect. Review the question and its deadline before you reply.',
+      Icons.tune,
+      'Your choice',
+      'Answer yourself, or use rules or delegation where available.',
+    ),
+    (
+      'security',
+      'Know what you share.',
+      'Your provider handles your questions. The service receives your answer and how it was made.',
+      Icons.privacy_tip_outlined,
+      'Signed answers',
+      'A signature lets the service check the record. It cannot prove who was present.',
+    ),
+    (
+      'get-started',
+      'Start with your account.',
+      'Sign in with your provider or create an account. You’ll choose whether to add this phone next.',
+      Icons.link,
+      'Have an invitation?',
+      'After setup, open Services and tap Connect to scan a QR code or paste a link.',
+    ),
+  ];
 
   @override
   void dispose() {
@@ -28,208 +57,157 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: PageView(
-                key: const Key('onboarding-pageview'),
-                controller: _controller,
-                onPageChanged: (i) => setState(() => _currentPage = i),
-                children: [
-                  _WelcomePage(key: const Key('onboarding-welcome')),
-                  _HowItWorksPage(key: const Key('onboarding-how-it-works')),
-                  _SecurityPage(key: const Key('onboarding-security')),
-                  _GetStartedPage(
-                    key: const Key('onboarding-get-started'),
-                    telemetryEnabled: _telemetryEnabled,
-                    onTelemetryChanged: (v) => setState(() => _telemetryEnabled = v),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  if (_currentPage > 0)
-                    TextButton(
-                      key: const Key('onboarding-back'),
-                      onPressed: _back,
-                      child: const Text('Back'),
-                    )
-                  else
-                    const SizedBox(width: 80),
-                  // Page dots
-                  Row(
-                    children: List.generate(4, (i) => Container(
-                      width: 8,
-                      height: 8,
-                      margin: const EdgeInsets.symmetric(horizontal: 4),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: i == _currentPage ? AppColors.indigo : AppColors.slate300,
-                      ),
-                    )),
-                  ),
-                  _currentPage < 3
-                      ? TextButton(
-                          key: const Key('onboarding-next'),
-                          onPressed: _next,
-                          child: const Text('Next'),
-                        )
-                      : ElevatedButton(
-                          key: const Key('onboarding-login'),
-                          onPressed: _complete,
-                          child: const Text('Log In'),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Brand(),
                         ),
-                ],
-              ),
+                      ),
+                      if (_page > 0)
+                        IconButton(
+                          key: const Key('onboarding-back'),
+                          tooltip: 'Previous page',
+                          onPressed: () => _move(-1),
+                          icon: const Icon(Icons.arrow_back),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: PageView.builder(
+                    key: const Key('onboarding-pageview'),
+                    controller: _controller,
+                    itemCount: _pages.length,
+                    onPageChanged: (i) => setState(() => _page = i),
+                    itemBuilder: (context, i) {
+                      final (id, title, body, icon, label, detail) = _pages[i];
+                      return Center(
+                        key: Key('onboarding-$id'),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  title,
+                                  style: theme.textTheme.headlineMedium,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                body,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 28),
+                              if (icon == null)
+                                Center(
+                                  child: CustomPaint(
+                                    key: const Key('human-signal'),
+                                    size: const Size(217, 203),
+                                    painter: SignalIllustration(
+                                      theme.colorScheme.primary,
+                                    ),
+                                  ),
+                                )
+                              else
+                                SurfaceCard(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        icon,
+                                        color: theme.colorScheme.primary,
+                                        size: 30,
+                                      ),
+                                      const SizedBox(height: 16),
+                                      Text(
+                                        label!,
+                                        style: theme.textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        detail!,
+                                        style: theme.textTheme.bodyLarge,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_page == 0 || _page == 3) ...[
+                        if (widget.onCreate != null)
+                          ElevatedButton(
+                            key: const Key('onboarding-create'),
+                            onPressed: widget.onCreate,
+                            child: const Text('Create account'),
+                          ),
+                        TextButton(
+                          key: const Key('onboarding-login'),
+                          onPressed: widget.onComplete,
+                          child: const Text('Sign in'),
+                        ),
+                      ],
+                      if (_page < 3)
+                        TextButton(
+                          key: const Key('onboarding-next'),
+                          onPressed: () => _move(1),
+                          child: Text(_page == 0 ? 'How OHPP works' : 'Next'),
+                        ),
+                      Semantics(
+                        label: 'Page ${_page + 1} of 4',
+                        child: LinearProgressIndicator(
+                          value: (_page + 1) / 4,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  void _next() {
-    _controller.nextPage(duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
-  }
-
-  void _back() {
-    _controller.previousPage(duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
-  }
-
-  void _complete() {
-    if (_telemetryEnabled) {
-      ref.read(telemetryConsentProvider.notifier).optIn();
+  void _move(int delta) {
+    final target = _page + delta;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.jumpToPage(target);
+    } else {
+      _controller.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
     }
-    widget.onComplete();
-  }
-}
-
-class _WelcomePage extends StatelessWidget {
-  const _WelcomePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(32),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.shield_outlined, size: 80, color: AppColors.indigo),
-          SizedBox(height: 32),
-          Text('Your decisions,\ncryptographically yours.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-          ),
-          SizedBox(height: 16),
-          Text('Apps ask for your confirmation before doing something important. This app handles those requests.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16, color: AppColors.slate500),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HowItWorksPage extends StatelessWidget {
-  const _HowItWorksPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Text('How it works', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 32),
-          _step(Icons.send, 'App asks', 'An app requests your participation'),
-          const SizedBox(height: 16),
-          _step(Icons.touch_app, 'You decide', 'You review and respond on your device'),
-          const SizedBox(height: 16),
-          _step(Icons.verified, 'Proof created', 'A signed attestation proves your decision'),
-        ],
-      ),
-    );
-  }
-
-  Widget _step(IconData icon, String title, String subtitle) {
-    return Row(
-      children: [
-        CircleAvatar(backgroundColor: AppColors.indigo.withValues(alpha: 0.1), child: Icon(icon, color: AppColors.indigo)),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text(subtitle, style: const TextStyle(color: AppColors.slate500, fontSize: 14)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SecurityPage extends StatelessWidget {
-  const _SecurityPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.all(32),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.lock_outlined, size: 80, color: AppColors.emerald),
-          SizedBox(height: 32),
-          Text('Your key, your device', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          SizedBox(height: 16),
-          Text('Your responses are signed with a key that only your device holds. Even your service provider cannot fake your decisions.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 16, color: AppColors.slate500),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GetStartedPage extends StatelessWidget {
-  final bool telemetryEnabled;
-  final ValueChanged<bool> onTelemetryChanged;
-
-  const _GetStartedPage({super.key, required this.telemetryEnabled, required this.onTelemetryChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.rocket_launch, size: 80, color: AppColors.indigo),
-          const SizedBox(height: 32),
-          const Text('Ready to start', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 16),
-          const Text('Connect to your Participation Service to begin.', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: AppColors.slate500)),
-          const SizedBox(height: 32),
-          SwitchListTile(
-            key: const Key('onboarding-telemetry-toggle'),
-            value: telemetryEnabled,
-            onChanged: onTelemetryChanged,
-            title: const Text('Help improve OHPP'),
-            subtitle: const Text('Share anonymous usage data to fix bugs and prove adoption for protocol funding.'),
-          ),
-        ],
-      ),
-    );
   }
 }

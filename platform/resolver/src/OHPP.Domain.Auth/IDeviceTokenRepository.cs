@@ -12,6 +12,9 @@ public interface IDeviceTokenRepository
     Task<Device?> GetByUserAndDeviceIdentifierAsync(Guid userId, string deviceIdentifier, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Device>> GetActiveByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<Device> CreateAsync(Device device, CancellationToken cancellationToken = default);
+    Task<bool> TryRotateTokenAsync(Device expected, string token, CancellationToken cancellationToken = default);
+    Task<bool> TryPublishKeyAsync(Guid id, string token, string publicKey, string algorithm, CancellationToken cancellationToken = default);
+    /// <summary>Save changes to the tracked device without rewriting other fields.</summary>
     Task UpdateAsync(Device device, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Device>> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
 }

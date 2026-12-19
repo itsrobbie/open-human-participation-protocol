@@ -70,6 +70,39 @@ void main() {
       expect(find.text('No rules yet'), findsOneWidget);
     });
 
+    testWidgets(
+      'Label-bound choices keep exact consent and remain provider managed',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(360, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final saved = {
+          ...makeRule(appId: 'service.example'),
+          'authLevel': 'none',
+          'autoRespondEnabled': true,
+          'autoRespondOption': 'fri',
+          'conditions': [
+            {
+              'field': 'autoRespondOptionLabel',
+              'operator': 'equals',
+              'value': ' Friday ',
+            },
+            {'field': 'category', 'operator': 'equals', 'value': 'visit'},
+          ],
+        };
+        await tester.pumpWidget(
+          buildRules(rules: [saved], onEditTap: (_) => fail('Provider owned')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('“ Friday ”'), findsOneWidget);
+        expect(find.textContaining('fri'), findsOneWidget);
+        expect(find.byType(Switch), findsNothing);
+        expect(find.byIcon(Icons.delete_outline), findsNothing);
+        await tester.tap(find.byKey(const Key('rule-card-0')));
+      },
+    );
+
     testWidgets('Loads provider choices instead of showing cached rules', (
       tester,
     ) async {
@@ -116,10 +149,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('Portal → Pending → Saved choices'),
+        find.textContaining('Portal → Questions → Saved choices'),
         findsWidgets,
       );
       expect(find.text('Stale rule'), findsNothing);
+      expect(find.textContaining('shop.example'), findsNWidgets(2));
+      expect(find.textContaining('orders'), findsNWidgets(2));
+      expect(find.textContaining('Choose again'), findsOneWidget);
+      expect(find.textContaining('approve'), findsOneWidget);
+      expect(find.textContaining('Face ID'), findsOneWidget);
       expect(find.byType(Switch), findsOneWidget);
       expect(find.byIcon(Icons.delete_outline), findsOneWidget);
       expect(find.byType(Dismissible), findsOneWidget);
@@ -127,6 +165,7 @@ void main() {
       await tester.tap(find.text('Saved auto-answer'));
       await tester.tap(find.text('Require this device'));
       expect(edited, isEmpty);
+      await tester.ensureVisible(find.text('Ordinary rule'));
       await tester.tap(find.text('Ordinary rule'));
       expect(edited.single['id'], 'rule-3');
     });
@@ -149,7 +188,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.textContaining('Portal → Pending → Saved choices'),
+        find.textContaining('Portal → Questions → Saved choices'),
         findsOneWidget,
       );
       expect(find.text('Stale rule'), findsNothing);

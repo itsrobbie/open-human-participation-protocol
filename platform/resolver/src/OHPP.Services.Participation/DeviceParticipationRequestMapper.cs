@@ -23,6 +23,7 @@ public static class DeviceParticipationRequestMapper
             Category = ReadString(action, "category"),
             Type = request.Type,
             Options = ReadOptions(root),
+            Masked = root.TryGetProperty("masked", out var masked) && masked.ValueKind == JsonValueKind.True,
             Expiry = request.ExpiresAt,
             ReceivedAt = request.CreatedAt,
             TransactionId = transactionId,

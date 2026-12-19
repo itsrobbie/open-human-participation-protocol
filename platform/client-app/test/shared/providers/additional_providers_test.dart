@@ -12,12 +12,14 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      container.read(authProvider.notifier).login(userId: 'user-1', accessToken: 'token');
+      container.read(authProvider.notifier).login(userId: 'user-1', email: 'user-1@example.test', accessToken: 'token');
 
       final profile = await container.read(userProfileProvider.future);
 
       expect(profile, isNotNull);
       expect(profile!.userId, equals('user-1'));
+      expect(profile.email, 'user-1@example.test');
+      expect(profile.displayName, profile.email);
     });
 
     test('userProfileProvider_Unauthenticated_ReturnsNull', () async {

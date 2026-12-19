@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { client } from '../api/client'
 import type { components } from '../api/schema'
+import { primary as primaryButton, secondary as secondaryButton, surface } from './QuestionDetails'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useToast } from './Toast'
 
@@ -10,9 +11,8 @@ type Rule = components['schemas']['RuleResponse']
 
 const rulesKey = ['participation-rules']
 const requiredDevice = 'requiredDevice'
-const secondaryButton = 'rounded-md border border-gray-300 dark:border-slate-600 px-3 py-1.5 text-sm font-medium hover:bg-gray-100 dark:hover:bg-slate-700 disabled:opacity-50'
-const primaryButton = 'rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50'
-const selectStyle = 'mt-1 block w-full rounded-md border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-sm'
+const labelField = 'autoRespondOptionLabel'
+const selectStyle = 'mt-1 block min-h-11 w-full min-w-0 rounded-xl border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-3 py-2 text-base'
 
 function Scope({ appId, category }: { appId: string; category: string }) {
   return (
@@ -72,8 +72,8 @@ export function SaveChoiceForm({
   const automatic = mode === 'automatic'
   const option = options.find(({ key }) => key === optionKey)
   const name = automatic ? `Auto-answer ${optionKey} for ${appId} / ${category}` : 'Require enrolled device'
-  const tooLong = name.length > 256
-  const acknowledgement = automatic && !tooLong ? option?.label : mode === requiredDevice ? requiredDevice : undefined
+  const tooLong = name.length > 256 || (option?.label.length ?? 0) > 2048
+  const acknowledgement = automatic && !tooLong && option?.label.trim() ? JSON.stringify([option.key, option.label]) : mode === requiredDevice ? requiredDevice : undefined
   const acknowledged = acknowledgement !== undefined && acknowledgedOption === acknowledgement
 
   return (
@@ -92,15 +92,18 @@ export function SaveChoiceForm({
               autoRespondOption: automatic ? optionKey : null,
               autoRespondValue: null,
               enabled: true,
-              conditions: [{ field: 'category', operator: 'equals', value: category }],
+              conditions: [
+                { field: 'category', operator: 'equals', value: category },
+                ...(automatic && option ? [{ field: labelField, operator: 'equals', value: option.label }] : []),
+              ],
             })
           }}
         >
-          <fieldset disabled={save.isPending} className="space-y-3 rounded-md bg-slate-50 p-4 dark:bg-slate-900/40">
+          <fieldset disabled={save.isPending} className="min-w-0 space-y-3 rounded-xl bg-slate-50 p-4 dark:bg-slate-900/40">
             <h3 className="font-medium">Save a choice for this app and category</h3>
             <Scope appId={appId} category={category} />
             <p className="text-sm text-gray-600 dark:text-slate-400">
-              Applies to future requests with this exact app ID and category. Answer this request separately.
+              Applies to future questions from this service in this exact category until you disable or remove it. Answer this question separately.
             </p>
             <label className="block text-sm font-medium">
               For future requests
@@ -137,21 +140,21 @@ export function SaveChoiceForm({
                   </select>
                 </label>
                 <p className="text-sm text-gray-600 dark:text-slate-400">
-                  The rule uses the option key{option && <> <code>{option.key}</code></>}, even if the wording or details change.
-                  It sets no limit on amounts. Earlier rules and device requirements can take precedence.
+                  {option && <>Automatically send <strong className="whitespace-pre-wrap">{option.label}</strong> (key <code>{option.key}</code>). </>}
+                  Both the label and key must match. Other details can change. Earlier rules and device requirements can take precedence.
                 </p>
-                {tooLong && <p role="alert">The rule description is too long to save. Choose another answer or respond directly.</p>}
+                {tooLong && <p role="alert">The rule description or answer label is too long to save. Choose another answer or respond directly.</p>}
               </>
             )}
             {mode === requiredDevice && (
               <p className="text-sm text-gray-600 dark:text-slate-400">
-                Without an enrolled device, future requests in this scope will stay unanswered.
+                Without an enrolled device, future questions in this scope will stay unanswered. Turning this off later won’t release a question that already needs a device.
               </p>
             )}
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
-                className="mt-1 accent-indigo-600"
+                className="mt-1 size-5 shrink-0 accent-[#184BEB]"
                 data-testid={`ohpp.pending.choice.acknowledge.${requestId}`}
                 checked={acknowledged}
                 disabled={acknowledgement === undefined}
@@ -188,9 +191,11 @@ export function SaveChoiceForm({
 }
 
 function readChoice(rule: Rule) {
-  const condition = rule.conditions?.[0]
+  const conditions = rule.conditions ?? []
+  const condition = conditions.find(item => item.field === 'category')
+  const label = conditions.find(item => item.field === labelField)
   if (!rule.id || !rule.appId?.trim() || !rule.name?.trim() || typeof rule.enabled !== 'boolean'
-    || rule.conditions?.length !== 1 || condition?.field !== 'category'
+    || !condition || conditions.length !== (label ? 2 : 1)
     || condition.operator !== 'equals' || !condition.value?.trim()) return null
 
   const automatic = rule.authLevel === 'none' && rule.autoRespondEnabled === true
@@ -198,6 +203,7 @@ function readChoice(rule: Rule) {
   const device = rule.authLevel === requiredDevice && rule.autoRespondEnabled === false
     && rule.autoRespondOption == null && rule.autoRespondValue == null
   if (!automatic && !device) return null
+  if (label && (!automatic || label.operator !== 'equals' || !label.value?.trim())) return null
 
   return {
     id: rule.id,
@@ -209,7 +215,8 @@ function readChoice(rule: Rule) {
     autoRespondOption: rule.autoRespondOption ?? null,
     autoRespondValue: rule.autoRespondValue ?? null,
     enabled: rule.enabled,
-    conditions: [{ field: condition.field, operator: condition.operator, value: condition.value }],
+    optionLabel: label?.value,
+    conditions: conditions.map(({ field, operator, value }) => ({ field, operator, value })),
   }
 }
 
@@ -230,7 +237,7 @@ export function SavedChoices() {
 
   const change = useMutation({
     mutationFn: async ({ choice, remove }: { choice: Choice; remove: boolean }) => {
-      const { id, category: _category, ...fields } = choice
+      const { id, category: _category, optionLabel: _label, ...fields } = choice
       const params = { path: { id } }
       const { response } = remove
         ? await client.DELETE('/api/rules/{id}', { params })
@@ -248,9 +255,10 @@ export function SavedChoices() {
       id="saved-choices"
       aria-labelledby="saved-choices-heading"
       data-testid="ohpp.pending.choices"
-      className="mt-6 scroll-mt-6 rounded-lg border border-gray-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800"
+      className={`mt-6 scroll-mt-6 ${surface}`}
     >
-      <h2 id="saved-choices-heading" className="font-semibold">Saved choices</h2>
+      <h2 id="saved-choices-heading" className="text-xl font-semibold">Saved choices</h2>
+      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Changes affect future questions only. Other active rules may still apply.</p>
       {rules.isPending && <p role="status" className="mt-2 text-sm text-gray-600 dark:text-slate-400">Loading choices…</p>}
       {rules.isError && (
         <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">
@@ -260,7 +268,7 @@ export function SavedChoices() {
       )}
       {rules.isSuccess && choices.length === 0 && (
         <p className="mt-2 text-sm text-gray-600 dark:text-slate-400">
-          No saved choices. Start from one of your own pending single-select requests with a category.
+          No saved choices. You can set one when a service asks you to choose one answer in a category.
         </p>
       )}
       {choices.length > 0 && (
@@ -274,7 +282,7 @@ export function SavedChoices() {
               <div className="min-w-0 space-y-2">
                 <div className="flex flex-wrap items-baseline gap-2">
                   <p className="text-sm font-medium break-all">
-                    {choice.autoRespondEnabled ? <>Auto-answer with <code>{choice.autoRespondOption}</code></> : 'Require enrolled device'}
+                    {choice.autoRespondEnabled ? <>Auto-answer {choice.optionLabel && <strong className="whitespace-pre-wrap">{choice.optionLabel}</strong>} · key <code>{choice.autoRespondOption}</code></> : 'Require enrolled device'}
                   </p>
                   <span
                     className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700 dark:bg-slate-700 dark:text-slate-200"
@@ -283,18 +291,23 @@ export function SavedChoices() {
                     {choice.enabled ? 'Enabled' : 'Disabled'}
                   </span>
                 </div>
+                {choice.autoRespondEnabled && !choice.optionLabel && (
+                  <p className="text-sm">No label recorded. Remove this rule and give fresh consent on a new question.</p>
+                )}
                 <Scope appId={choice.appId} category={choice.category} />
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={secondaryButton}
-                  disabled={change.isPending || rules.isError}
-                  data-testid={`ohpp.pending.choice.toggle.${choice.id}`}
-                  onClick={() => change.mutate({ choice, remove: false })}
-                >
-                  {choice.enabled ? 'Disable' : 'Re-enable'}
-                </button>
+                {(!choice.autoRespondEnabled || choice.optionLabel || choice.enabled) && (
+                  <button
+                    type="button"
+                    className={secondaryButton}
+                    disabled={change.isPending || rules.isError}
+                    data-testid={`ohpp.pending.choice.toggle.${choice.id}`}
+                    onClick={() => change.mutate({ choice, remove: false })}
+                  >
+                    {choice.enabled ? 'Disable' : 'Re-enable'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="rounded-md px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-900/20"

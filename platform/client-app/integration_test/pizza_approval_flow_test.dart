@@ -44,8 +44,8 @@ Future<String?> getPizzaToken() async {
     request.write(Uri(queryParameters: {
       'grant_type': 'password',
       'client_id': e2ePizzaClientId,
-      'username': e2eTestUsername,
-      'password': e2eTestPassword,
+      'username': 'demo',
+      'password': 'demo',
     }).query);
     final response = await request.close();
     final body = await response.transform(utf8.decoder).join();
@@ -106,10 +106,10 @@ void main() {
         'order -> approve each step in app -> order confirmed -> audit recorded',
         (tester) async {
       // --- Arrange: signed-in app with a published device key. ---
-      final identityToken = await getAccessToken();
-      expect(identityToken, isNotNull,
-          reason: 'demo user should authenticate against Keycloak (ohpp realm)');
-      final device = await setupDevice(identityToken!);
+      final account = await fixtureAccount(e2eResolverUrl);
+      expect(account, isNotNull, reason: 'OHPP account must sign in through the resolver');
+      final identityToken = account!.accessToken;
+      final device = await setupDevice(identityToken);
       expect(device, isNotNull, reason: 'device registration should succeed');
       final harness = E2EHarness.create(deviceToken: device!.deviceToken, deviceId: device.deviceId);
       await harness.registerDeviceKey();
@@ -136,7 +136,7 @@ void main() {
 
       // --- Act 2: open the app signed in. ---
       await tester.pumpWidget(harness.buildAppSignedIn(
-        identityToken: identityToken,
+        account: account,
         deviceToken: device.deviceToken,
       ));
       await tester.pumpAndSettle();

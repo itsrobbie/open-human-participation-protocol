@@ -36,6 +36,10 @@ class KeyPairResult {
 class CryptoService {
   static const _channel = MethodChannel('dev.ohpp/crypto');
 
+  /// Null means absent. An unavailable key store must be retried.
+  Future<String?> existingPublicKey() =>
+      _channel.invokeMethod<String>('existingPublicKey');
+
   /// Generate an ES256 key pair in the highest available security level.
   Future<KeyPairResult> generateKeyPair() async {
     try {

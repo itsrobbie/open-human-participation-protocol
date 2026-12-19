@@ -32,18 +32,24 @@ void main() {
     });
 
     testWidgets('RuleEditor_EditRule_PopulatesFields', (tester) async {
-      await tester.pumpWidget(buildEditor(existingRule: {
-        'id': 'r1',
-        'name': 'Low value orders',
-        'authLevel': 'none',
-        'conditions': [
-          {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
-        ],
-      }));
+      await tester.pumpWidget(
+        buildEditor(
+          existingRule: {
+            'id': 'r1',
+            'name': 'Low value orders',
+            'authLevel': 'none',
+            'conditions': [
+              {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
+            ],
+          },
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Name field should be populated
-      final nameField = tester.widget<TextField>(find.byKey(const Key('rule-name-field')));
+      final nameField = tester.widget<TextField>(
+        find.byKey(const Key('rule-name-field')),
+      );
       expect(nameField.controller?.text, 'Low value orders');
     });
 
@@ -57,7 +63,9 @@ void main() {
       expect(find.byKey(const Key('condition-editor-sheet')), findsOneWidget);
     });
 
-    testWidgets('Renaming a provider rule preserves its scope and answer', (tester) async {
+    testWidgets('Renaming a provider rule preserves its scope and answer', (
+      tester,
+    ) async {
       final rule = {
         'id': 'r1',
         'name': 'Original',
@@ -72,11 +80,13 @@ void main() {
         ],
       };
       Map<String, dynamic>? saved;
-      await tester.pumpWidget(buildEditor(
-        existingRule: rule,
-        onSave: (value) => saved = value,
-      ));
-      await tester.enterText(find.byKey(const Key('rule-name-field')), 'Renamed');
+      await tester.pumpWidget(
+        buildEditor(existingRule: rule, onSave: (value) => saved = value),
+      );
+      await tester.enterText(
+        find.byKey(const Key('rule-name-field')),
+        'Renamed',
+      );
       await tester.tap(find.byKey(const Key('rule-save-button')));
       expect(saved, {...rule, 'name': 'Renamed'});
     });
@@ -92,15 +102,13 @@ void main() {
       expect(find.text('Name is required'), findsOneWidget);
     });
 
-    testWidgets('RuleEditor_AutoRespond_ShowsConfigWhenEnabled', (tester) async {
+    testWidgets('Automatic choices stay in the provider portal', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildEditor());
-      await tester.pumpAndSettle();
-
-      // Toggle auto-respond on
-      await tester.tap(find.byKey(const Key('rule-auto-respond-toggle')));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('rule-auto-respond-config')), findsOneWidget);
+      expect(find.byKey(const Key('rule-auto-respond-toggle')), findsNothing);
+      expect(find.textContaining('Portal'), findsOneWidget);
+      expect(find.textContaining('all services'), findsOneWidget);
     });
 
     testWidgets('ConditionEditor_Save_AddsToRule', (tester) async {
@@ -117,7 +125,10 @@ void main() {
       await tester.tap(find.text('Summary').last);
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byKey(const Key('condition-value-field')), 'pizza');
+      await tester.enterText(
+        find.byKey(const Key('condition-value-field')),
+        'pizza',
+      );
       await tester.pumpAndSettle();
 
       // Save condition
@@ -151,16 +162,20 @@ void main() {
     });
 
     testWidgets('rule_editor_with_conditions_light', (tester) async {
-      await tester.pumpWidget(buildEditor(existingRule: {
-        'id': 'r1',
-        'name': 'Low value orders',
-        'authLevel': 'none',
-        'autoRespondEnabled': true,
-        'conditions': [
-          {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
-          {'field': 'category', 'operator': 'equals', 'value': 'food'},
-        ],
-      }));
+      await tester.pumpWidget(
+        buildEditor(
+          existingRule: {
+            'id': 'r1',
+            'name': 'Low value orders',
+            'authLevel': 'none',
+            'autoRespondEnabled': true,
+            'conditions': [
+              {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
+              {'field': 'category', 'operator': 'equals', 'value': 'food'},
+            ],
+          },
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -170,17 +185,19 @@ void main() {
     });
 
     testWidgets('rule_editor_with_conditions_dark', (tester) async {
-      await tester.pumpWidget(buildEditor(
-        existingRule: {
-          'id': 'r1',
-          'name': 'Low value orders',
-          'authLevel': 'none',
-          'conditions': [
-            {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
-          ],
-        },
-        theme: AppTheme.dark(),
-      ));
+      await tester.pumpWidget(
+        buildEditor(
+          existingRule: {
+            'id': 'r1',
+            'name': 'Low value orders',
+            'authLevel': 'none',
+            'conditions': [
+              {'field': 'summary', 'operator': 'contains', 'value': 'pizza'},
+            ],
+          },
+          theme: AppTheme.dark(),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(

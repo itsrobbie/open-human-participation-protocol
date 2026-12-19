@@ -27,6 +27,12 @@ class CryptoChannel {
 
     private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
+        case "existingPublicKey":
+            do {
+                result(try getExistingPublicKey())
+            } catch {
+                result(FlutterError(code: "KEY_UNAVAILABLE", message: "Cannot read the device key", details: nil))
+            }
         case "generateKeyPair":
             generateKeyPair(result: result)
         case "sign", "signWithFaceId":
@@ -53,7 +59,14 @@ class CryptoChannel {
 
     private func generateKeyPair(result: @escaping FlutterResult) {
         // Check if key already exists
-        if let existingKey = getExistingPublicKey() {
+        let existingKey: String?
+        do {
+            existingKey = try getExistingPublicKey()
+        } catch {
+            result(FlutterError(code: "KEY_UNAVAILABLE", message: "Cannot read the device key", details: nil))
+            return
+        }
+        if let existingKey {
             result([
                 "publicKey": existingKey,
                 "keyRef": "dev.ohpp.client.signing",
@@ -255,21 +268,27 @@ class CryptoChannel {
 
     // MARK: - Helpers
 
-    private func getExistingPublicKey() -> String? {
-        guard let privateKey = getPrivateKey(),
-              let publicKey = SecKeyCopyPublicKey(privateKey) else {
-            return nil
+    private enum LookupError: Error { case unavailable }
+
+    private func getExistingPublicKey() throws -> String? {
+        guard let privateKey = try lookupPrivateKey(readOnly: true) else { return nil }
+        guard let publicKey = SecKeyCopyPublicKey(privateKey) else {
+            throw LookupError.unavailable
         }
 
         var error: Unmanaged<CFError>?
         guard let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
-            return nil
+            throw LookupError.unavailable
         }
 
         return CryptoChannel.spkiPem(fromRawEcPoint: publicKeyData)
     }
 
     private func getPrivateKey(faceIdContext: LAContext? = nil) -> SecKey? {
+        try? lookupPrivateKey(faceIdContext: faceIdContext)
+    }
+
+    private func lookupPrivateKey(faceIdContext: LAContext? = nil, readOnly: Bool = false) throws -> SecKey? {
         var query: [String: Any] = [
             kSecClass as String: kSecClassKey,
             kSecAttrApplicationTag as String: CryptoChannel.keyTag,
@@ -277,6 +296,11 @@ class CryptoChannel {
             kSecReturnRef as String: true
         ]
 
+        if readOnly {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+        }
         if let faceIdContext {
             // This app's only generator for the tagged enclave key uses
             // .privateKeyUsage and .biometryCurrentSet. Exclude software keys
@@ -288,7 +312,8 @@ class CryptoChannel {
 
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let item else { return nil }
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let item else { throw LookupError.unavailable }
         return (item as! SecKey)
     }
 

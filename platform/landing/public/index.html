@@ -15,44 +15,47 @@
     <div class="hero-inner">
       <div class="brand">
         <img class="logo" src="/assets/ohpp-logo.svg" width="72" height="72"
-             alt="OHPP logo: two pills, the open protocol" />
+             alt="" />
         <div class="brand-text">
           <h1>OHPP World</h1>
           <p class="tagline">Local demos for the <strong>Open Human Participation Protocol</strong></p>
         </div>
       </div>
 
-      <p class="lede">
-        Give a scripted agent a task, then decide when it should wait for you.
-        Use the same participation client across four independent services.
-        All accounts and transactions are simulated.
-      </p>
+      <p class="lede">Try OHPP as a new user. Connect a service, answer a question and see what happens next. This is a local demonstration. Use invented details and a password you don’t use elsewhere.</p>
+      <div class="entry">
+        <a href="http://localhost:$OHPP_PORT_PORTAL/register" target="_blank" rel="noopener">Create a web account</a>
+        <a href="http://localhost:$OHPP_PORT_PORTAL" target="_blank" rel="noopener">Open OHPP</a>
+      </div>
     </div>
   </header>
 
   <main class="container">
-
-    <!-- Start here -->
     <section class="starthere" aria-labelledby="start-title">
       <h2 id="start-title"><span class="dot"></span> Start here</h2>
       <ol class="steps">
         <li>
           <span class="step-n">1</span>
-          <div><strong>Choose a service</strong> — Start with <a href="http://localhost:$OHPP_PORT_PIZZA" target="_blank" rel="noopener">Pizza</a>. Sign in with <code>demo</code> / <code>demo</code>.</div>
+          <div><strong>Choose where to answer.</strong> Create an OHPP account with a test email address and password on the web or in the mobile app. To try both, start on the web. Adding a phone to the same account turns off browser replies and new browser assignments.</div>
         </li>
         <li>
           <span class="step-n">2</span>
-          <div><strong>Link your provider</strong> — Open OHPP settings and register the link in your client. <span class="world-only">For a terminal client, run <code>make world-cli</code> and choose a provider.</span></div>
+          <div><strong>Connect a service.</strong> Open <a href="http://localhost:$OHPP_PORT_PIZZA" target="_blank" rel="noopener">Pizza</a> and sign in with <code>demo</code> / <code>demo</code>. Choose Settings → Connect OHPP. On a phone, open Services → + and scan the QR code. On the web or simulator, paste the link. Check the service before connecting. The company account is separate from your OHPP account.</div>
         </li>
         <li>
           <span class="step-n">3</span>
-          <div><strong>Give the agent a task</strong> — Open the <a href="http://localhost:$OHPP_PORT_AGENT" target="_blank" rel="noopener">agent</a><span class="world-only">, choose the same service</span> and sign in separately. <span class="dev-only">Review the pizza menu. </span>Start one action.</div>
+          <div><strong>Ask a question.</strong> Once Pizza shows Connected, place a standard order <span class="world-only">or give the <a href="http://localhost:$OHPP_PORT_AGENT" target="_blank" rel="noopener">agent</a> a task at the same service</span>. Nothing will be charged or delivered.</div>
         </li>
         <li>
           <span class="step-n">4</span>
-          <div><strong>Follow the decision</strong> — Review the question in your client. Check the result in the original service. <span class="world-only">Try another company to see how its rules differ.</span></div>
+          <div><strong>Review your answer.</strong> Open Questions in OHPP. Send an answer, then compare History with the order in Pizza. Try another company or add the iPhone to your account.</div>
         </li>
       </ol>
+      <details class="world-only">
+        <summary>Using the iPhone simulator or a terminal?</summary>
+        <p>Use the simulator’s Edit menu to share the Mac pasteboard. Copy a fresh connection link and paste it in OHPP. The simulator uses a software key and simulates device authentication. It cannot demonstrate Face ID.</p>
+        <p>For the terminal client, run <code>make world-cli</code> and choose a provider.</p>
+      </details>
     </section>
 
     <!-- Demo apps -->
@@ -99,8 +102,8 @@
       </div>
       <div class="grid">
         <a class="card" href="http://localhost:$OHPP_PORT_PORTAL" target="_blank" rel="noopener">
-          <h3>Portal <span class="ext">↗</span></h3>
-          <p>Manage devices and connected apps, review history, and approve pending requests in the browser.</p>
+          <h3>OHPP web app <span class="ext">↗</span></h3>
+          <p>Review questions, manage connected services and find your previous answers.</p>
           <span class="link">localhost:$OHPP_PORT_PORTAL</span>
         </a>
         <a class="card" href="http://localhost:$OHPP_PORT_RESOLVER_HTTP/swagger" target="_blank" rel="noopener">

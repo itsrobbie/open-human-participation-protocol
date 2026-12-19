@@ -154,12 +154,3 @@ export async function waitForErrorSpan(
   }
   return false
 }
-
-/** Log into the Portal and land on the dashboard (triggers /api fetches). */
-export async function loginToPortal(page: Page): Promise<void> {
-  await page.goto(`${PORTAL_URL}/login`)
-  await page.fill('input[placeholder="demo"]', 'demo')
-  await page.fill('input[type="password"]', 'demo')
-  await page.click('button[type="submit"]')
-  await page.waitForURL(PORTAL_URL + '/', { timeout: 20_000 })
-}

@@ -24,6 +24,24 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('dev.ohpp/crypto'), null);
   });
 
+  test('Resume reads the existing key without requesting generation', () async {
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('dev.ohpp/crypto'),
+      (call) async {
+        calls.add(call.method);
+        if (calls.length == 1) return 'pem';
+        if (calls.length == 2) return null;
+        throw PlatformException(code: 'UNAVAILABLE');
+      },
+    );
+    expect(await cryptoService.existingPublicKey(), 'pem');
+    expect(await cryptoService.existingPublicKey(), isNull);
+    await expectLater(cryptoService.existingPublicKey(), throwsA(isA<PlatformException>()));
+    expect(calls, List.filled(3, 'existingPublicKey'));
+  });
+
   // --- Happy path ---
 
   group('generateKeyPair', () {

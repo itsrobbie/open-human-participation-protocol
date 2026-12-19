@@ -15,7 +15,8 @@ void main() {
     String id = 'challenge-123',
     DateTime? expiry,
   }) {
-    final exp = expiry ?? DateTime.now().toUtc().add(const Duration(minutes: 10));
+    final exp =
+        expiry ?? DateTime.now().toUtc().add(const Duration(minutes: 10));
     final json = jsonEncode({
       'appId': appId,
       'id': id,
@@ -24,7 +25,8 @@ void main() {
     return base64Url.encode(utf8.encode(json));
   }
 
-  String makeFullUri(String challenge) => 'ohpp://register?challenge=$challenge';
+  String makeFullUri(String challenge) =>
+      'ohpp://register?challenge=$challenge';
 
   /// The CANONICAL RegistrationChallenge wire shape the SDK's ChallengeGenerator
   /// and the resolver actually emit: challengeId / requesterAppId / expiresAt
@@ -46,6 +48,17 @@ void main() {
     return base64Url.encode(utf8.encode(json));
   }
 
+  test('Rejects malformed field types and ambiguous invitation links', () {
+    final bad = base64Url.encode(utf8.encode('{"requesterAppId":42}'));
+    expect(parser.parse(bad).error, ChallengeError.invalid);
+    final good = makeCanonicalChallenge();
+    expect(parser.parse('ohpp://login?challenge=$good').isSuccess, isFalse);
+    expect(
+      parser.parse('${makeFullUri(good)}&challenge=$good').isSuccess,
+      isFalse,
+    );
+  });
+
   // --- Happy path ---
 
   group('Valid parsing', () {
@@ -55,8 +68,12 @@ void main() {
 
       final result = parser.parse(challenge);
 
-      expect(result.isSuccess, isTrue,
-          reason: 'the parser must accept the canonical RegistrationChallenge shape');
+      expect(
+        result.isSuccess,
+        isTrue,
+        reason:
+            'the parser must accept the canonical RegistrationChallenge shape',
+      );
       expect(result.challenge!.appId, equals('protocol-lab.dev.test'));
       expect(result.challenge!.id, equals('abc123'));
     });
@@ -149,7 +166,14 @@ void main() {
     });
 
     test('parse_MissingAppId_ReturnsInvalidError', () {
-      final json = jsonEncode({'id': 'ch-1', 'expiry': DateTime.now().toUtc().add(const Duration(hours: 1)).toIso8601String()});
+      final json = jsonEncode({
+        'id': 'ch-1',
+        'expiry':
+            DateTime.now()
+                .toUtc()
+                .add(const Duration(hours: 1))
+                .toIso8601String(),
+      });
       final encoded = base64Url.encode(utf8.encode(json));
 
       final result = parser.parse(encoded);
@@ -159,7 +183,14 @@ void main() {
     });
 
     test('parse_MissingId_ReturnsInvalidError', () {
-      final json = jsonEncode({'appId': 'app.test', 'expiry': DateTime.now().toUtc().add(const Duration(hours: 1)).toIso8601String()});
+      final json = jsonEncode({
+        'appId': 'app.test',
+        'expiry':
+            DateTime.now()
+                .toUtc()
+                .add(const Duration(hours: 1))
+                .toIso8601String(),
+      });
       final encoded = base64Url.encode(utf8.encode(json));
 
       final result = parser.parse(encoded);
@@ -198,7 +229,11 @@ void main() {
       final json = jsonEncode({
         'appId': 'not a domain',
         'id': 'ch-1',
-        'expiry': DateTime.now().toUtc().add(const Duration(hours: 1)).toIso8601String(),
+        'expiry':
+            DateTime.now()
+                .toUtc()
+                .add(const Duration(hours: 1))
+                .toIso8601String(),
       });
       final encoded = base64Url.encode(utf8.encode(json));
 

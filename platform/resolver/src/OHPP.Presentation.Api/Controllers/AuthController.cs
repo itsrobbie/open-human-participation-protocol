@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using OHPP.Domain.Auth;
 
@@ -29,19 +30,25 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Register([FromBody] RegisterBody body, CancellationToken ct)
     {
-        var result = await _broker.RegisterAsync(
-            new RegisterRequest(body.Username, body.Email, body.Password, body.FirstName, body.LastName), ct);
-        return Map(result);
+        var request = new RegisterRequest(body.Email, body.Password);
+        if (request.Validate() is { } error)
+            return Map(error);
+
+        return Map(await _broker.RegisterAsync(request, ct));
     }
 
     /// <summary>Sign in with existing credentials and return tokens.</summary>
     [HttpPost("login", Name = "Login")]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Login([FromBody] LoginBody body, CancellationToken ct)
     {
-        var result = await _broker.AuthenticateAsync(new AuthenticateRequest(body.Username, body.Password), ct);
-        return Map(result);
+        var request = new AuthenticateRequest(body.Email, body.Password);
+        if (request.Validate() is { } error)
+            return Map(error);
+
+        return Map(await _broker.AuthenticateAsync(request, ct));
     }
 
     /// <summary>Renew a session from a refresh token, so the client never
@@ -75,15 +82,12 @@ public sealed class AuthController : ControllerBase
 }
 
 /// <summary>Registration request body (from the client).</summary>
-public sealed record RegisterBody(
-    string Username,
-    string Email,
-    string Password,
-    string? FirstName = null,
-    string? LastName = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RegisterBody(string Email, string Password);
 
 /// <summary>Sign-in request body.</summary>
-public sealed record LoginBody(string Username, string Password);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record LoginBody(string Email, string Password);
 
 /// <summary>Refresh request body.</summary>
 public sealed record RefreshBody(string RefreshToken);

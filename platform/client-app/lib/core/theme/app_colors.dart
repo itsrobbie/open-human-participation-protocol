@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
 
-/// Brand colors matching the Portal (indigo primary, emerald accent, slate dark).
+/// Human Signal palette. Use the active color scheme for foregrounds.
 class AppColors {
   AppColors._();
 
-  // Primary - Indigo
-  static const Color indigo = Color(0xFF6366F1);
-  static const Color indigoLight = Color(0xFF818CF8);
-  static const Color indigoDark = Color(0xFF4F46E5);
+  static const Color blue = Color(0xFF184BEB);
+  static const Color ink = Color(0xFF101D3B);
+  static const Color paper = Color(0xFFF8F7F2);
+  static const Color signal = Color(0xFFFF5B30);
+
+  // Existing feature aliases
+  static const Color indigo = blue;
+  static const Color indigoLight = Color(0xFF91B6FF);
+  static const Color indigoDark = Color(0xFF1038B0);
 
   // Accent - Emerald
   static const Color emerald = Color(0xFF10B981);
@@ -15,7 +20,7 @@ class AppColors {
   static const Color emeraldDark = Color(0xFF059669);
 
   // Neutrals - Slate
-  static const Color slate900 = Color(0xFF0F172A);
+  static const Color slate900 = ink;
   static const Color slate800 = Color(0xFF1E293B);
   static const Color slate700 = Color(0xFF334155);
   static const Color slate600 = Color(0xFF475569);
@@ -24,7 +29,7 @@ class AppColors {
   static const Color slate300 = Color(0xFFCBD5E1);
   static const Color slate200 = Color(0xFFE2E8F0);
   static const Color slate100 = Color(0xFFF1F5F9);
-  static const Color slate50 = Color(0xFFF8FAFC);
+  static const Color slate50 = paper;
 
   // Semantic
   static const Color red = Color(0xFFEF4444);

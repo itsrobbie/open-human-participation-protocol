@@ -12,11 +12,25 @@ All accounts and outcomes are simulated. No orders ship and no money changes han
 
 Use the local demo sign-in at each company. Use the same customer account in that company and Agent. The agent can submit the selected task and check progress. You control connections and grants. The agent cannot answer for you.
 
-## Connect and answer one question
+## Start as a new participant
+
+Open the address printed by `make world`. On stack 0, that is [OHPP World](http://localhost:8888). Use invented details. The local identity service does not verify a real mailbox.
+
+1. Choose **Create a web account**. Enter an unused synthetic email address such as `sam@example.test` and a test password. Use the same email and password if you sign in on another device. No browser enrolment is needed.
+2. In **Pizza**, use the separate company account `demo` / `demo`. In **Settings**, select **Connect OHPP**. Leave the QR code on screen for a phone, or choose **Copy connection link** for the browser or simulator. If the company already has a connection, finish outstanding orders before disconnecting it.
+3. In the web app, choose **Connect a service** and paste the private link. On a phone, open **Services**, tap **+**, then scan the code or paste the link. Review the domain before connecting. It should match `pizza.demo.test`. Confirm only if you initiated it. Return to Pizza and wait for **Connected**.
+4. Place a standard order. Open **Questions** in OHPP, choose an option and send it. Closing without sending leaves the question open. Compare **History** with **My Orders** in Pizza. The company decides the result.
+5. To try mobile, start a booted iPhone simulator on a Mac and run `make flutter-play-sim STACK_ID=0` with World on stack 0. Create your account there instead of step 1 for a phone-only journey. Paste a fresh link from the service into the app. To try both screens, use your existing OHPP sign-in and send another request after phone setup.
+
+When you first add a phone, check the account and provider. On later sign-ins the Reference provider checks that the same app installation and signing key are still linked to that account. If they match, you go straight to **Questions**. Signing out leaves the phone linked. If you removed it in **Devices**, you must choose to add it again. A different account needs its own setup.
+
+Adding a phone with a key disables browser replies and new browser assignments for that account. The simulator uses a software key and simulated biometric checks. Use only synthetic data. This is a local preview with no real email delivery, production recovery service or proof of physical presence.
+
+## Connect and answer one question with the CLI
 
 1. In another terminal run `make world-cli`. Choose the **number** beside your Resolver’s origin. These addresses are internal to Docker.
-   - **Reference** (`https://resolver:8443`, local account `demo` / `demo`) offers Portal, saved choices and enrolled devices.
-   - **Alternate** (`https://alternate:8443`, local account `guest` / `guest`) is a separate in-memory provider with one synthetic user. Restarting it loses registrations and signing keys.
+   - **Reference** (`https://resolver:8443`, local account `demo@ohpp.dev` / `demo`) offers Portal, saved choices and enrolled devices.
+   - **Alternate** (`https://alternate:8443`, local account `guest@example.test` / `guest`) is a separate in-memory provider with one synthetic user. Restarting it loses registrations and signing keys.
 2. Sign in and accept the device name. In Pizza **Settings**, choose **Connect OHPP**. Copy the full private `ohpp://` link into the CLI. Check the connected provider in Pizza.
 3. Start the same order promptly. The CLI waits about a minute for one new single-choice request. Check the sender and order, then enter the option number. Compare the second order with the first in Pizza.
 4. Keep the CLI open at the provider prompt. For each new company, select it in Agent, sign in, then repeat the link and answer steps. In Marketplace, choose the same provider as the CLI before generating a link. Refresh Agent’s choices after linking if needed. Run one task at a time. For another CLI round at the same company, follow the disconnect steps below.
@@ -43,7 +57,7 @@ For those two tasks, World’s Reference provider [explicitly allows the CLI’s
 
 Use separate accounts for the Alternate owner and the Reference delegate. The following commands act as the synthetic Alternate owner inside this local stack. They do not give Agent any additional rights.
 
-1. With Marketplace linked to Alternate, run `make world-owner ACTION=link`. Give the short-lived link only to your chosen Reference delegate. They register it in Portal under **Apps** with web approvals enabled. Do this once per session.
+1. With Marketplace linked to Alternate, run `make world-owner ACTION=link`. Give the short-lived link only to your chosen Reference delegate. They register it in Portal under **Connected services** with web approvals enabled. Do this once per session.
 2. Start a Marketplace task in Agent. In the Marketplace account, open the pending purchase and copy the **Request** ID under **Purchase participation**.
 3. Run `make world-owner ACTION=grant REQUEST_ID=<id>`, replacing `<id>` with that request ID. Paste the JSON receipt into the purchase and apply it **before** the delegate answers.
 4. The delegate reviews the forwarded question in Portal. After they respond, check the purchase for the reported method and compare the result with Agent.

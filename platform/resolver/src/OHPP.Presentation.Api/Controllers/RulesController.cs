@@ -34,7 +34,8 @@ public sealed class RulesController : OhppControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreateRule([FromBody] CreateRuleRequest request)
     {
-        var validationError = ValidateRuleRequest(request.Name, request.AppId, request.AuthLevel, request.AutoRespondEnabled, request.AutoRespondOption, request.AutoRespondValue, request.Conditions);
+        var validationError = ValidateRuleRequest(request.Name, request.AppId, request.AuthLevel,
+            request.AutoRespondEnabled, request.AutoRespondOption, request.AutoRespondValue, request.Conditions, request.Enabled ?? true);
         if (validationError is not null)
             return BadRequest(new { error = validationError });
 
@@ -100,7 +101,8 @@ public sealed class RulesController : OhppControllerBase
         if (rule.UserId != UserId)
             return NotFound();
 
-        var validationError = ValidateRuleRequest(request.Name, request.AppId, request.AuthLevel, request.AutoRespondEnabled, request.AutoRespondOption, request.AutoRespondValue, request.Conditions);
+        var validationError = ValidateRuleRequest(request.Name, request.AppId, request.AuthLevel,
+            request.AutoRespondEnabled, request.AutoRespondOption, request.AutoRespondValue, request.Conditions, request.Enabled ?? rule.Enabled);
         if (validationError is not null)
             return BadRequest(new { error = validationError });
 
@@ -163,7 +165,7 @@ public sealed class RulesController : OhppControllerBase
     }
 
     private static string? ValidateRuleRequest(string? name, string? appId, string? authLevel,
-        bool autoRespondEnabled, string? autoRespondOption, string? autoRespondValue, IReadOnlyList<ConditionDto>? conditions)
+        bool autoRespondEnabled, string? autoRespondOption, string? autoRespondValue, IReadOnlyList<ConditionDto>? conditions, bool enabled)
     {
         if (string.IsNullOrWhiteSpace(name))
             return "name is required";
@@ -185,9 +187,17 @@ public sealed class RulesController : OhppControllerBase
         if (!validAuthLevels.Contains(authLevel))
             return $"authLevel must be one of: {string.Join(", ", validAuthLevels)}, {ParticipationRule.RequiredDeviceAuthLevel}";
 
+        // A legacy key alone cannot establish consent. Still allow disabling it.
+        if (enabled && autoRespondEnabled && authLevel == "none" && !string.IsNullOrWhiteSpace(appId)
+            && string.IsNullOrEmpty(autoRespondValue)
+            && (string.IsNullOrWhiteSpace(autoRespondOption)
+                || conditions?.Where(c => c.Field == ParticipationRule.ConsentedLabelField).ToArray()
+                    is not [{ Operator: "equals", Value.Length: <= 2048 }]))
+            return "An automatic choice needs its key and exact autoRespondOptionLabel";
+
         if (conditions is not null)
         {
-            var validFields = new[] { "appId", "category", "type", "summary", "description", "optionKey", "optionLabel", "numericValue" };
+            var validFields = new[] { "appId", "category", "type", "summary", "description", "optionKey", "optionLabel", ParticipationRule.ConsentedLabelField, "numericValue" };
             var validOperators = new[] { "equals", "notEquals", "contains", "notContains", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual", "matches" };
 
             foreach (var condition in conditions)

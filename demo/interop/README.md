@@ -21,11 +21,11 @@ Use a fresh development checkout with the [project prerequisites](../../README.m
 
 ### Round 1
 
-Run `make substitution-cli`. Choose `https://alternate:8443` and sign in with the isolated fixture account `guest` / `guest`. Accept the default device name and paste the registration URI. Start the claim promptly. The CLI waits about one minute for a matching select request.
+Run `make substitution-cli`. Choose `https://alternate:8443` and sign in with the isolated fixture account `guest@example.test` / `guest`. Accept the default device name and paste the registration URI. Start the claim promptly. The CLI waits about one minute for a matching select request.
 
 ### Round 2
 
-At the same CLI prompt choose `https://resolver:8443`. Use the reference demo account `demo` / `demo`, accept the device name and paste the new URI. The CLI creates a fresh device key for this provider. After answering, enter `q` at the provider prompt.
+At the same CLI prompt choose `https://resolver:8443`. Use the reference demo account `demo@ohpp.dev` / `demo`, accept the device name and paste the new URI. The CLI creates a fresh device key for this provider. After answering, enter `q` at the provider prompt.
 
 ### Round 3
 

@@ -1,30 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { PortalPage } from '../pages/portal'
 
-/**
- * Portal developer Settings — converted to PortalPage (Phase 4.1).
- */
-test.describe('Portal — Settings page (developer)', () => {
-  test.beforeEach(async ({ page }) => {
-    const portal = new PortalPage(page)
-    await portal.login()
-    await portal.assertOnDashboard()
-    await portal.gotoSettings()
-  })
-
-  test('settings page shows current token', async ({ page }) => {
-    const portal = new PortalPage(page)
-    const token = await portal.readSettingsToken()
-    expect(token.length).toBeGreaterThan(10)
-    expect(token).toContain('eyJ') // JWT prefix
-  })
-
-  test('save button shows confirmation', async ({ page }) => {
-    await new PortalPage(page).saveSettingsAndConfirm()
-  })
-
-  test('resolver info section visible', async ({ page }) => {
-    const portal = new PortalPage(page)
-    await expect(portal.testid('ohpp.settings.resolver-info')).toBeVisible()
-  })
+// Component tests own recovery copy and the absence of token controls.
+test('Account shows the current provider and signs out of the running app', async ({ page }) => {
+  const portal = new PortalPage(page)
+  await portal.login()
+  await portal.gotoNav('/settings')
+  await expect(portal.testid('ohpp.settings.resolver-info')).toContainText(new URL(page.url()).host)
+  await portal.testid('ohpp.settings.logout').click()
+  await expect(portal.testid('ohpp.login.email')).toBeVisible()
 })

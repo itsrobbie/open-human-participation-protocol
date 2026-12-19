@@ -76,18 +76,13 @@ class PendingNotifier extends StateNotifier<PendingState> {
       // Keep existing requests on failure (stale-while-revalidate)
       DevLog.instance.error('pending',
           'Failed to load pending requests (main page shows "something went wrong")',
-          detail: e.toString());
+          detail: e.runtimeType.toString());
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }
 
   void addFromSse(Map<String, dynamic> request) {
-    // Diagnostic: confirm the SSE payload uses the camelCase contract the UI
-    // reads. A null requestId here means the server emitted PascalCase and the
-    // card would render blank.
-    DevLog.instance.debug('pending',
-        'SSE new_request: requestId=${request['requestId']} '
-        'appId=${request['appId']} summary=${request['summary']}');
+    DevLog.instance.debug('pending', 'Received a new request');
     final current = List<Map<String, dynamic>>.from(state.requests);
     // Dedup by requestId
     if (!current.any((r) => r['requestId'] == request['requestId'])) {

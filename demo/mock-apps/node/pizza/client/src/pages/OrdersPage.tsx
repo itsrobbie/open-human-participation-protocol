@@ -1,3 +1,4 @@
+import { orderRefreshInterval } from '../lib/order-refresh.ts';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.ts';
@@ -9,6 +10,7 @@ export function OrdersPage() {
   const navigate = useNavigate();
   const { data: orders, isLoading } = useQuery({
     queryKey: ['orders'],
+    refetchInterval: query => orderRefreshInterval(query.state.data),
     queryFn: () => api.get<Order[]>('/api/orders'),
   });
 

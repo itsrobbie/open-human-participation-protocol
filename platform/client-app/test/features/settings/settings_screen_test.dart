@@ -4,13 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/settings/settings_screen.dart';
 
+import '../../support/phone_golden.dart';
+
 void main() {
-  Widget buildSettings({
-    ThemeData? theme,
-    void Function(String)? onNavigate,
-  }) {
+  Widget buildSettings({ThemeData? theme, void Function(String)? onNavigate}) {
     return ProviderScope(
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: theme ?? AppTheme.light(),
         home: SettingsScreen(onNavigate: onNavigate),
       ),
@@ -23,16 +23,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Appearance'), findsOneWidget);
-      expect(find.text('Security'), findsOneWidget);
-      expect(find.text('Notifications'), findsOneWidget);
+      expect(find.text('Security'), findsNothing);
+      expect(find.text('Notifications'), findsNothing);
+      expect(find.text('Developer'), findsNothing);
       expect(find.text('Rules'), findsOneWidget);
-      expect(find.text('Export data'), findsOneWidget);
-      expect(find.text('Delete account'), findsOneWidget);
+      expect(find.text('Export data'), findsNothing);
+      expect(find.text('Delete account'), findsNothing);
     });
 
     testWidgets('Settings_TapAppearance_Navigates', (tester) async {
       String? navigated;
-      await tester.pumpWidget(buildSettings(onNavigate: (route) => navigated = route));
+      await tester.pumpWidget(
+        buildSettings(onNavigate: (route) => navigated = route),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Appearance'));
@@ -40,23 +43,11 @@ void main() {
 
       expect(navigated, 'appearance');
     });
-
-    testWidgets('Settings_DeleteAccount_ShowsConfirmation', (tester) async {
-      await tester.pumpWidget(buildSettings());
-      await tester.pumpAndSettle();
-
-      // Scroll it into view first (the Developer section pushes it down the list).
-      await tester.ensureVisible(find.text('Delete account'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Delete account'));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('delete-account-dialog')), findsOneWidget);
-      expect(find.text('Delete your account?'), findsOneWidget);
-    });
   });
 
   group('Golden tests - settings', () {
+    phoneGoldens();
+
     testWidgets('settings_light', (tester) async {
       await tester.pumpWidget(buildSettings());
       await tester.pumpAndSettle();

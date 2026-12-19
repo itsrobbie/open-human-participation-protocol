@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using OHPP.Domain.Auth;
 using OHPP.Infrastructure.Keycloak;
@@ -35,14 +36,15 @@ public sealed class KeycloakIdentityBrokerTests
         return $"{B64Url("{\"alg\":\"none\"}")}.{B64Url($"{{\"sub\":\"{sub}\"}}")}.";
     }
 
-    private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> handler)
+    private static HttpClient Client(Func<HttpRequestMessage, string, HttpResponseMessage> handler)
         => new(new StubHandler(handler));
 
     [Fact]
     public async Task Register_creates_user_then_returns_tokens()
     {
+        var usernames = new HashSet<string>();
         var opts = Options();
-        var client = Client(req =>
+        var client = Client((req, body) =>
         {
             var path = req.RequestUri!.AbsolutePath;
             if (path.EndsWith("/token") && req.RequestUri.AbsolutePath.Contains("/master/"))
@@ -51,6 +53,15 @@ public sealed class KeycloakIdentityBrokerTests
             // header (Keycloak returns it there), then sets the password.
             if (path.EndsWith("/users") && req.Method == HttpMethod.Post)
             {
+                var user = JsonSerializer.Deserialize<JsonElement>(body);
+                var username = user.GetProperty("username").GetString()!;
+                Guid.TryParseExact(username, "N", out _).Should().BeTrue();
+                usernames.Add(username).Should().BeTrue();
+                user.GetProperty("email").GetString().Should().Be("alice+test@example.com");
+                user.GetProperty("firstName").GetString().Should().Be("OHPP");
+                user.GetProperty("lastName").GetString().Should().Be("User");
+                user.TryGetProperty("emailVerified", out _).Should().BeFalse();
+
                 var resp = new HttpResponseMessage(HttpStatusCode.Created);
                 resp.Headers.Location = new Uri(
                     "http://kc:8080/admin/realms/ohpp/users/user-123");
@@ -60,25 +71,28 @@ public sealed class KeycloakIdentityBrokerTests
             if (path.EndsWith("/reset-password") && req.Method == HttpMethod.Put)
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             if (path.EndsWith("/token"))
+            {
+                body.Split('&').Should().Contain("username=alice%2Btest%40example.com");
                 return Json(HttpStatusCode.OK,
                     $"{{\"access_token\":\"{JwtWithSub("user-123")}\",\"refresh_token\":\"r\",\"expires_in\":300}}");
+            }
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
         var broker = new KeycloakIdentityBroker(opts, client);
 
-        var result = await broker.RegisterAsync(
-            new RegisterRequest("alice", "alice@example.com", "pw12345"));
+        var request = new RegisterRequest("alice+test@example.com", "pw12345");
+        var result = await broker.RegisterAsync(request);
+        result.Value.Should().Be(new BrokeredAuth(JwtWithSub("user-123"), "r", 300, "user-123"));
 
-        result.IsSuccess.Should().BeTrue(result.Error?.Message);
-        result.Value!.UserId.Should().Be("user-123");
-        result.Value.AccessToken.Should().NotBeNullOrEmpty();
+        await broker.RegisterAsync(request);
+        usernames.Should().HaveCount(2);
     }
 
     [Fact]
     public async Task Register_maps_keycloak_conflict_to_Conflict()
     {
         var opts = Options();
-        var client = Client(req =>
+        var client = Client((req, _) =>
         {
             var path = req.RequestUri!.AbsolutePath;
             if (path.Contains("/master/") && path.EndsWith("/token"))
@@ -90,7 +104,7 @@ public sealed class KeycloakIdentityBrokerTests
         var broker = new KeycloakIdentityBroker(opts, client);
 
         var result = await broker.RegisterAsync(
-            new RegisterRequest("bob", "bob@example.com", "pw12345"));
+            new RegisterRequest("bob@example.com", "pw12345"));
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("CONFLICT");
@@ -100,27 +114,51 @@ public sealed class KeycloakIdentityBrokerTests
     public async Task Authenticate_maps_bad_credentials_to_Unauthorized()
     {
         var opts = Options();
-        var client = Client(_ => Json(HttpStatusCode.Unauthorized, "{\"error\":\"invalid_grant\"}"));
+        var client = Client((_, _) => Json(HttpStatusCode.Unauthorized, "{\"error\":\"invalid_grant\"}"));
         var broker = new KeycloakIdentityBroker(opts, client);
 
-        var result = await broker.AuthenticateAsync(new AuthenticateRequest("x", "wrong"));
+        var result = await broker.AuthenticateAsync(new AuthenticateRequest("x@example.com", "wrong"));
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("UNAUTHORIZED");
     }
 
-    [Fact]
-    public async Task Register_rejects_missing_fields_without_calling_the_provider()
+    [Theory]
+    [InlineData("alice", "password")]
+    [InlineData("@example.com", "password")]
+    [InlineData("alice@example..com", "password")]
+    [InlineData("alice@example.com\n", "password")]
+    [InlineData("a@@example.com", "password")]
+    [InlineData("Alice <alice@example.com>", "password")]
+    [InlineData("alice @example.com", "password")]
+    [InlineData("alice@example.com", "   ")]
+    [InlineData("", "")]
+    public async Task Invalid_credentials_are_rejected_without_contacting_Keycloak(string email, string password)
     {
-        var called = false;
-        var client = Client(req => { called = true; return new HttpResponseMessage(HttpStatusCode.OK); });
+        var client = Client((_, _) => throw new InvalidOperationException("Unexpected provider call"));
         var broker = new KeycloakIdentityBroker(Options(), client);
 
-        var result = await broker.RegisterAsync(new RegisterRequest("", "", ""));
+        var registration = await broker.RegisterAsync(new RegisterRequest(email, password));
+        var login = await broker.AuthenticateAsync(new AuthenticateRequest(email, password));
 
-        result.IsFailure.Should().BeTrue();
-        result.Error!.Code.Should().Be("VALIDATION_ERROR");
-        called.Should().BeFalse("validation should short-circuit before any provider call");
+        registration.Error!.Code.Should().Be("VALIDATION_ERROR");
+        login.Error!.Code.Should().Be("VALIDATION_ERROR");
+    }
+
+    [Theory]
+    [InlineData("opaque")]
+    [InlineData("e30.e30.")]
+    [InlineData("e30.eyJzdWIiOiIgIn0.")]
+    public async Task Login_and_refresh_fail_without_a_nonblank_subject(string token)
+    {
+        var client = Client((_, _) => Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { access_token = token })));
+        var broker = new KeycloakIdentityBroker(Options(), client);
+
+        var login = await broker.AuthenticateAsync(new AuthenticateRequest("a@example.com", "pw"));
+        var refresh = await broker.RefreshAsync("refresh");
+
+        login.Error!.Code.Should().Be("UNAUTHORIZED");
+        refresh.Error!.Code.Should().Be("UNAUTHORIZED");
     }
 
     private static HttpResponseMessage Json(HttpStatusCode code, string body)
@@ -128,9 +166,9 @@ public sealed class KeycloakIdentityBrokerTests
 
     private sealed class StubHandler : HttpMessageHandler
     {
-        private readonly Func<HttpRequestMessage, HttpResponseMessage> _handler;
-        public StubHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) => _handler = handler;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(_handler(request));
+        private readonly Func<HttpRequestMessage, string, HttpResponseMessage> _handler;
+        public StubHandler(Func<HttpRequestMessage, string, HttpResponseMessage> handler) => _handler = handler;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => _handler(request, await request.Content!.ReadAsStringAsync(cancellationToken));
     }
 }

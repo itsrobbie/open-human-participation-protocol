@@ -3,10 +3,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'package:ohpp_client/core/observability/dev_logger.dart';
+
+enum PhoneResume { setup, revoked, changed, ready }
 
 /// Manages device identity with the Resolver.
 ///
@@ -56,6 +57,73 @@ class DeviceRegistrationService {
     required this.resolverBaseUrl,
   }) : _storage = storage;
 
+  Future<String?> storedInstallId() => _storage.read(key: keyInstallId);
+
+  Future<PhoneResume> resume({
+    required String identityToken,
+    required String installId,
+    required String publicKeyPem,
+    required String algorithm,
+    required bool Function() current,
+    required Dio dio,
+  }) async {
+    final response = await dio.post<dynamic>(
+      '$resolverBaseUrl/api/devices/resume',
+      data: {
+        'deviceIdentifier': installId,
+        'publicKey': publicKeyPem,
+        'algorithm': algorithm,
+      },
+      options: Options(
+        headers: {'Authorization': 'Bearer $identityToken'},
+        receiveTimeout: const Duration(seconds: 10),
+        followRedirects: false,
+        validateStatus: (_) => true,
+      ),
+    );
+    if (!current()) throw const FormatException();
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      return PhoneResume.setup;
+    }
+    final data = response.data;
+    if (response.statusCode != 200 || data is! Map<String, dynamic>) {
+      throw const FormatException();
+    }
+    if (data['status'] != 'ready') {
+      if (data.containsKey('id') || data.containsKey('deviceToken')) {
+        throw const FormatException();
+      }
+      return switch (data['status']) {
+        'new' => PhoneResume.setup,
+        'revoked' => PhoneResume.revoked,
+        'changed' => PhoneResume.changed,
+        _ => throw const FormatException(),
+      };
+    }
+    final id = data['id'];
+    final token = data['deviceToken'];
+    if (id is! String ||
+        !RegExp(
+          r'^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$',
+        ).hasMatch(id) ||
+        id == '00000000-0000-0000-0000-000000000000' ||
+        token is! String ||
+        token.isEmpty ||
+        RegExp(r'\s').hasMatch(token)) {
+      throw const FormatException();
+    }
+    try {
+      await Future.wait([
+        _storage.write(key: keyDeviceId, value: id),
+        _storage.write(key: keyDeviceToken, value: token),
+      ]);
+    } catch (_) {
+      await clearRegistration();
+      rethrow;
+    }
+    return PhoneResume.ready;
+  }
+
   /// Get the stored device ID, or null if not yet registered.
   Future<String?> getDeviceId() => _storage.read(key: _keyDeviceId);
 
@@ -75,7 +143,7 @@ class DeviceRegistrationService {
     if (existingId != null) {
       final storedToken = await _storage.read(key: _keyDeviceToken);
       DevLog.instance.info('device',
-          'Already registered (deviceId=$existingId, deviceToken=${storedToken != null ? 'present' : 'MISSING'})');
+          'Already registered (deviceToken=${storedToken != null ? 'present' : 'MISSING'})');
       if (storedToken == null) {
         // Stale state: id without a token means device-scoped calls will 401.
         DevLog.instance.warning('device',
@@ -143,7 +211,7 @@ class DeviceRegistrationService {
       final installId = await _installId();
 
       DevLog.instance.info('device',
-          '→ POST $resolverBaseUrl/api/devices (name=$deviceName, install=$installId)');
+          '→ POST /api/devices');
       final response = await dio.post<Map<String, dynamic>>(
         '/api/devices',
         data: {
@@ -157,7 +225,7 @@ class DeviceRegistrationService {
       );
 
       DevLog.instance.info('device',
-          '← ${response.statusCode} POST $resolverBaseUrl/api/devices');
+          '← ${response.statusCode} POST /api/devices');
 
       if (response.statusCode == 201 && response.data != null) {
         final data = response.data!;
@@ -167,26 +235,20 @@ class DeviceRegistrationService {
         if (deviceId != null && deviceToken != null) {
           await _storage.write(key: _keyDeviceId, value: deviceId);
           await _storage.write(key: _keyDeviceToken, value: deviceToken);
-          debugPrint('[DeviceRegistration] Registered device: $deviceId');
-          DevLog.instance.info('device',
-              'Stored deviceId=$deviceId and device token (${deviceToken.length} chars)');
+          DevLog.instance.info('device', 'Stored device credentials');
           return deviceId;
         }
         DevLog.instance.error('device',
-            'Registration 201 but response missing id/deviceToken',
-            detail: 'keys=${data.keys.toList()}');
+            'Registration 201 but response missing id/deviceToken');
       } else {
         DevLog.instance.error('device',
             'Registration returned ${response.statusCode} (expected 201)');
       }
       return null;
     } on DioException catch (e) {
-      debugPrint('[DeviceRegistration] Failed: ${e.message}');
       DevLog.instance.error('device',
           'POST /api/devices threw ${e.type.name}',
-          detail: 'status=${e.response?.statusCode} '
-              'message=${e.message} '
-              'body=${e.response?.data}');
+          detail: 'status=${e.response?.statusCode}');
       return null;
     }
   }
@@ -216,7 +278,7 @@ class DeviceRegistrationService {
         receiveTimeout: const Duration(seconds: 10),
       ));
       DevLog.instance.info('device',
-          '→ POST $resolverBaseUrl/api/devices/me/keys (alg=$algorithm)');
+          '→ POST /api/devices/me/keys (alg=$algorithm)');
       final response = await dio.post<Map<String, dynamic>>(
         '/api/devices/me/keys',
         data: {'publicKey': publicKeyPem, 'algorithm': algorithm},
@@ -228,15 +290,17 @@ class DeviceRegistrationService {
     } on DioException catch (e) {
       DevLog.instance.error('device',
           'POST /api/devices/me/keys threw ${e.type.name}',
-          detail: 'status=${e.response?.statusCode} body=${e.response?.data}');
+          detail: 'status=${e.response?.statusCode}');
       return false;
     }
   }
 
   /// Clear stored device credentials (used on logout or device revocation).
   Future<void> clearRegistration() async {
-    await _storage.delete(key: _keyDeviceId);
-    await _storage.delete(key: _keyDeviceToken);
+    await Future.wait([
+      for (final key in [_keyDeviceId, _keyDeviceToken])
+        Future.sync(() => _storage.delete(key: key)),
+    ]);
   }
 
   /// Get a human-readable device name.

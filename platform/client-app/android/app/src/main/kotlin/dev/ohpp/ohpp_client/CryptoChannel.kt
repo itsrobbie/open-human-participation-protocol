@@ -24,6 +24,16 @@ class CryptoChannel(messenger: BinaryMessenger) : MethodChannel.MethodCallHandle
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "existingPublicKey" -> {
+                try {
+                    val store = KeyStore.getInstance("AndroidKeyStore")
+                    store.load(null)
+                    val cert = store.getCertificate(keyAlias)
+                    result.success(cert?.let { spkiPem(it.publicKey.encoded) })
+                } catch (_: Exception) {
+                    result.error("KEY_UNAVAILABLE", "Cannot read the device key", null)
+                }
+            }
             "generateKeyPair" -> generateKeyPair(result)
             "sign" -> {
                 val payload = call.argument<String>("payload")

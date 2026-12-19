@@ -5,6 +5,8 @@ import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/onboarding/onboarding_flow.dart';
 import 'package:ohpp_client/shared/providers/telemetry_provider.dart';
 
+import '../../support/phone_golden.dart';
+
 void main() {
   bool onboardingCompleted = false;
 
@@ -12,14 +14,41 @@ void main() {
     onboardingCompleted = false;
     return ProviderScope(
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
-        home: OnboardingFlow(onComplete: () => onboardingCompleted = true),
+        home: OnboardingFlow(
+          onCreate: () {},
+          onComplete: () => onboardingCompleted = true,
+        ),
       ),
     );
   }
 
   group('OnboardingFlow', () {
-    testWidgets('Onboarding_CompletesAllScreens_NavigatesToLogin', (tester) async {
+    testWidgets(
+      'Welcome shows the signal and keeps account choices reachable at large text',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(buildOnboarding());
+        expect(
+          find.byKey(const Key('onboarding-create')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('onboarding-login')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('human-signal')), findsOneWidget);
+      },
+    );
+
+    testWidgets('Onboarding_CompletesAllScreens_NavigatesToLogin', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildOnboarding());
 
       // Page 1 (Welcome)
@@ -45,36 +74,6 @@ void main() {
       expect(onboardingCompleted, isTrue);
     });
 
-    testWidgets('Onboarding_TelemetryToggle_DefaultEnabled', (tester) async {
-      await tester.pumpWidget(buildOnboarding());
-
-      // Navigate to last page
-      for (var i = 0; i < 3; i++) {
-        await tester.tap(find.byKey(const Key('onboarding-next')));
-        await tester.pumpAndSettle();
-      }
-
-      final toggle = tester.widget<SwitchListTile>(find.byKey(const Key('onboarding-telemetry-toggle')));
-      expect(toggle.value, isTrue);
-    });
-
-    testWidgets('Onboarding_TelemetryToggle_CanDisable', (tester) async {
-      await tester.pumpWidget(buildOnboarding());
-
-      // Navigate to last page
-      for (var i = 0; i < 3; i++) {
-        await tester.tap(find.byKey(const Key('onboarding-next')));
-        await tester.pumpAndSettle();
-      }
-
-      // Toggle off
-      await tester.tap(find.byKey(const Key('onboarding-telemetry-toggle')));
-      await tester.pumpAndSettle();
-
-      final toggle = tester.widget<SwitchListTile>(find.byKey(const Key('onboarding-telemetry-toggle')));
-      expect(toggle.value, isFalse);
-    });
-
     testWidgets('Onboarding_BackButton_NavigatesBack', (tester) async {
       await tester.pumpWidget(buildOnboarding());
 
@@ -89,7 +88,7 @@ void main() {
       expect(find.byKey(const Key('onboarding-welcome')), findsOneWidget);
     });
 
-    testWidgets('Onboarding_TelemetryOptIn_SetsProvider', (tester) async {
+    testWidgets('Onboarding_DoesNotAssumeConsent', (tester) async {
       await tester.pumpWidget(buildOnboarding());
 
       // Navigate to end and complete
@@ -100,19 +99,24 @@ void main() {
       await tester.tap(find.byKey(const Key('onboarding-login')));
       await tester.pumpAndSettle();
 
-      // Verify telemetry was opted in
+      // Completing guidance must not imply consent.
       final container = ProviderScope.containerOf(
         tester.element(find.byType(OnboardingFlow)),
       );
-      expect(container.read(telemetryConsentProvider), isTrue);
+      expect(container.read(telemetryConsentProvider), isFalse);
     });
   });
 
   group('Golden tests - onboarding', () {
+    phoneGoldens();
+
     testWidgets('onboarding_welcome_light', (tester) async {
       await tester.pumpWidget(buildOnboarding());
 
-      await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/onboarding_welcome_light.png'));
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/onboarding_welcome_light.png'),
+      );
     });
 
     testWidgets('onboarding_how_it_works_light', (tester) async {
@@ -120,7 +124,10 @@ void main() {
       await tester.tap(find.byKey(const Key('onboarding-next')));
       await tester.pumpAndSettle();
 
-      await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/onboarding_how_it_works_light.png'));
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/onboarding_how_it_works_light.png'),
+      );
     });
 
     testWidgets('onboarding_security_light', (tester) async {
@@ -130,7 +137,10 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/onboarding_security_light.png'));
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/onboarding_security_light.png'),
+      );
     });
 
     testWidgets('onboarding_get_started_light', (tester) async {
@@ -140,7 +150,10 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/onboarding_get_started_light.png'));
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/onboarding_get_started_light.png'),
+      );
     });
   });
 }

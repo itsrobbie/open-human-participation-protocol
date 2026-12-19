@@ -13,13 +13,12 @@ import 'support/ohpp_lifecycle_driver.dart';
 /// driven through the app against the resolver. A freshly-signed-up user obtains
 /// a REAL `ohpp://register?challenge=` URI from the resolver's dev-only
 /// connect-challenge endpoint (no demo app, no Keycloak page), then connects
-/// through the app's OWN QR scanner — the production scan path via the P7 camera
-/// seam — and the resolver records the connection.
+/// through the simulated scan and explicit review. No camera is used.
 ///
 ///   1. sign up in-app
 ///   2. GET /api/protocol-lab/connect-challenge -> real ohpp://register URI
 ///   3. Apps tab -> connect (QR) -> scanner -> inject the URI via the keyed
-///      'scanner-simulate-detect' seam -> the app calls connectViaChallenge
+///      'scanner-simulate-detect' seam -> confirm the connection
 ///   4. the connected app shows in the Apps list (and the resolver reports it)
 ///
 /// Run on a wired device:
@@ -34,21 +33,16 @@ void main() {
       (tester) async {
     final driver = OhppLifecycleDriver(tester);
 
-    final seedIdentity = await getAccessToken();
-    expect(seedIdentity, isNotNull);
-    final seedDevice = await setupDevice(seedIdentity!);
-    expect(seedDevice, isNotNull);
-
-    final harness = E2EHarness.create(deviceToken: seedDevice!.deviceToken);
-    await tester.pumpWidget(harness.buildAppForAuth(deviceToken: seedDevice.deviceToken));
+    final harness = E2EHarness.create();
+    await tester.pumpWidget(harness.buildAppForAuth());
     await tester.pumpAndSettle();
 
     // --- Arrange: a brand-new user signs up in-app. ---
     final unique = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e_qr_$unique';
+    final email = 'e2e_qr_$unique@example.test';
     final password = 'Pw-$unique!';
-    await driver.registerViaApp(username, '$username@example.com', password);
-    final identity = await getAccessTokenFor(username, password);
+    await driver.registerViaApp(email, password);
+    final identity = await getAccessTokenFor(email, password);
     expect(identity, isNotNull);
 
     // --- Act 1: obtain a REAL scannable challenge URI from the resolver. ---
@@ -63,7 +57,7 @@ void main() {
     );
     container.read(qrTestScanValueProvider.notifier).state = challengeUri;
 
-    // --- Act 2: connect through the app's OWN QR scanner UI. ---
+    // --- Act 2: review and confirm the simulated scan. ---
     await driver.connectAppByQrScan();
 
     // --- Assert: the connected app shows in the Apps list. ---

@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
+import { PortalPage } from '../pages/portal'
 import {
   fetchPortalBundle,
   captureTelemetryTraffic,
   waitForTempoTrace,
   servicesInTrace,
-  loginToPortal,
 } from '../utils/telemetry'
 
 /**
@@ -41,10 +41,10 @@ test.describe('Portal — browser telemetry (U7.1)', () => {
       consoleErrors,
     } = captureTelemetryTraffic(page)
 
-    // Drive the Portal: login (Keycloak) then dashboard (/api fetches to the
+    // Drive the Portal: email sign-in then dashboard (/api fetches to the
     // Resolver). Reload once to guarantee authenticated /api calls fire while
     // instrumentation is active.
-    await loginToPortal(page)
+    await new PortalPage(page).login()
     await page.reload({ waitUntil: 'networkidle' })
 
     // Allow the BatchSpanProcessor to flush to the Collector. Then navigate away
