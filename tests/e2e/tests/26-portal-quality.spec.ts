@@ -41,7 +41,17 @@ test.describe.serial('Portal quality evidence', () => {
         response.request().postData()?.includes('grant_type=refresh_token') === true,
     )
     await page.evaluate(() => {
-      const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 30 }))
+      // Keep the signed-in subject in the browser while simulating imminent expiry.
+      const encoded = localStorage.getItem('ohpp_device_token')?.split('.')[1]
+      if (!encoded) throw new Error('Missing Portal access token payload')
+      let sub: unknown
+      try {
+        sub = JSON.parse(atob(encoded.replaceAll('-', '+').replaceAll('_', '/'))).sub
+      } catch {
+        throw new Error('Invalid Portal access token payload')
+      }
+      if (typeof sub !== 'string' || !sub) throw new Error('Missing Portal account subject')
+      const payload = btoa(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 30 }))
         .replaceAll('+', '-')
         .replaceAll('/', '_')
         .replaceAll('=', '')

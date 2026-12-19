@@ -67,7 +67,7 @@ test.describe.serial('CLI attester simulator', () => {
     const portal = new PortalPage(page)
     await portal.login()
 
-    await page.click('nav >> text=Devices')
+    await portal.gotoNav('/devices')
     await expect(page.getByText('CLI Simulator')).toBeVisible({ timeout: 10_000 })
 
     // --- Make a transfer in the Bank to create a pending request ---
@@ -82,10 +82,9 @@ test.describe.serial('CLI attester simulator', () => {
     await bank.click('#confirm-transfer')
     await expect(bank.locator('#transfer-result')).toContainText('Waiting for approval', { timeout: 10_000 })
 
-    // --- Verify Portal says web approvals is disabled (because CLI device has a key) ---
-    await page.click('nav >> text=Pending')
-    // The CLI has a registered key, so web approvals should be blocked
-    // (the Portal pending page either shows nothing or says web approvals disabled)
+    // The CLI's registered key disables web approvals.
+    await portal.gotoNav('/pending')
+    await expect(portal.testid('ohpp.pending.disabled-notice')).toBeVisible({ timeout: 10_000 })
 
     // --- The CLI should receive the request via SSE ---
     // The CLI is listening via SSE. The Bank just created a request.
