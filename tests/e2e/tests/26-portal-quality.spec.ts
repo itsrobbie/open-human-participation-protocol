@@ -64,10 +64,11 @@ test.describe.serial('Portal quality evidence', () => {
 
   test('Portal_DeviceRegistration_DoubleActivationCreatesOneDevice', async ({ page }) => {
     const portal = new PortalPage(page)
-    await portal.login()
+    // Use an empty account without revoking devices owned by other cases.
+    await portal.registerNewUser()
     await portal.gotoDevices()
-    await portal.revokeAllDevices()
-    // Double-click Enable: still exactly one active device (idempotent).
+    expect(await portal.activeDeviceCount()).toBe(0)
+    // Double-click Add browser record and verify exactly one persisted device.
     await portal.testid('ohpp.devices.enable-web-approvals').dblclick()
     await expect(portal.testid('ohpp.devices.registered-toast')).toBeVisible({ timeout: 10_000 })
     await portal.gotoDevices()
@@ -78,7 +79,8 @@ test.describe.serial('Portal quality evidence', () => {
     test.setTimeout(300_000)
     const portal = new PortalPage(page)
     const lab = new ProtocolLabPage(page)
-    await portal.login()
+    // Own the receipt set and request budget for all 21 round trips.
+    await portal.registerNewUser()
     await lab.openAndRegister()
 
     // Create enough resolved records to paginate (>20 per page).
@@ -96,11 +98,14 @@ test.describe.serial('Portal quality evidence', () => {
     }
 
     await portal.gotoNav('/history')
-    const firstPage = await page.locator('main').textContent()
+    await expect(portal.testid('ohpp.history.page-indicator')).toContainText('Page 1 of')
+    const firstPage = await portal.historyRecordIds()
     await portal.clickTestId('ohpp.history.next-page')
     await expect(portal.testid('ohpp.history.page-indicator')).toContainText('Page 2 of')
-    expect(await page.locator('main').textContent()).not.toBe(firstPage)
+    const secondPage = await portal.historyRecordIds()
+    expect(secondPage.filter(id => firstPage.includes(id))).toEqual([])
     await portal.clickTestId('ohpp.history.prev-page')
     await expect(portal.testid('ohpp.history.page-indicator')).toContainText('Page 1 of')
+    expect(await portal.historyRecordIds()).toEqual(firstPage)
   })
 })

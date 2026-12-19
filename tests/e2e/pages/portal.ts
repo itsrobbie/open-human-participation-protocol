@@ -70,27 +70,9 @@ export class PortalPage extends BasePage {
       enable.waitFor({ state: 'visible', timeout: 15_000 }),
     ])
 
-    // Revoke EVERY active device so no keyed leftover blocks web approvals.
-    // Revoke buttons are keyed ohpp.devices.revoke.<id>; each opens a confirm
-    // dialog (ohpp.confirm.confirm). A revoked device's button becomes DISABLED
-    // and STAYS attached (the card moves to the "Revoked" section but keeps its
-    // testid) — this is especially true for CLI/keyed devices left by spec 28 —
-    // so waiting for the button to DETACH times out. Instead target only ENABLED
-    // revoke buttons and, after confirming, wait for the clicked button to go
-    // disabled (revocation accepted). Loop until no enabled revoke remains.
-    for (;;) {
-      const revoke = this.page
-        .locator('[data-testid^="ohpp.devices.revoke."]:not([disabled])')
-        .first()
-      if (!(await revoke.isVisible().catch(() => false))) break
-      await revoke.click()
-      await this.clickTestId('ohpp.confirm.confirm')
-      await expect(revoke).toBeDisabled({ timeout: 15_000 }).catch(() => {})
-    }
+    await this.revokeAllDevices()
 
-    // Now at zero ACTIVE devices -> the enable button renders. Register a fresh
-    // keyless browser device.
-    await enable.waitFor({ state: 'visible', timeout: 15_000 })
+    // Register a fresh keyless browser device.
     await enable.click()
     await anyCard.first().waitFor({ state: 'visible', timeout: 15_000 })
 
@@ -237,6 +219,12 @@ export class PortalPage extends BasePage {
 
   // --- Phase 4.1 batch-2c (05/07/19 device flows) ---
 
+  async historyRecordIds(): Promise<string[]> {
+    const cards = this.page.locator('[data-testid^="ohpp.history.card."]')
+    await expect(cards.first()).toBeVisible()
+    return cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid')!))
+  }
+
   /** Open the Devices page (keyed heading present). */
   async gotoDevices(): Promise<void> {
     await this.goto('/devices')
@@ -254,13 +242,14 @@ export class PortalPage extends BasePage {
 
   /** Revoke every active device (confirm each), leaving zero active. */
   async revokeAllDevices(): Promise<void> {
-    for (;;) {
-      const revoke = this.activeRevokeButtons().first()
-      if (!(await revoke.isVisible().catch(() => false))) break
-      await revoke.click()
+    // Devices removes revoked cards and disables all revoke buttons during refresh.
+    const cards = this.page.locator('[data-testid^="ohpp.devices.card."]')
+    for (let remaining = await cards.count(); remaining > 0; remaining--) {
+      await this.activeRevokeButtons().first().click()
       await this.clickTestId('ohpp.confirm.confirm')
-      await expect(revoke).toBeDisabled({ timeout: 15_000 }).catch(() => {})
+      await expect(cards).toHaveCount(remaining - 1, { timeout: 15_000 })
     }
+    await expect(this.testid('ohpp.devices.enable-web-approvals')).toBeEnabled()
   }
 
   /** Click Enable web approvals (must be at zero active devices) and confirm the toast. */
