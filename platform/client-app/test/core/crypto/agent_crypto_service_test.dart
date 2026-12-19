@@ -13,6 +13,15 @@ import '../../support/in_memory_secure_storage.dart' show inMemorySecureStorage;
 /// relies on. If they pass, an attestation signed by [AgentCryptoService] and a
 /// key registered from its [DevicePublicKey] will verify server-side.
 void main() {
+  test('Resume loads a previously enrolled software key only', () async {
+    final storage = inMemorySecureStorage();
+    final signer = AgentCryptoService(storage: storage);
+    expect(await signer.existingPublicKey(), isNull);
+    final enrolled = await signer.ensurePublicKey();
+    final returning = AgentCryptoService(storage: storage);
+    expect((await returning.existingPublicKey())?.publicKeyPem, enrolled.publicKeyPem);
+  });
+
   const canonicalPayload = '{"selectedOption":"approve"}';
 
   test('signature verifies against its own exported public key (P-256/SHA-256)',

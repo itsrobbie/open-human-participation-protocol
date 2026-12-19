@@ -1,3 +1,4 @@
+import { renderSVG } from 'uqr'
 import createClient from 'openapi-fetch'
 import type { components, paths } from './schema'
 
@@ -54,6 +55,7 @@ function showAuthenticatedApp() {
 }
 
 function signOut(message = '') {
+  clearChallenge()
   accessToken = null
   localStorage.removeItem('ohpp-bank-access-token')
   loginCard.hidden = false
@@ -144,6 +146,7 @@ async function loadAccount() {
 
   ohppStatusEl.replaceChildren()
   if (account.ohppRegistration) {
+    clearChallenge()
     const badge = document.createElement('span')
     badge.className = 'ohpp-badge'
     badge.dataset.testid = 'ohpp.bank.connected-badge'
@@ -285,7 +288,7 @@ async function loadWorkspace() {
 
 activeAccountEl.addEventListener('change', async () => {
   activeAccountId = activeAccountEl.value
-  challengeDisplay.style.display = 'none'
+  clearChallenge()
   ohppResultEl.style.display = 'none'
   transferReviewEl.hidden = true
   pendingTransfer = null
@@ -437,17 +440,35 @@ const challengeUriEl = document.getElementById('challenge-uri') as HTMLTextAreaE
 const copyBtn = document.getElementById('copy-challenge')!
 const disconnectBtn = document.getElementById('disconnect-btn')!
 
+const challengeQr = document.getElementById('challenge-qr') as HTMLImageElement
+let challengeVersion = 0
+let expiryTimer: number | undefined
+
+function clearChallenge() {
+  challengeVersion++
+  window.clearTimeout(expiryTimer)
+  challengeQr.removeAttribute('src')
+  challengeUriEl.value = ''
+  challengeDisplay.style.display = 'none'
+}
+
 generateBtn.addEventListener('click', async () => {
+  clearChallenge()
+  const version = challengeVersion
   const accountId = activeAccountId
   const { data } = await client.POST('/api/ohpp/generate-challenge', {
     body: { accountId },
   })
-  if (!data || activeAccountId !== accountId) return
+  if (!data || activeAccountId !== accountId || version !== challengeVersion) return
+  const remaining = Date.parse(data.expiresAt) - Date.now()
+  if (!(remaining > 0)) return
   challengeUriEl.value = data.challengeUri
+  challengeQr.src = 'data:image/svg+xml,' + encodeURIComponent(renderSVG(challengeUriEl.value, { border: 4, ecc: 'M' }))
+  expiryTimer = window.setTimeout(clearChallenge, remaining)
   challengeDisplay.style.display = 'block'
 
   // Start polling for connection (callback will arrive once user approves in Portal)
-  pollForConnection(accountId)
+  pollForConnection(accountId, version)
 })
 
 copyBtn.addEventListener('click', () => {
@@ -467,23 +488,24 @@ disconnectBtn.addEventListener('click', async () => {
       : 'Could not disconnect. Try again.'
     return
   }
+  clearChallenge()
   ohppResultEl.style.display = 'none'
   await loadAccount()
 })
 
-async function pollForConnection(accountId: string) {
+async function pollForConnection(accountId: string, version: number) {
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setTimeout(r, 3000))
-    if (activeAccountId !== accountId) return
+    if (activeAccountId !== accountId || version !== challengeVersion) return
     const { data } = await client.GET('/api/accounts/{id}', {
       params: { path: { id: activeAccountId } },
     })
-    if (activeAccountId !== accountId) return
+    if (activeAccountId !== accountId || version !== challengeVersion) return
     if (data?.ohppRegistration) {
       ohppResultEl.style.display = 'block'
       ohppResultEl.className = 'status success'
       ohppResultEl.textContent = '✓ OHPP connected via registration ceremony!'
-      challengeDisplay.style.display = 'none'
+      clearChallenge()
       loadAccount()
       return
     }

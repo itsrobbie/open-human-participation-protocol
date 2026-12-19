@@ -38,8 +38,8 @@ dependencies:
   # firebase_analytics: ^11.4.4
   # firebase_crashlytics: ^4.3.4
 
-  # QR scanning (disabled for simulator builds - no camera available)
-  # mobile_scanner: ^6.0.5
+  # On-device registration QR scanning
+  mobile_scanner: ^7.5.1
 
   # Markdown rendering
   flutter_markdown: ^0.7.6

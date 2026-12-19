@@ -68,7 +68,7 @@ public sealed class ProviderParticipationService(
         var candidates = await rules.GetByUserIdAsync(pending.UserId, cancellationToken);
         var rule = FindWinningRule(candidates, pending, request);
         if (rule is null || rule.AppId != pending.AppId || rule.AuthLevel != "none" || !rule.AutoRespondEnabled
-            || !AllowsAnswer(request, rule.AutoRespondOption) || !string.IsNullOrEmpty(rule.AutoRespondValue)
+            || !HasConsentedOption(request, rule) || !string.IsNullOrEmpty(rule.AutoRespondValue)
             || string.IsNullOrWhiteSpace(rule.Name))
             return false;
 
@@ -190,6 +190,19 @@ public sealed class ProviderParticipationService(
         }
     }
 
+    // Check the winning rule after scope and priority resolution. A renamed
+    // choice must leave the question pending, never fall through to another rule.
+    private static bool HasConsentedOption(ParticipationRequest request, ParticipationRule rule)
+    {
+        var labels = rule.Conditions.Where(c => c.Field == ParticipationRule.ConsentedLabelField).ToArray();
+        if (labels is not [{ Operator: "equals" } label] || string.IsNullOrWhiteSpace(label.Value)
+            || string.IsNullOrWhiteSpace(rule.AutoRespondOption))
+            return false;
+
+        var offered = request.Options!.Where(o => o?.Key == rule.AutoRespondOption).Take(2).ToArray();
+        return offered is [{ FreeText: false } option] && option.Label == label.Value;
+    }
+
     private static bool AllowsAnswer(ParticipationRequest? request, string? answer) =>
         !string.IsNullOrWhiteSpace(answer)
         && request?.Options?.Any(option => option is not null && !option.FreeText && option.Key == answer) == true;
@@ -206,7 +219,9 @@ public sealed class ProviderParticipationService(
             ParticipationRule? winner = null;
             foreach (var rule in priority)
             {
-                var matches = rule.Conditions.Select(condition => Matches(condition, pending, request)).ToArray();
+                var matches = rule.Conditions
+                    .Where(condition => condition.Field != ParticipationRule.ConsentedLabelField)
+                    .Select(condition => Matches(condition, pending, request)).ToArray();
                 // An unsupported condition or an ambiguous priority leaves the request for human review.
                 if (matches.Contains(null))
                     return null;

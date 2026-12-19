@@ -56,12 +56,12 @@ async function waitFor(read, timeout, message) {
   throw new SmokeFailure(message)
 }
 
-async function signIn(origin, username, label) {
+async function signIn(origin, email, password, label) {
   // Reference can return 401 while its identity broker starts.
   return waitFor(async () => {
     try {
       const result = await call(origin + '/api/auth/login', {
-        step: label + ' sign-in', method: 'POST', body: { username, password: username },
+        step: label + ' sign-in', method: 'POST', body: { email, password },
       })
       check(typeof result?.accessToken === 'string' && result.accessToken, label + ' session missing')
       return result.accessToken
@@ -218,7 +218,7 @@ async function main() {
     server.listen(8443)
     await once(server, 'listening')
     const [ownerToken, remoteToken] = await Promise.all([
-      signIn(home, 'guest', 'Alternate owner'), signIn(remote, 'demo', 'Reference delegate'),
+      signIn(home, 'guest@example.test', 'guest', 'Alternate owner'), signIn(remote, 'demo@ohpp.dev', 'demo', 'Reference delegate'),
     ])
     challenge = new ChallengeGenerator({ appId }).createChallenge()
     await call(home + registrationPath, {

@@ -1,90 +1,322 @@
-import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ensureFreshToken } from '../auth/token'
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, client } from '../api/client'
 import { useToast } from '../components/Toast'
 import { ErrorState } from '../components/ErrorState'
 import { PendingSkeleton } from '../components/Skeleton'
 import { SaveChoiceForm, SavedChoices } from '../components/SavedChoices'
-import { formatRelativeTime, formatDateTime } from '../utils/time'
-import { EmptyState } from '../components/EmptyState'
-import { client } from '../api/client'
+import { QuestionAnswer, type Answer, type PendingRequest } from '../components/QuestionAnswer'
+import { link, muted, plainText, primary, Reference, secondary, surface, timestamp } from '../components/QuestionDetails'
 
-// --- Types matching the enriched API response ---
+const pendingKey = ['web-approvals-pending']
+const poll = 3000
 
-interface WebApprovalsStatus {
-  enabled: boolean
-  reason: string | null
-}
-
-interface RequestOption {
-  key: string
-  label: string
-  freeText?: boolean
-}
-
-interface PendingRequest {
-  id: string
-  appId: string
-  category?: string | null
-  requiresDevice?: boolean
-  actionSummary: string
-  description: string | null
-  rationale: string | null
-  type: string
-  options: RequestOption[] | null
-  placeholder: string | null
-  masked: boolean
-  keyboard: string | null
-  expiresAt: string | null
-  createdAt: string
-  /** Set on the owner's copy once the request has been assigned to a delegate. */
-  delegatedTo?: string | null
-  /** True on the delegate's copy when the owner assigned this request to the signed-in user. */
-  delegatedToMe?: boolean | null
-}
-
-interface ResolvePayload {
-  requestId: string
-  selectedOption?: string
-  selectedOptions?: string[]
-  value?: string
-}
-
-// --- API calls ---
-
-async function getWebApprovalsStatus(): Promise<WebApprovalsStatus> {
-  const token = await ensureFreshToken()
-  const res = await fetch('/api/web-approvals/status', {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!res.ok) throw new Error('Failed to fetch status')
-  return res.json()
-}
-
-async function getPendingRequests(): Promise<PendingRequest[]> {
-  const token = await ensureFreshToken()
-  const res = await fetch('/api/web-approvals/pending', {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!res.ok) throw new Error('Failed to fetch pending')
-  return res.json()
-}
-
-async function resolveRequest(payload: ResolvePayload): Promise<void> {
-  const token = await ensureFreshToken()
-  const { requestId, ...body } = payload
-  const res = await fetch(`/api/web-approvals/${requestId}/resolve`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
-  })
-  if (!res.ok) {
-    const errorBody = await res.text()
-    throw new Error(errorBody || 'Failed to resolve')
+async function getInbox(signal: AbortSignal, checkPolicy: boolean): Promise<PendingRequest[] | null> {
+  if (checkPolicy) {
+    const { data, response } = await client.GET('/api/web-approvals/status', { signal })
+    if (!response.ok || !data) throw new Error('Status unavailable')
+    if ((data as { enabled: boolean }).enabled !== true) return null
   }
+  const { data, response } = await client.GET('/api/web-approvals/pending', { signal })
+  if (response.status === 403 || response.status === 401) return null
+  if (!response.ok || !Array.isArray(data)) throw new Error('Questions unavailable')
+  return (data as PendingRequest[]).map(request => request.requiresDevice ? {
+    ...request, actionSummary: '', description: null, rationale: null,
+    options: null, category: null, placeholder: null, delegatedTo: null,
+  } : request)
+}
+
+export function Pending() {
+  return (
+    <div className="mx-auto max-w-3xl text-[#101D3B] [overflow-wrap:anywhere] dark:text-slate-50">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-3xl font-bold tracking-tight" data-testid="ohpp.pending.heading">Questions</h1>
+        <a href="#saved-choices" className={`py-2 text-sm ${link}`}>Saved choices</a>
+      </div>
+      <BrowserPending />
+      <SavedChoices />
+    </div>
+  )
+}
+
+type Outcome = 'sending' | 'assigning' | 'assigned' | 'sent' | 'rejected' | 'assignmentFailed' | 'uncertain' | 'conflict' | 'expired'
+type Action = { answer: Answer } | { delegateUserId: string }
+
+function BrowserPending() {
+  const cache = useQueryClient()
+  const [outcomes, setOutcomes] = useState(new Map<string, Outcome>())
+  const busy = useRef(false)
+  const sending = [...outcomes.values()].some(state => state === 'sending' || state === 'assigning')
+  const inbox = useQuery({
+    queryKey: pendingKey,
+    // The pending endpoint checks eligibility on every poll. Recheck status
+    // before loading the first list and after any access denial.
+    queryFn: ({ signal }) => getInbox(signal, !cache.getQueryData(pendingKey)),
+    refetchInterval: poll,
+    enabled: !sending,
+    networkMode: 'always',
+    staleTime: 0, gcTime: 0, retry: false,
+  })
+
+  function update(id: string, outcome?: Outcome) {
+    setOutcomes(previous => {
+      const next = new Map(previous)
+      if (outcome) next.set(id, outcome)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  // Keep answers out of the mutation cache. Never replay a write on reconnect.
+  async function submit(request: PendingRequest, action: Action) {
+    if (busy.current || inbox.isError || !cache.getQueryData<PendingRequest[]>(pendingKey)?.includes(request)) return
+    const id = request.id
+    if (request.expiresAt && !(Date.parse(request.expiresAt) > Date.now())) {
+      update(id, 'expired')
+      return
+    }
+    const assign = 'delegateUserId' in action
+    busy.current = true
+    update(id, assign ? 'assigning' : 'sending')
+    await cache.cancelQueries({ queryKey: pendingKey })
+    const params = { path: { requestId: id } }
+    try {
+      const { response } = assign
+        ? await client.POST('/api/web-approvals/{requestId}/delegate', { params, body: action })
+        : await client.POST('/api/web-approvals/{requestId}/resolve', { params, body: action.answer })
+      if (response.ok) {
+        update(id, assign ? 'assigned' : 'sent')
+        void cache.invalidateQueries({ queryKey: ['history'] })
+        void cache.invalidateQueries({ queryKey: ['user-summary'] })
+      } else if (response.status === 403 || response.status === 401) {
+        cache.setQueryData(pendingKey, null)
+        update(id)
+      } else if (response.status === 400 || response.status === 422) {
+        update(id, assign ? 'assignmentFailed' : 'rejected')
+      } else if (response.status === 410) {
+        update(id, 'expired')
+      } else {
+        update(id, [404, 409].includes(response.status) ? 'conflict' : 'uncertain')
+      }
+    } catch {
+      update(id, 'uncertain')
+    } finally {
+      busy.current = false
+    }
+  }
+
+  if (inbox.isPending) return <PendingSkeleton />
+  if (inbox.data === null) return <PhoneNotice retry={() => void inbox.refetch()} failed={inbox.isError} />
+
+  const requests = inbox.data ?? []
+  const visible = requests.filter(request => !['sent', 'conflict', 'expired'].includes(outcomes.get(request.id) ?? ''))
+  const stale = inbox.isError || inbox.isPaused
+  return (
+    <>
+      {stale && (
+        <div role="alert" className="my-4">
+          <ErrorState
+            message={`Couldn’t refresh questions. Check your connection.${inbox.dataUpdatedAt ? ' Last updated ' + timestamp(inbox.dataUpdatedAt) : ''}`}
+            onRetry={() => void inbox.refetch()}
+          />
+        </div>
+      )}
+      {[...outcomes].map(([id, state]) => {
+        const current = requests.find(item => item.id === id)
+        const unresolved = state === 'uncertain' && !current
+        if (state === 'conflict' || unresolved || state === 'expired' || state === 'sent') {
+          return <Result key={id} id={id} state={state} />
+        }
+        return null
+      })}
+      {!stale && visible.length === 0 && !sending && (
+        <div className={`my-5 ${surface}`} data-testid="ohpp.pending.empty">
+          <h2 className="text-lg font-semibold">No questions waiting</h2>
+          <p className={muted}>Questions from services you connect will appear here automatically.</p>
+          <a className={`mt-3 inline-block py-2 ${link}`} href="/register-app">Connect a service</a>
+        </div>
+      )}
+      {visible.length > 0 && (
+        <div className="space-y-5">
+          <p className={muted}><span className="mr-2 inline-block size-2 rounded-full bg-[#FF5B30]" />
+            {visible.length} waiting · Check the service and details before you reply. Choosing an option doesn’t send it.
+          </p>
+          {visible.map(request => (
+            <RequestCard
+              key={JSON.stringify(request)} request={request} state={outcomes.get(request.id)}
+              locked={sending || stale}
+              onDecision={action => void submit(request, action)}
+              check={async () => {
+                const result = await inbox.refetch()
+                if (result.isSuccess && result.data?.some(item => item.id === request.id)) update(request.id)
+              }}
+            />
+          ))}
+        </div>
+      )}
+      {inbox.data && <OwnResolverId />}
+    </>
+  )
+}
+
+function PhoneNotice({ retry, failed }: { retry: () => void; failed: boolean }) {
+  const summary = useQuery({
+    queryKey: ['user-summary'], queryFn: api.getUserSummary, retry: false, refetchInterval: 15000,
+  })
+  return (
+    <div className={`mt-5 space-y-3 ${surface}`} data-testid="ohpp.pending.disabled-notice">
+      <h2 className="text-xl font-semibold">Open OHPP on your enrolled iPhone</h2>
+      {typeof summary.data?.pendingCount === 'number' && <p>{summary.data.pendingCount} waiting</p>}
+      <p className={muted}>You can’t answer or assign questions here while a device with a key is connected. If you’ve lost access, ask the service for a new question after setting up a replacement.</p>
+      {failed && <p role="alert">Couldn’t refresh access.</p>}
+      <button type="button" className={secondary} onClick={retry}>Check again</button>
+    </div>
+  )
+}
+
+function Result({ id, state }: { id: string; state: Outcome }) {
+  const check = state === 'conflict' || state === 'uncertain'
+  const status = useQuery({
+    queryKey: ['question-outcome', id],
+    queryFn: async () => {
+      const entry = await api.getHistoryDetail(id)
+      return entry?.requestId === id && ['Resolved', 'Expired', 'Cancelled'].includes(entry.status)
+        ? entry.status : null
+    },
+    enabled: check, retry: false, gcTime: 0,
+    refetchInterval: query => query.state.data || query.state.dataUpdateCount + query.state.errorUpdateCount >= 4 ? false : poll,
+  })
+  const message = state === 'sent' ? 'Answer recorded by your provider. Check with the service for the outcome.'
+    : state === 'expired' || status.data === 'Expired' ? 'Time ran out. Ask the service for a new question.'
+    : status.data === 'Resolved' ? 'Already answered. Check the recorded answer in History.'
+    : status.data === 'Cancelled' ? 'The question was cancelled.'
+    : status.isFetching ? 'Checking the record…'
+    : 'We couldn’t confirm the result. Check History or contact the service before trying again.'
+  return (
+    <div className={`my-4 space-y-2 ${surface}`} role="status">
+      <p className="font-semibold">{message}</p>
+      <Reference id={id} />
+      <a className={`inline-block py-2 ${link}`} href="/history">View History</a>
+      {check && !status.data && <button type="button" data-testid={`ohpp.pending.check-status.${id}`} className={`ml-3 ${secondary}`} onClick={() => void status.refetch()}>Check status</button>}
+    </div>
+  )
+}
+
+function RequestCard({ request, state, locked, onDecision, check }: {
+  request: PendingRequest
+  state?: Outcome
+  locked: boolean
+  onDecision: (action: Action) => void
+  check: () => Promise<void>
+}) {
+  const [closed, setClosed] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const { id, appId, category, delegatedToMe, expiresAt } = request
+  const assigned = !delegatedToMe && request.delegatedTo
+  const owner = !delegatedToMe && !assigned && !request.masked && request.type.toLowerCase() === 'select'
+    && !!request.options?.some(option => !option.freeText && option.key?.trim() && option.label?.trim())
+    && new Set(request.options.map(option => option.key)).size === request.options.length
+  const waiting = state === 'sending' || state === 'assigning'
+  const uncertain = state === 'uncertain'
+  const deadline = expiresAt ? Date.parse(expiresAt) : Infinity
+  const [expired, setExpired] = useState(!(deadline > Date.now()))
+
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || expired) return
+    let timer: number
+    function tick() {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) setExpired(true)
+      else timer = window.setTimeout(tick, Math.min(remaining, 2147483647))
+    }
+    tick()
+    return () => window.clearTimeout(timer)
+  }, [deadline, expired])
+
+  return (
+    <article className={`space-y-4 ${surface}`} data-testid={`ohpp.pending.card.${id}`} aria-labelledby={`question-${id}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <p className="font-semibold text-[#184BEB] dark:text-blue-300">From <bdi data-testid={`ohpp.pending.sender.${appId}`}>{request.appName && request.appName !== appId ? `${request.appName} (${appId})` : appId}</bdi></p>
+        {expiresAt && <p className="rounded-lg bg-orange-50 px-2.5 py-1 text-orange-900 dark:bg-orange-950 dark:text-orange-200">
+          Reply by <time dateTime={expiresAt}>{timestamp(expiresAt)}</time>
+        </p>}
+      </div>
+      <h2 ref={heading} tabIndex={-1} className="text-xl font-bold tracking-tight sm:text-2xl" id={`question-${id}`}>
+        <bdi>{request.requiresDevice ? 'Private question' : request.actionSummary}</bdi>
+      </h2>
+      {request.requiresDevice ? (
+        <p className={muted} data-testid={`ohpp.pending.requires-device.${id}`}>
+          This question requires your enrolled device. If it’s no longer available, ask the service for a new question.
+        </p>
+      ) : <>
+        {!closed && (request.description || request.rationale) && (
+          <div className={`space-y-2 whitespace-pre-line border-l-2 border-blue-200 pl-4 dark:border-blue-500 ${muted}`}>
+            {request.description && <p dir="auto">{plainText(request.description)}</p>}
+            {request.rationale && <p dir="auto">{plainText(request.rationale)}</p>}
+          </div>
+        )}
+        {delegatedToMe && <p className={muted} data-testid={`ohpp.pending.delegated-to-me.${id}`}>Delegated to you. You can answer once and can’t pass this question on.</p>}
+        {waiting && <p role="status" className="font-semibold">{state === 'sending' ? 'Sending…' : 'Assigning…'}</p>}
+        {assigned || state === 'assigned' ? (
+          <p role="status" data-testid={`ohpp.pending.assigned.${id}`}>
+            Assigned to delegate <bdi>{assigned}</bdi>. Waiting for their answer. You can no longer answer this question.
+          </p>
+        ) : expired && !waiting && !uncertain ? (
+          <p role="status">Time ran out. Ask the service for a new question.</p>
+        ) : (
+          <>
+            {uncertain && (
+              <div className="space-y-2" role="alert">
+                <p>We couldn’t check whether your answer or assignment arrived. Check status before sending again.</p>
+                <button type="button" className={secondary} onClick={() => void check()}>Check status</button>
+              </div>
+            )}
+            {state === 'rejected' && <p role="alert">The provider rejected this answer. Review it and try again.</p>}
+            <fieldset aria-labelledby={`question-${id}`} className="min-w-0 border-t border-slate-200 pt-4 dark:border-slate-700" disabled={locked || uncertain}>
+              {closed ? (
+                <button type="button" className={secondary} data-testid="ohpp.pending.reopen" onClick={() => {
+                  setClosed(false)
+                  heading.current?.focus()
+                }}>Answer yourself</button>
+              ) : (
+                <QuestionAnswer
+                  key={request.masked && (locked || !!state) ? state ?? 'locked' : 'draft'}
+                  request={request}
+                  onSend={answer => onDecision({ answer })}
+                  onClose={() => {
+                    setClosed(true)
+                    heading.current?.focus()
+                  }}
+                />
+              )}
+              {owner && !closed && (
+                <DelegateAssignmentForm
+                  request={request}
+                  onDelegate={onDecision}
+                  isDelegating={state === 'assigning'}
+                  delegateError={state === 'assignmentFailed' ? 'Could not assign this delegate. Check the ID and try again.' : null}
+                />
+              )}
+            </fieldset>
+            {owner && !closed && !locked && !uncertain && appId.trim() && category?.trim() && (
+              <SaveChoiceForm
+                requestId={id} appId={appId} category={category}
+                options={request.options?.filter(option => option.key?.trim() && option.label?.trim() && !option.freeText) ?? []}
+              />
+            )}
+          </>
+        )}
+      </>}
+      <div className="space-y-1">
+        <Reference id={id} />
+        <details className="text-sm">
+          <summary className="w-fit cursor-pointer py-2 font-medium">Question details</summary>
+          <p className={muted}>Asked {timestamp(request.createdAt)}{category && ` · ${category}`}</p>
+          <p className={muted}>The provider records the answer and how it was given. Only the service can confirm the outcome.</p>
+        </details>
+      </div>
+    </article>
+  )
 }
 
 /**
@@ -100,335 +332,54 @@ async function getMyResolverUserId(): Promise<string> {
   return id
 }
 
-async function delegateRequest(requestId: string, delegateUserId: string): Promise<void> {
-  const { error, response } = await client.POST('/api/web-approvals/{requestId}/delegate', {
-    params: { path: { requestId } },
-    body: { delegateUserId },
-  })
-  if (error || !response.ok) {
-    const detail = (error as { error?: unknown } | undefined)?.error
-    throw new Error(typeof detail === 'string' && detail ? detail : `Assignment failed (${response.status})`)
-  }
-}
-
-// --- Page component ---
-
-export function Pending() {
-  return (
-    <div>
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-bold" data-testid="ohpp.pending.heading">Pending Requests</h1>
-        <a href="#saved-choices" className="text-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300">
-          Saved choices
-        </a>
-      </div>
-      <BrowserPending />
-      <SavedChoices />
-    </div>
-  )
-}
-
-function BrowserPending() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
-
-  const { data: status, isLoading: statusLoading, error: statusError, refetch: refetchStatus } = useQuery({
-    queryKey: ['web-approvals-status'],
-    queryFn: getWebApprovalsStatus,
-  })
-
-  const { data: pending, isLoading: pendingLoading } = useQuery({
-    queryKey: ['web-approvals-pending'],
-    queryFn: getPendingRequests,
-    enabled: status?.enabled === true,
-    refetchInterval: 3000,
-  })
-
-  const resolveMutation = useMutation({
-    mutationFn: (payload: ResolvePayload) => resolveRequest(payload),
-    onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey: ['web-approvals-pending'] })
-      const previous = queryClient.getQueryData<PendingRequest[]>(['web-approvals-pending'])
-      queryClient.setQueryData<PendingRequest[]>(
-        ['web-approvals-pending'],
-        (old) => old?.filter((r) => r.id !== payload.requestId) ?? []
-      )
-      return { previous }
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['history'] })
-      toast('Response submitted.', 'success')
-    },
-    onError: (_error, _payload, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(['web-approvals-pending'], context.previous)
-      }
-      toast('Failed to submit response.', 'error')
-    },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['web-approvals-pending'] })
-    },
-  })
-
-  const delegateMutation = useMutation({
-    mutationFn: ({ requestId, delegateUserId }: { requestId: string; delegateUserId: string }) =>
-      delegateRequest(requestId, delegateUserId),
-    onSuccess: () => {
-      // The pending list now carries delegatedTo; refetch so the owner's card
-      // switches to the assigned state and the answer controls disappear.
-      queryClient.invalidateQueries({ queryKey: ['web-approvals-pending'] })
-      toast('Request assigned to your delegate.', 'success')
-    },
-    onError: (error) => {
-      toast(error instanceof Error && error.message ? error.message : 'Could not assign this delegate.', 'error')
-    },
-  })
-
-  const { data: myUserId } = useQuery({
-    queryKey: ['resolver-user-id'],
-    queryFn: getMyResolverUserId,
-    enabled: status?.enabled === true,
-    retry: false,
-  })
-
-  if (statusLoading) return <PendingSkeleton />
-  if (statusError) return <ErrorState message="Failed to load approval status." onRetry={() => refetchStatus()} />
-
-  if (!status?.enabled) {
-    return (
-      <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700 rounded-lg p-6" data-testid="ohpp.pending.disabled-notice">
-        <h2 className="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">Web approvals disabled</h2>
-        <p className="text-yellow-700 dark:text-yellow-300 text-sm">
-          You have a registered device with a key. Respond to requests from your device instead.
-        </p>
-        <p className="text-yellow-600 dark:text-yellow-400 text-xs mt-2">
-          Web responses are only available when no devices with keys are connected — this prevents
-          agents from responding through the browser.
-        </p>
-      </div>
-    )
-  }
-
-  return (
-    <>
-      <p className="text-gray-600 dark:text-slate-400 text-sm mb-6">
-        Respond to participation requests directly in the browser.
-      </p>
-
-      {myUserId && (
-        <OwnResolverId userId={myUserId} />
-      )}
-
-      {pendingLoading && <PendingSkeleton />}
-
-      {pending?.length === 0 && (
-        <div data-testid="ohpp.pending.empty">
-          <EmptyState
-            icon="pending"
-            title="No pending requests"
-            description="Requests will appear here when apps need your participation."
-          />
-        </div>
-      )}
-
-      <div className="space-y-4" aria-live="polite" aria-relevant="additions removals">
-        {pending?.map((req) => (
-          <RequestCard
-            key={req.id}
-            request={req}
-            onResolve={(payload) => resolveMutation.mutate(payload)}
-            isResolving={resolveMutation.isPending}
-            myUserId={myUserId}
-            onDelegate={({ delegateUserId }) =>
-              delegateMutation.mutate({ requestId: req.id, delegateUserId })
-            }
-            isDelegating={delegateMutation.isPending && delegateMutation.variables?.requestId === req.id}
-            delegateError={
-              delegateMutation.isError && delegateMutation.variables?.requestId === req.id
-                ? 'Could not assign this delegate. Check the Resolver user ID and try again.'
-                : null
-            }
-          />
-        ))}
-      </div>
-    </>
-  )
-}
-
-// --- Request card: renders type-specific UI ---
-
-function RequestCard({
-  request,
-  onResolve,
-  isResolving,
-  myUserId,
-  onDelegate,
-  isDelegating,
-  delegateError,
-}: {
-  request: PendingRequest
-  onResolve: (payload: ResolvePayload) => void
-  isResolving: boolean
-  myUserId?: string
-  onDelegate: (input: { delegateUserId: string }) => void
-  isDelegating: boolean
-  delegateError: string | null
-}) {
-  const isSingleSelect = request.type.toLowerCase() === 'select'
-  const isDelegatedToMe = request.delegatedToMe === true
-  const assignedTo = isDelegatedToMe ? null : request.delegatedTo
-  const requiresDevice = request.requiresDevice === true
-  const isOwnerSelect = !requiresDevice && isSingleSelect && !assignedTo && !isDelegatedToMe
-  const category = request.category
-  return (
-    <div
-      data-testid={`ohpp.pending.card.${request.id}`}
-      className="bg-white dark:bg-slate-800 rounded-lg p-5 shadow-sm dark:shadow-slate-900/20 border border-gray-200 dark:border-slate-700"
-    >
-      <div className="flex justify-between items-start mb-3">
-        <div className="flex items-start gap-3">
-          <RequestTypeIcon type={request.type} />
-          <div>
-            <p className="font-medium text-lg">{request.actionSummary}</p>
-            <p className="text-sm text-gray-500 dark:text-slate-400 mt-1">
-              From: <span className="font-mono text-xs">{request.appId}</span>
-            </p>
-          </div>
-        </div>
-        <span className="text-xs text-gray-600 dark:text-slate-300">
-          {formatRelativeTime(request.createdAt)}
-        </span>
-      </div>
-
-      {/* Description (from the requesting app) */}
-      {request.description && (
-        <p className="text-sm text-gray-700 dark:text-slate-300 mb-3 whitespace-pre-line">
-          {request.description}
-        </p>
-      )}
-
-      {/* Rationale */}
-      {request.rationale && (
-        <p className="text-xs text-gray-500 dark:text-slate-400 italic mb-3">
-          {request.rationale}
-        </p>
-      )}
-
-      {isDelegatedToMe && (
-        <p
-          className="text-xs font-medium text-violet-800 dark:text-violet-200 bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-700 rounded-md px-3 py-2 mb-3"
-          data-testid={`ohpp.pending.delegated-to-me.${request.id}`}
-        >
-          Delegated to you by the request owner. Answering submits your decision for this
-          request; you cannot delegate it further.
-        </p>
-      )}
-
-      {assignedTo && (
-        <p
-          className="text-xs font-medium text-violet-800 dark:text-violet-200 bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-700 rounded-md px-3 py-2 mb-3"
-          data-testid={`ohpp.pending.assigned.${request.id}`}
-          role="status"
-        >
-          Assigned to delegate{' '}
-          <span className="font-mono break-all">{assignedTo}</span>. Waiting for their
-          answer — you can no longer answer this request.
-        </p>
-      )}
-
-      {request.expiresAt && (
-        <p className="text-xs text-orange-700 dark:text-orange-400 mb-3">
-          Expires: {formatDateTime(request.expiresAt)}
-        </p>
-      )}
-
-      {requiresDevice ? (
-        <p
-          className="rounded-md bg-yellow-50 px-3 py-2 text-sm text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-200"
-          data-testid={`ohpp.pending.requires-device.${request.id}`}
-        >
-          This request requires your enrolled device. No enrolled device is available to answer it.
-        </p>
-      ) : assignedTo ? (
-        <p className="pt-3 border-t border-gray-100 dark:border-slate-700 text-sm text-gray-600 dark:text-slate-300">
-          This request is with your delegate{request.expiresAt ? ' until it expires' : ''}. It
-          will leave this list once they answer.
-        </p>
-      ) : (
-        <div className="pt-3 border-t border-gray-100 dark:border-slate-700">
-          <ResponseInput
-            request={request}
-            onResolve={onResolve}
-            isResolving={isResolving}
-          />
-        </div>
-      )}
-
-      {isOwnerSelect && (
-        <DelegateAssignmentForm
-          request={request}
-          myUserId={myUserId}
-          onDelegate={onDelegate}
-          isDelegating={isDelegating}
-          delegateError={delegateError}
-        />
-      )}
-      {isOwnerSelect && request.appId.trim() && category?.trim() && (
-        <SaveChoiceForm
-          key={JSON.stringify([request.appId, category])}
-          requestId={request.id}
-          appId={request.appId}
-          category={category}
-          options={request.options?.filter((option) => option.key?.trim() && !option.freeText) ?? []}
-        />
-      )}
-    </div>
-  )
-}
-
 // --- Own Resolver user ID (shareable so others can assign requests to you) ---
 
-function OwnResolverId({ userId }: { userId: string }) {
+function OwnResolverId() {
+  const [open, setOpen] = useState(false)
+  const { data: userId, isError, refetch } = useQuery({
+    queryKey: ['resolver-user-id'], queryFn: getMyResolverUserId, enabled: open, retry: false, gcTime: 0,
+  })
   const { toast } = useToast()
   const [copied, setCopied] = useState(false)
 
-  const copy = async () => {
+  const copy = async (userId: string) => {
     try {
       await navigator.clipboard.writeText(userId)
       setCopied(true)
       toast('Your Resolver user ID copied.', 'success')
     } catch {
-      toast('Could not copy automatically — select the ID to copy it manually.', 'error')
+      toast('Select the ID to copy it manually.', 'error')
     }
   }
 
   return (
-    <div
-      className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-4 mb-6"
-      data-testid="ohpp.pending.own-id"
-    >
-      <p className="text-sm font-medium text-slate-800 dark:text-slate-100">Your Resolver user ID</p>
-      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 mb-3">
-        Share this ID with someone who owns a single-select request so they can assign it to you
-        to answer. Sharing it only lets them delegate one of their requests to you — it does not
-        sign you in or share your other requests.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          className="font-mono text-sm break-all text-slate-800 dark:text-slate-100"
-          data-testid="ohpp.pending.own-id.value"
-        >
-          {userId}
-        </span>
-        <button
-          type="button"
-          data-testid="ohpp.pending.own-id.copy"
-          onClick={() => void copy()}
-          className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
-        >
-          {copied ? 'Copied' : 'Copy my Resolver user ID'}
-        </button>
-      </div>
+    <div className="my-4" data-testid="ohpp.pending.own-id">
+      <button type="button" aria-expanded={open} data-testid="ohpp.pending.own-id.open" className={secondary} onClick={() => setOpen(!open)}>
+        {open ? 'Hide my ID' : 'Share my ID to answer for someone else'}
+      </button>
+      {open && (
+        <div className="mt-3 space-y-2">
+          <p className={muted}>Only share your Resolver user ID with someone you trust on this provider. They can assign you a question. They can’t access your account.</p>
+          {isError ? <ErrorState message="Couldn’t load your ID." onRetry={() => void refetch()} /> : !userId ? <p role="status">Loading ID…</p> : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="font-mono text-sm break-all text-slate-800 dark:text-slate-100"
+                data-testid="ohpp.pending.own-id.value"
+              >
+                {userId}
+              </span>
+              <button
+                type="button"
+                data-testid="ohpp.pending.own-id.copy"
+                onClick={() => void copy(userId)}
+                className={secondary}
+              >
+                {copied ? 'Copied' : 'Copy my Resolver user ID'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -439,18 +390,19 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 function DelegateAssignmentForm({
   request,
-  myUserId,
   onDelegate,
   isDelegating,
   delegateError,
 }: {
   request: PendingRequest
-  myUserId?: string
   onDelegate: (input: { delegateUserId: string }) => void
   isDelegating: boolean
   delegateError: string | null
 }) {
   const [open, setOpen] = useState(false)
+  const { data: myUserId, isError, refetch } = useQuery({
+    queryKey: ['resolver-user-id'], queryFn: getMyResolverUserId, enabled: open, retry: false, gcTime: 0,
+  })
   const [delegateId, setDelegateId] = useState('')
   const [stage, setStage] = useState<'idle' | 'review'>('idle')
   const [validationError, setValidationError] = useState<string | null>(null)
@@ -476,7 +428,9 @@ function DelegateAssignmentForm({
   }
 
   const confirm = () => {
-    onDelegate({ delegateUserId: delegateId.trim() })
+    if (stage === 'review' && myUserId && delegateId.trim().toLowerCase() !== myUserId.toLowerCase()) {
+      onDelegate({ delegateUserId: delegateId.trim() })
+    }
   }
 
   if (!open) {
@@ -486,9 +440,9 @@ function DelegateAssignmentForm({
           type="button"
           data-testid={`ohpp.pending.delegate.open.${request.id}`}
           onClick={() => setOpen(true)}
-          className="px-4 py-2 rounded-md text-sm font-medium bg-white dark:bg-slate-800 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
+          className={secondary}
         >
-          Assign to a delegate instead
+          Let someone else answer
         </button>
       </div>
     )
@@ -499,12 +453,11 @@ function DelegateAssignmentForm({
       <p className="text-sm font-medium text-gray-800 dark:text-slate-100 mb-1">
         Assign this request to a delegate
       </p>
-      <p className="text-xs text-gray-600 dark:text-slate-400 mb-3">
-        The delegate will see this request — its summary, description, rationale, expiry and
-        options — and can submit one answer for it. Once assigned, you can no longer answer it
-        yourself. The delegate must be an existing user of this Resolver, and they answer in the
-        browser under the usual web-approval limits.
+      <p className="text-sm text-gray-600 dark:text-slate-400 mb-3">
+        They’ll see the question, details, reasons, deadline and choices. Use an ID from this provider.
+        We can’t verify who owns the ID. Check it directly with the person before sharing.
       </p>
+      {isError && <ErrorState message="Couldn’t check your ID." onRetry={() => void refetch()} />}
 
       <label htmlFor={inputId} className="block text-sm text-gray-700 dark:text-slate-300 mb-1">
         Delegate's Resolver user ID
@@ -518,20 +471,21 @@ function DelegateAssignmentForm({
           spellCheck={false}
           value={delegateId}
           onChange={(e) => {
+            setStage('idle')
             setDelegateId(e.target.value)
             setValidationError(null)
           }}
           placeholder="22222222-2222-2222-2222-222222222222"
           aria-invalid={validationError ? true : undefined}
           aria-describedby={validationError ? `${inputId}-error` : undefined}
-          className="flex-1 min-w-52 border border-gray-300 dark:border-slate-600 rounded-md px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-800 dark:text-slate-100"
+          className="flex-1 w-full min-w-0 basis-56 border border-gray-300 dark:border-slate-600 rounded-md px-3 py-2 text-base font-mono focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:text-slate-100"
         />
         <button
           type="button"
           data-testid={`ohpp.pending.delegate.review.${request.id}`}
           onClick={review}
-          disabled={isDelegating}
-          className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+          disabled={isDelegating || !myUserId}
+          className={primary}
         >
           Review assignment
         </button>
@@ -539,12 +493,13 @@ function DelegateAssignmentForm({
           type="button"
           data-testid={`ohpp.pending.delegate.cancel.${request.id}`}
           onClick={() => {
+            setDelegateId('')
             setOpen(false)
             setStage('idle')
             setValidationError(null)
           }}
           disabled={isDelegating}
-          className="px-4 py-2 rounded-md text-sm font-medium text-gray-700 dark:text-slate-300 bg-gray-100 dark:bg-slate-700 rounded-md hover:bg-gray-200 dark:hover:bg-slate-600 disabled:opacity-50 transition-colors"
+          className={secondary}
         >
           Cancel
         </button>
@@ -563,30 +518,29 @@ function DelegateAssignmentForm({
 
       {stage === 'review' && (
         <div
-          className="mt-4 border border-indigo-200 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-900/20 rounded-md p-4"
+          className="mt-4 border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 rounded-md p-4"
           data-testid={`ohpp.pending.delegate.confirm-panel.${request.id}`}
         >
-          <p className="text-sm text-indigo-900 dark:text-indigo-100">
+          <p className="text-sm text-blue-900 dark:text-blue-100">
             Assign this request to Resolver user{' '}
             <span className="font-mono break-all">{delegateId.trim()}</span>?
           </p>
-          <p className="text-xs text-indigo-800 dark:text-indigo-200 mt-2">
-            They will see this request and can submit one answer for it. You will stay assigned
-            until they answer or the request expires, and you will no longer be able to answer
-            it yourself. This cannot be chained to another delegate.
+          <p className="text-sm text-blue-800 dark:text-blue-200 mt-2">
+            They can submit one answer to <bdi>{request.appId}</bdi> and can’t pass this on.
+            You’ll no longer be able to answer. You can’t take it back after assigning it.
           </p>
           {delegateError && (
             <p role="alert" className="text-sm text-red-700 dark:text-red-300 mt-2">
               {delegateError}
             </p>
           )}
-          <div className="flex gap-2 mt-4">
+          <div className="flex flex-wrap gap-2 mt-4">
             <button
               type="button"
               data-testid={`ohpp.pending.delegate.confirm.${request.id}`}
               onClick={confirm}
               disabled={isDelegating}
-              className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+              className={primary}
             >
               {isDelegating ? 'Assigning…' : 'Confirm assignment'}
             </button>
@@ -595,262 +549,13 @@ function DelegateAssignmentForm({
               data-testid={`ohpp.pending.delegate.back.${request.id}`}
               onClick={() => setStage('idle')}
               disabled={isDelegating}
-              className="px-4 py-2 rounded-md text-sm font-medium text-gray-700 dark:text-slate-300 bg-gray-100 dark:bg-slate-700 hover:bg-gray-200 dark:hover:bg-slate-600 disabled:opacity-50 transition-colors"
+              className={secondary}
             >
               Back
             </button>
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-// --- Type-specific response inputs ---
-
-function ResponseInput({
-  request,
-  onResolve,
-  isResolving,
-}: {
-  request: PendingRequest
-  onResolve: (payload: ResolvePayload) => void
-  isResolving: boolean
-}) {
-  const type = request.type.toLowerCase()
-
-  if (type === 'select' && request.options && request.options.length > 0) {
-    return <SelectResponse request={request} onResolve={onResolve} isResolving={isResolving} />
-  }
-
-  if (type === 'multiselect' && request.options && request.options.length > 0) {
-    return <MultiselectResponse request={request} onResolve={onResolve} isResolving={isResolving} />
-  }
-
-  if (type === 'text' || type === 'number' || type === 'date' || type === 'datetime') {
-    return <InputResponse request={request} onResolve={onResolve} isResolving={isResolving} />
-  }
-
-  if (type === 'signature') {
-    return <SignatureResponse request={request} onResolve={onResolve} isResolving={isResolving} />
-  }
-
-  // Fallback for unknown types — show a text input
-  return <InputResponse request={request} onResolve={onResolve} isResolving={isResolving} />
-}
-
-function SelectResponse({
-  request,
-  onResolve,
-  isResolving,
-}: {
-  request: PendingRequest
-  onResolve: (payload: ResolvePayload) => void
-  isResolving: boolean
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {request.options!.map((option) => (
-        <button
-          key={option.key}
-          data-testid={`ohpp.pending.option.${option.key}`}
-          onClick={() => onResolve({ requestId: request.id, selectedOption: option.key })}
-          disabled={isResolving}
-          className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function MultiselectResponse({
-  request,
-  onResolve,
-  isResolving,
-}: {
-  request: PendingRequest
-  onResolve: (payload: ResolvePayload) => void
-  isResolving: boolean
-}) {
-  const [selected, setSelected] = useState<string[]>([])
-
-  const toggle = (key: string) => {
-    setSelected((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
-    )
-  }
-
-  return (
-    <div>
-      <div className="space-y-2 mb-3">
-        {request.options!.map((option) => (
-          <label key={option.key} className="flex items-center gap-2 text-sm cursor-pointer">
-            <input
-              type="checkbox"
-              data-testid={`ohpp.pending.multioption.${option.key}`}
-              checked={selected.includes(option.key)}
-              onChange={() => toggle(option.key)}
-              className="rounded border-gray-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
-            />
-            <span className="text-gray-700 dark:text-slate-300">{option.label}</span>
-          </label>
-        ))}
-      </div>
-      <button
-        data-testid="ohpp.pending.multiselect.submit"
-        onClick={() => onResolve({ requestId: request.id, selectedOptions: selected })}
-        disabled={isResolving || selected.length === 0}
-        className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-      >
-        Submit
-      </button>
-    </div>
-  )
-}
-
-function InputResponse({
-  request,
-  onResolve,
-  isResolving,
-}: {
-  request: PendingRequest
-  onResolve: (payload: ResolvePayload) => void
-  isResolving: boolean
-}) {
-  const [value, setValue] = useState('')
-
-  const inputType = request.type.toLowerCase() === 'number' ? 'number'
-    : request.type.toLowerCase() === 'date' ? 'date'
-    : request.type.toLowerCase() === 'datetime' ? 'datetime-local'
-    : 'text'
-
-  return (
-    <div className="flex gap-2">
-      <input
-        type={inputType}
-        data-testid="ohpp.pending.input.field"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder={request.placeholder ?? 'Your response...'}
-        className="flex-1 border border-gray-300 dark:border-slate-600 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-slate-800 dark:text-slate-100"
-      />
-      <button
-        data-testid="ohpp.pending.input.submit"
-        onClick={() => onResolve({ requestId: request.id, value })}
-        disabled={isResolving || !value.trim()}
-        className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-      >
-        Submit
-      </button>
-    </div>
-  )
-}
-
-function SignatureResponse({
-  request,
-  onResolve,
-  isResolving,
-}: {
-  request: PendingRequest
-  onResolve: (payload: ResolvePayload) => void
-  isResolving: boolean
-}) {
-  return (
-    <button
-      data-testid="ohpp.pending.signature.submit"
-      onClick={() => onResolve({ requestId: request.id, value: 'acknowledged' })}
-      disabled={isResolving}
-      className="px-4 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-    >
-      I acknowledge
-    </button>
-  )
-}
-
-// --- Request type icons ---
-
-const typeConfig: Record<string, { color: string; icon: React.ReactNode; label: string }> = {
-  select: {
-    color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-    label: 'Select',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-      </svg>
-    ),
-  },
-  multiselect: {
-    color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300',
-    label: 'Multi',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-      </svg>
-    ),
-  },
-  text: {
-    color: 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300',
-    label: 'Text',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-      </svg>
-    ),
-  },
-  number: {
-    color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-    label: '#',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 20l4-16m2 16l4-16M6 9h14M4 15h14" />
-      </svg>
-    ),
-  },
-  signature: {
-    color: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-    label: 'Sign',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-      </svg>
-    ),
-  },
-  date: {
-    color: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-300',
-    label: 'Date',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-      </svg>
-    ),
-  },
-  datetime: {
-    color: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-300',
-    label: 'DateTime',
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-    ),
-  },
-}
-
-function RequestTypeIcon({ type }: { type: string }) {
-  const config = typeConfig[type] ?? {
-    color: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-400',
-    label: type,
-    icon: (
-      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-    ),
-  }
-
-  return (
-    <div className={`flex items-center justify-center w-9 h-9 rounded-lg shrink-0 ${config.color}`} title={config.label}>
-      {config.icon}
     </div>
   )
 }

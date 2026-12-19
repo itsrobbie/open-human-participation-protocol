@@ -21,7 +21,8 @@
 #   RESOLVER_URL   (default http://localhost:5050)
 #   KEYCLOAK_URL   (default http://localhost:8080)
 #   BANK_URL       (default http://localhost:5010)
-#   OHPP_USER      (default demo)         Keycloak username (portal + bank realms)
+#   OHPP_EMAIL     (default demo@ohpp.dev) Reference account email
+#   BANK_USER      (default demo)         Separate Bank customer
 #   OHPP_PASS      (default demo)         Keycloak password
 #   BANK_ACCOUNT   (default demo-account) OHPP-connected bank account to transfer from
 #   BANK_PAYEE     (default payee-landlord)
@@ -33,7 +34,8 @@ set -euo pipefail
 RESOLVER_URL="${RESOLVER_URL:-http://localhost:5050}"
 KEYCLOAK_URL="${KEYCLOAK_URL:-http://localhost:8080}"
 BANK_URL="${BANK_URL:-http://localhost:5010}"
-OHPP_USER="${OHPP_USER:-demo}"
+OHPP_EMAIL="${OHPP_EMAIL:-demo@ohpp.dev}"
+BANK_USER="${BANK_USER:-demo}"
 OHPP_PASS="${OHPP_PASS:-demo}"
 BANK_ACCOUNT="${BANK_ACCOUNT:-demo-account}"
 BANK_PAYEE="${BANK_PAYEE:-payee-landlord}"
@@ -99,7 +101,7 @@ print(base64.urlsafe_b64encode(raw).rstrip(b"=").decode())
 
 log "== OHPP attestation smoke =="
 log "resolver=$RESOLVER_URL keycloak=$KEYCLOAK_URL bank=$BANK_URL"
-log "account=$BANK_ACCOUNT payee=$BANK_PAYEE amount=$AMOUNT user=$OHPP_USER"
+log "account=$BANK_ACCOUNT payee=$BANK_PAYEE amount=$AMOUNT"
 
 # --- 1. Portal identity token ------------------------------------------------
 log "[1/8] portal identity token ..."
@@ -107,10 +109,10 @@ ID_RESP="$(curl -s -X POST "$KEYCLOAK_URL/realms/ohpp/protocol/openid-connect/to
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode grant_type=password \
   --data-urlencode client_id=ohpp-portal \
-  --data-urlencode "username=$OHPP_USER" \
+  --data-urlencode "username=$OHPP_EMAIL" \
   --data-urlencode "password=$OHPP_PASS")"
 ID_TOKEN="$(json_field "$ID_RESP" 'd.get("access_token","")' || true)"
-[ -n "$ID_TOKEN" ] || fail "no portal token (check Keycloak at $KEYCLOAK_URL and $OHPP_USER/$OHPP_PASS): $ID_RESP"
+[ -n "$ID_TOKEN" ] || fail "no portal token (check Keycloak at $KEYCLOAK_URL and the configured email and password)"
 log "      ok"
 
 # --- 2. Register a device ----------------------------------------------------
@@ -139,10 +141,10 @@ BANK_RESP="$(curl -s -X POST "$KEYCLOAK_URL/realms/ohpp-bank/protocol/openid-con
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode grant_type=password \
   --data-urlencode client_id=ohpp-bank-app \
-  --data-urlencode "username=$OHPP_USER" \
+  --data-urlencode "username=$BANK_USER" \
   --data-urlencode "password=$OHPP_PASS")"
 BANK_TOKEN="$(json_field "$BANK_RESP" 'd.get("access_token","")' || true)"
-[ -n "$BANK_TOKEN" ] || fail "no bank token: $BANK_RESP"
+[ -n "$BANK_TOKEN" ] || fail "no bank token (check the Bank account)"
 log "      ok"
 
 # --- 5. Create a transfer (this is what generates the participation request) --

@@ -25,6 +25,14 @@ public sealed class PendingRequestRepository : IPendingRequestRepository
             .FirstOrDefaultAsync(r => r.Id == id && r.AppRegistrationId == appRegistrationId, cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, PendingRequest>> GetHistoryRequestsAsync(
+        Guid userId, Guid[] ids, CancellationToken cancellationToken = default)
+    {
+        return await _db.PendingRequests.AsNoTracking()
+            .Where(r => r.UserId == userId && !r.RequiresDevice && ids.Contains(r.Id))
+            .ToDictionaryAsync(r => r.Id, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<PendingRequest>> GetPendingByUserIdAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         return await _db.PendingRequests

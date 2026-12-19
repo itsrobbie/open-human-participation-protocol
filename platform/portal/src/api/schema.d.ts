@@ -389,6 +389,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ResumeDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices/{id}": {
         parameters: {
             query?: never;
@@ -725,6 +741,7 @@ export interface components {
             category?: string | null;
             type: string | null;
             options?: components["schemas"]["DeviceRequestOption"][] | null;
+            masked?: boolean;
             /** Format: date-time */
             expiry?: string | null;
             /** Format: date-time */
@@ -736,6 +753,42 @@ export interface components {
             freeText?: boolean;
             placeholder?: string | null;
         };
+        HistoryEntry: {
+            /** Format: uuid */
+            id?: string;
+            /** Format: uuid */
+            requestId?: string;
+            /** Format: uuid */
+            userId?: string;
+            /** Format: uuid */
+            appRegistrationId?: string;
+            status?: string | null;
+            appId?: string | null;
+            appName?: string | null;
+            actionSummary?: string | null;
+            type?: string | null;
+            category?: string | null;
+            resolutionMethod?: string | null;
+            /** Format: uuid */
+            resolvingDeviceId?: string | null;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            resolvedAt?: string | null;
+            answerSummary?: string | null;
+            attestationPayload?: string | null;
+        };
+        HistoryEntryPagedResult: {
+            items: components["schemas"]["HistoryEntry"][] | null;
+            /** Format: int32 */
+            totalCount: number;
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            pageSize: number;
+            readonly hasNextPage?: boolean;
+            readonly hasPreviousPage?: boolean;
+        };
         LabCallbackPayload: {
             challengeId?: string | null;
             resolverBaseUrl?: string | null;
@@ -745,7 +798,7 @@ export interface components {
             createdAt?: string | null;
         };
         LoginBody: {
-            username?: string | null;
+            email?: string | null;
             password?: string | null;
         };
         NotificationPreferenceResponse: {
@@ -773,11 +826,8 @@ export interface components {
             refreshToken?: string | null;
         };
         RegisterBody: {
-            username?: string | null;
             email?: string | null;
             password?: string | null;
-            firstName?: string | null;
-            lastName?: string | null;
         };
         RegisterKeyRequest: {
             publicKey?: string | null;
@@ -788,6 +838,17 @@ export interface components {
         };
         ReorderRulesRequest: {
             ruleIds?: string[] | null;
+        };
+        ResumeDeviceRequest: {
+            deviceIdentifier?: string | null;
+            publicKey?: string | null;
+            algorithm?: string | null;
+        };
+        ResumeDeviceResponse: {
+            status?: string | null;
+            /** Format: uuid */
+            id?: string | null;
+            deviceToken?: string | null;
         };
         RuleResponse: {
             /** Format: uuid */
@@ -1346,7 +1407,11 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": components["schemas"]["HistoryEntryPagedResult"];
+                    "application/json": components["schemas"]["HistoryEntryPagedResult"];
+                    "text/json": components["schemas"]["HistoryEntryPagedResult"];
+                };
             };
         };
     };
@@ -1366,7 +1431,22 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": components["schemas"]["HistoryEntry"];
+                    "application/json": components["schemas"]["HistoryEntry"];
+                    "text/json": components["schemas"]["HistoryEntry"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
             };
         };
     };
@@ -1409,6 +1489,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    ResumeDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeDeviceRequest"];
+                "text/json": components["schemas"]["ResumeDeviceRequest"];
+                "application/*+json": components["schemas"]["ResumeDeviceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ResumeDeviceResponse"];
+                    "application/json": components["schemas"]["ResumeDeviceResponse"];
+                    "text/json": components["schemas"]["ResumeDeviceResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["ProblemDetails"];
+                    "application/json": components["schemas"]["ProblemDetails"];
+                    "text/json": components["schemas"]["ProblemDetails"];
+                };
             };
         };
     };

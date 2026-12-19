@@ -21,7 +21,7 @@ const BROWSER_UA =
 /** Password-grant a Keycloak identity token for the demo user in a realm. */
 export async function getKeycloakToken(
   request: APIRequestContext,
-  { realm = 'ohpp', clientId = 'ohpp-portal', username = 'demo', password = 'demo' } = {},
+  { realm = 'ohpp', clientId = 'ohpp-portal', username = 'demo@ohpp.dev', password = 'demo' } = {},
 ): Promise<string> {
   const res = await request.post(
     `${DEV_KEYCLOAK_URL}/realms/${realm}/protocol/openid-connect/token`,

@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/profile/profile_screen.dart';
 
+import '../../support/phone_golden.dart';
+
 void main() {
   Widget buildProfile({
     Map<String, dynamic>? user,
@@ -12,30 +14,47 @@ void main() {
   }) {
     return ProviderScope(
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: theme ?? AppTheme.light(),
         home: ProfileScreen(
-          user: user ?? {
-            'username': 'robbie.burke',
-            'email': 'robbie@example.com',
-            'resolverUrl': 'https://resolver.ohpp.dev',
-          },
-          devices: devices.isEmpty
-              ? [
-                  {'deviceId': 'd1', 'name': 'iPhone 16 Pro', 'keyLevel': 'secureEnclave', 'isCurrent': true},
-                  {'deviceId': 'd2', 'name': 'iPad Air', 'keyLevel': 'secureEnclave', 'isCurrent': false},
-                ]
-              : devices,
+          onOpenSettings: () {},
+          onSignOut: () {},
+          user:
+              user ??
+              {
+                'userId': 'issuer-subject',
+                'email': 'robbie@example.com',
+                'resolverUrl': 'https://resolver.ohpp.dev',
+              },
+          devices:
+              devices.isEmpty
+                  ? [
+                    {
+                      'deviceId': 'd1',
+                      'name': 'iPhone 16 Pro',
+                      'keyLevel': 'secureEnclave',
+                      'isCurrent': true,
+                    },
+                    {
+                      'deviceId': 'd2',
+                      'name': 'iPad Air',
+                      'keyLevel': 'secureEnclave',
+                      'isCurrent': false,
+                    },
+                  ]
+                  : devices,
         ),
       ),
     );
   }
 
   group('ProfileScreen', () {
-    testWidgets('Profile_ShowsUsername', (tester) async {
+    testWidgets('Profile_ShowsPrivateEmailOnly', (tester) async {
       await tester.pumpWidget(buildProfile());
       await tester.pumpAndSettle();
 
-      expect(find.text('robbie.burke'), findsOneWidget);
+      expect(find.text('robbie@example.com'), findsOneWidget);
+      expect(find.text('issuer-subject'), findsNothing);
     });
 
     testWidgets('Profile_ShowsResolverUrl', (tester) async {
@@ -74,9 +93,10 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             home: ProfileScreen(
-              user: const {'username': 'demo', 'email': '', 'resolverUrl': ''},
+              user: const {'email': 'demo@ohpp.dev', 'resolverUrl': ''},
               devices: const [],
               onOpenSettings: () => opened = true,
             ),
@@ -86,8 +106,11 @@ void main() {
       await tester.pumpAndSettle();
 
       final settingsBtn = find.byKey(const Key('profile-settings-button'));
-      expect(settingsBtn, findsOneWidget,
-          reason: 'Profile must offer a way to reach Settings');
+      expect(
+        settingsBtn,
+        findsOneWidget,
+        reason: 'Profile must offer a way to reach Settings',
+      );
 
       await tester.tap(settingsBtn);
       await tester.pumpAndSettle();
@@ -96,6 +119,8 @@ void main() {
   });
 
   group('Golden tests - profile', () {
+    phoneGoldens();
+
     testWidgets('profile_light', (tester) async {
       await tester.pumpWidget(buildProfile());
       await tester.pumpAndSettle();

@@ -25,14 +25,14 @@ abstract class ProfileDataSource {
 /// Provides the current user's profile (null when unauthenticated).
 final userProfileProvider = FutureProvider<UserProfile?>((ref) async {
   final auth = ref.watch(authProvider);
-  if (auth.state != AuthState.authenticated) return null;
+  if (auth.state == AuthState.unauthenticated) return null;
 
-  // In real app, this calls the Resolver API
-  // For now, return placeholder based on auth data
+  // Show only the signed-in account and configured provider.
   return UserProfile(
     userId: auth.userId ?? '',
-    displayName: 'User',
-    resolverBaseUrl: 'http://localhost:5050',
+    displayName: auth.email ?? '',
+    email: auth.email,
+    resolverBaseUrl: providerOrigin,
   );
 });
 
@@ -48,7 +48,9 @@ class ProfileData {
   const ProfileData({required this.user, required this.devices});
 }
 
-final profileDataProvider = FutureProvider.autoDispose<ProfileData>((ref) async {
+final profileDataProvider = FutureProvider.autoDispose<ProfileData>((
+  ref,
+) async {
   final loader = ref.watch(profileDataLoaderProvider);
   return loader();
 });

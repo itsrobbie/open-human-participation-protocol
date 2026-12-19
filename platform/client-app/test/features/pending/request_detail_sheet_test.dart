@@ -5,6 +5,7 @@ import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/pending/request_detail_sheet.dart';
 import 'package:ohpp_client/shared/models/enums.dart';
 import 'package:ohpp_client/shared/models/participation_request.dart';
+import 'package:ohpp_client/shared/providers/attestation_service_provider.dart';
 
 void main() {
   Widget buildSheet({
@@ -17,20 +18,23 @@ void main() {
         theme: theme ?? AppTheme.light(),
         home: Scaffold(
           body: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () {
-                showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  builder: (_) => RequestDetailSheet(
-                    request: request,
-                    alreadyResolved: alreadyResolved,
-                    onSubmit: (_) {},
-                  ),
-                );
-              },
-              child: const Text('Open'),
-            ),
+            builder:
+                (context) => ElevatedButton(
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      builder:
+                          (_) => RequestDetailSheet(
+                            request: request,
+                            alreadyResolved: alreadyResolved,
+                            onSubmit:
+                                (_) async => const SubmitResult(success: true),
+                          ),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
           ),
         ),
       ),
@@ -55,7 +59,8 @@ void main() {
       summary: 'Approve order for \$45.00',
       description: description,
       type: type,
-      options: options ??
+      options:
+          options ??
           [
             const RequestOption(key: 'approve', label: 'Approve'),
             const RequestOption(key: 'deny', label: 'Deny'),
@@ -67,6 +72,33 @@ void main() {
   }
 
   group('RequestDetailSheet - Select type', () {
+    testWidgets(
+      'Free text options are visibly unavailable without a combined response',
+      (tester) async {
+        await tester.pumpWidget(
+          buildSheet(
+            request: makeRequest(
+              options: [
+                const RequestOption(
+                  key: 'other',
+                  label: 'Other',
+                  freeText: true,
+                ),
+              ],
+            ),
+          ),
+        );
+        await openSheet(tester);
+        expect(
+          tester
+              .widget<ChoiceChip>(find.byKey(const Key('select-chip-other')))
+              .onSelected,
+          isNull,
+        );
+        expect(find.textContaining('extra text'), findsOneWidget);
+      },
+    );
+
     testWidgets('Detail_SelectType_ShowsChoiceChips', (tester) async {
       await tester.pumpWidget(buildSheet(request: makeRequest()));
       await openSheet(tester);
@@ -90,28 +122,35 @@ void main() {
 
     testWidgets('Detail_Submit_WithSelection_TriggersAuth', (tester) async {
       bool submitted = false;
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => ElevatedButton(
-                onPressed: () {
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    builder: (_) => RequestDetailSheet(
-                      request: makeRequest(),
-                      onSubmit: (_) => submitted = true,
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Builder(
+                builder:
+                    (context) => ElevatedButton(
+                      onPressed: () {
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          builder:
+                              (_) => RequestDetailSheet(
+                                request: makeRequest(),
+                                onSubmit: (_) async {
+                                  submitted = true;
+                                  return const SubmitResult(success: true);
+                                },
+                              ),
+                        );
+                      },
+                      child: const Text('Open'),
                     ),
-                  );
-                },
-                child: const Text('Open'),
               ),
             ),
           ),
         ),
-      ));
+      );
       await openSheet(tester);
 
       // Select an option
@@ -131,19 +170,24 @@ void main() {
 
   group('RequestDetailSheet - Multiselect type', () {
     testWidgets('Detail_MultiselectType_ShowsFilterChips', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(
-          type: RequestType.multiselect,
-          options: [
-            const RequestOption(key: 'tomato', label: 'Tomato'),
-            const RequestOption(key: 'cheese', label: 'Cheese'),
-            const RequestOption(key: 'basil', label: 'Basil'),
-          ],
+      await tester.pumpWidget(
+        buildSheet(
+          request: makeRequest(
+            type: RequestType.multiselect,
+            options: [
+              const RequestOption(key: 'tomato', label: 'Tomato'),
+              const RequestOption(key: 'cheese', label: 'Cheese'),
+              const RequestOption(key: 'basil', label: 'Basil'),
+            ],
+          ),
         ),
-      ));
+      );
       await openSheet(tester);
 
-      expect(find.byKey(const Key('response-input-multiselect')), findsOneWidget);
+      expect(
+        find.byKey(const Key('response-input-multiselect')),
+        findsOneWidget,
+      );
       expect(find.text('Tomato'), findsOneWidget);
       expect(find.text('Cheese'), findsOneWidget);
       expect(find.text('Basil'), findsOneWidget);
@@ -152,9 +196,9 @@ void main() {
 
   group('RequestDetailSheet - Text type', () {
     testWidgets('Detail_TextType_ShowsTextField', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(type: RequestType.text, options: []),
-      ));
+      await tester.pumpWidget(
+        buildSheet(request: makeRequest(type: RequestType.text, options: [])),
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('response-input-text')), findsOneWidget);
@@ -164,34 +208,42 @@ void main() {
 
   group('RequestDetailSheet - Number type', () {
     testWidgets('Detail_NumberType_ShowsNumericInput', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(type: RequestType.number, options: []),
-      ));
+      await tester.pumpWidget(
+        buildSheet(request: makeRequest(type: RequestType.number, options: [])),
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('response-input-number')), findsOneWidget);
       final textField = tester.widget<TextField>(find.byType(TextField));
-      expect(textField.keyboardType, TextInputType.number);
+      expect(
+        textField.keyboardType,
+        const TextInputType.numberWithOptions(signed: true, decimal: true),
+      );
     });
   });
 
   group('RequestDetailSheet - Date type', () {
     testWidgets('Detail_DateType_ShowsDatePicker', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(type: RequestType.date, options: []),
-      ));
+      await tester.pumpWidget(
+        buildSheet(request: makeRequest(type: RequestType.date, options: [])),
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('response-input-date')), findsOneWidget);
       expect(find.text('Select date'), findsOneWidget);
+      await tester.tap(find.text('Select date'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
     });
   });
 
   group('RequestDetailSheet - Datetime type', () {
     testWidgets('Detail_DatetimeType_ShowsDatetimePicker', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(type: RequestType.datetime, options: []),
-      ));
+      await tester.pumpWidget(
+        buildSheet(
+          request: makeRequest(type: RequestType.datetime, options: []),
+        ),
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('response-input-datetime')), findsOneWidget);
@@ -202,24 +254,27 @@ void main() {
   });
 
   group('RequestDetailSheet - Signature type', () {
-    testWidgets('Detail_SignatureType_ShowsCanvas', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(type: RequestType.signature, options: []),
-      ));
+    testWidgets('Signature cannot submit placeholder data', (tester) async {
+      await tester.pumpWidget(
+        buildSheet(
+          request: makeRequest(type: RequestType.signature, options: []),
+        ),
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('response-input-signature')), findsOneWidget);
-      expect(find.text('Draw your signature'), findsOneWidget);
+      expect(find.textContaining('handwritten'), findsOneWidget);
+      expect(find.byKey(const Key('detail-submit')), findsNothing);
     });
   });
 
   group('RequestDetailSheet - Markdown', () {
     testWidgets('Detail_WithMarkdown_RendersFormatted', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(
-          description: '**Bold text** and _italic text_',
+      await tester.pumpWidget(
+        buildSheet(
+          request: makeRequest(description: '**Bold text** and _italic text_'),
         ),
-      ));
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('detail-description')), findsOneWidget);
@@ -228,11 +283,13 @@ void main() {
 
   group('RequestDetailSheet - Expiry', () {
     testWidgets('Detail_WithExpiry_ShowsCountdown', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(
-          expiry: DateTime.now().add(const Duration(minutes: 10)),
+      await tester.pumpWidget(
+        buildSheet(
+          request: makeRequest(
+            expiry: DateTime.now().add(const Duration(minutes: 10)),
+          ),
         ),
-      ));
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('detail-expiry')), findsOneWidget);
@@ -241,10 +298,9 @@ void main() {
 
   group('RequestDetailSheet - Already resolved', () {
     testWidgets('Detail_AlreadyResolved_ShowsBanner', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(),
-        alreadyResolved: true,
-      ));
+      await tester.pumpWidget(
+        buildSheet(request: makeRequest(), alreadyResolved: true),
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('detail-resolved-banner')), findsOneWidget);
@@ -254,12 +310,14 @@ void main() {
 
   group('RequestDetailSheet - Test IDs', () {
     testWidgets('Detail_TestIds_AllPresent', (tester) async {
-      await tester.pumpWidget(buildSheet(
-        request: makeRequest(
-          description: 'Test description',
-          expiry: DateTime.now().add(const Duration(hours: 1)),
+      await tester.pumpWidget(
+        buildSheet(
+          request: makeRequest(
+            description: 'Test description',
+            expiry: DateTime.now().add(const Duration(hours: 1)),
+          ),
         ),
-      ));
+      );
       await openSheet(tester);
 
       expect(find.byKey(const Key('detail-header')), findsOneWidget);
@@ -273,17 +331,19 @@ void main() {
 
   group('Golden tests - request detail', () {
     testWidgets('request_detail_select_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(),
-              onSubmit: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(),
+                onSubmit: (_) async => const SubmitResult(success: true),
+              ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -293,17 +353,19 @@ void main() {
     });
 
     testWidgets('request_detail_select_dark', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.dark(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(),
-              onSubmit: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(),
+                onSubmit: (_) async => const SubmitResult(success: true),
+              ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -313,24 +375,26 @@ void main() {
     });
 
     testWidgets('request_detail_multiselect_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(
-                type: RequestType.multiselect,
-                options: [
-                  const RequestOption(key: 'a', label: 'Option A'),
-                  const RequestOption(key: 'b', label: 'Option B'),
-                  const RequestOption(key: 'c', label: 'Option C'),
-                ],
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(
+                  type: RequestType.multiselect,
+                  options: [
+                    const RequestOption(key: 'a', label: 'Option A'),
+                    const RequestOption(key: 'b', label: 'Option B'),
+                    const RequestOption(key: 'c', label: 'Option C'),
+                  ],
+                ),
+                onSubmit: (_) async => const SubmitResult(success: true),
               ),
-              onSubmit: (_) {},
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -340,17 +404,19 @@ void main() {
     });
 
     testWidgets('request_detail_text_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(type: RequestType.text, options: []),
-              onSubmit: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(type: RequestType.text, options: []),
+                onSubmit: (_) async => const SubmitResult(success: true),
+              ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -360,17 +426,19 @@ void main() {
     });
 
     testWidgets('request_detail_number_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(type: RequestType.number, options: []),
-              onSubmit: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(type: RequestType.number, options: []),
+                onSubmit: (_) async => const SubmitResult(success: true),
+              ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -380,17 +448,19 @@ void main() {
     });
 
     testWidgets('request_detail_signature_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(type: RequestType.signature, options: []),
-              onSubmit: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(type: RequestType.signature, options: []),
+                onSubmit: (_) async => const SubmitResult(success: true),
+              ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -400,18 +470,20 @@ void main() {
     });
 
     testWidgets('request_detail_already_resolved_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(),
-              alreadyResolved: true,
-              onSubmit: (_) {},
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(),
+                alreadyResolved: true,
+                onSubmit: (_) async => const SubmitResult(success: true),
+              ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -421,19 +493,22 @@ void main() {
     });
 
     testWidgets('request_detail_with_markdown_light', (tester) async {
-      await tester.pumpWidget(ProviderScope(
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: Scaffold(
-            body: RequestDetailSheet(
-              request: makeRequest(
-                description: '**Important**: Please review the order details.\n\n- Item: Margherita Pizza\n- Quantity: 2\n- Total: \$45.00',
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: RequestDetailSheet(
+                request: makeRequest(
+                  description:
+                      '**Important**: Please review the order details.\n\n- Item: Margherita Pizza\n- Quantity: 2\n- Total: \$45.00',
+                ),
+                onSubmit: (_) async => const SubmitResult(success: true),
               ),
-              onSubmit: (_) {},
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(

@@ -12,7 +12,7 @@ import { PORTAL_URL } from '../test-urls'
  * scenario.
  *
  * Preconditions (handled by the scenario / Devices page): the logged-in user has
- * web approvals enabled (a browser device registered) so the Pending page shows
+ * web replies enabled (no active keyed device) so the Pending page shows
  * the server's pending requests.
  */
 export type StepAnswer =
@@ -54,54 +54,7 @@ export class PortalAttester extends BasePage {
     const testid = await first.getAttribute('data-testid')
     if (!testid) throw new Error('first pending card has no data-testid')
     const requestId = testid.replace('ohpp.pending.card.', '')
-    const card = this.page.locator(`[data-testid="ohpp.pending.card.${requestId}"]`)
-
-    switch (answer.kind) {
-      case 'select': {
-        await card.getByTestId(`ohpp.pending.option.${answer.option}`).click()
-        break
-      }
-      case 'multiselect': {
-        for (const opt of answer.options) {
-          await card.getByTestId(`ohpp.pending.multioption.${opt}`).click()
-        }
-        await card.getByTestId('ohpp.pending.multiselect.submit').click()
-        break
-      }
-      case 'input': {
-        await card.getByTestId('ohpp.pending.input.field').fill(answer.value)
-        await card.getByTestId('ohpp.pending.input.submit').click()
-        break
-      }
-      case 'signature': {
-        await card.getByTestId('ohpp.pending.signature.submit').click()
-        break
-      }
-    }
-
-    // The card detaches once the answer is submitted — but the Pending page
-    // removes it OPTIMISTICALLY (react-query onMutate) before the server
-    // confirms. If the resolve POST then fails, onError ROLLS BACK and the card
-    // reappears; onSettled also refetches (3s refetchInterval), which re-adds a
-    // card the server still considers Pending. detach alone is NOT acceptance.
-    // A single short settle is a RACE: on a slow cold CI runner the server
-    // round-trip + rollback/refetch lands AFTER ~1.5s, so the card reappears
-    // once we have already returned — leaving the requester stuck "Waiting for
-    // approval" while answerCurrentStep reported success. So after detach, poll
-    // for a bounded window spanning the refetch cycle, asserting the card does
-    // NOT come back. A reappearance = the Resolver rejected the answer.
-    await card.waitFor({ state: 'detached', timeout: 20_000 })
-    const settleDeadline = Date.now() + 6_000
-    while (Date.now() < settleDeadline) {
-      if (await card.count()) {
-        throw new Error(
-          `pending card ${requestId} reappeared after answering — the Resolver ` +
-            `rejected the response (react-query rolled back / refetched a still-Pending ` +
-            `request). The answer was not accepted.`,
-        )
-      }
-      await this.page.waitForTimeout(500)
-    }
+    await this.answerCard(requestId, answer)
   }
 
   /** Wait until some pending request's select option is present (a card arrived). */
@@ -141,6 +94,7 @@ export class PortalAttester extends BasePage {
     switch (answer.kind) {
       case 'select':
         await card.getByTestId(`ohpp.pending.option.${answer.option}`).click()
+        await card.getByTestId('ohpp.pending.select.submit').click()
         break
       case 'multiselect':
         for (const opt of answer.options) {

@@ -1,3 +1,4 @@
+import { renderSVG } from 'uqr'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -133,4 +134,31 @@ it('shows the current provider, earlier transfer origin and a blocked disconnect
   byId('disconnect-btn').click()
   await vi.waitFor(() => expect(document.querySelector('[data-testid="ohpp.bank.disconnected-notice"]')).not.toBeNull())
   expect(byId('ohpp-connect-section').hidden).toBe(false)
+})
+
+it('shows only the latest private link as a local QR and clears both at expiry', async () => {
+  vi.useFakeTimers()
+  try {
+    const start = Date.now()
+    const link = byId<HTMLTextAreaElement>('challenge-uri')
+    for (const seconds of [1, 2]) {
+      const challengeUri = 'ohpp://register?challenge=ab_C-' + seconds
+      const expiresAt = new Date(start + seconds * 1000).toISOString()
+      fetchMock.mockResolvedValueOnce(Response.json({ challengeUri, expiresAt }))
+      byId('generate-challenge-btn').click()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(link.value).toBe(challengeUri)
+      const qr = byId<HTMLImageElement>('challenge-qr')
+      expect(qr.alt).toMatch(/scan/i)
+      expect(qr.src).toBe('data:image/svg+xml,' + encodeURIComponent(renderSVG(link.value, { border: 4, ecc: 'M' })))
+    }
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(link.value).toContain('ab_C-2')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(link.value).toBe('')
+    expect(byId('challenge-qr').hasAttribute('src')).toBe(false)
+    expect(byId('challenge-display').style.display).toBe('none')
+  } finally {
+    vi.useRealTimers()
+  }
 })

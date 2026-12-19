@@ -35,7 +35,7 @@ test('Marketplace owner can answer, delegate and automate on one registration', 
 
   // Earlier specs can leave other apps' pending requests on the shared account.
   const ownerPurchase = portalPage.locator(`[data-testid^="${PENDING_CARD}"]`).filter({
-    has: portalPage.getByText(APP_ID, { exact: true }),
+    has: portalPage.getByTestId(`ohpp.pending.sender.${APP_ID}`),
   })
 
   const { requestId, ruleId } = await test.step('Save Confirm as a rule for future equivalent purchases', async () => {
@@ -70,6 +70,7 @@ test('Marketplace owner can answer, delegate and automate on one registration', 
       await delegate.clickTestId('ohpp.devices.enable-web-approvals')
       await expect(delegate.testid('ohpp.devices.registered-toast')).toBeVisible()
       await delegate.goto('/pending')
+      await delegate.clickTestId('ohpp.pending.own-id.open')
       const delegateId = await delegate.waitFor('ohpp.pending.own-id.value')
 
       const card = owner.testid(`${PENDING_CARD}${requestId}`)

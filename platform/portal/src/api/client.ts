@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import type { paths } from './schema'
-import { ensureFreshToken, refreshAccessToken, clearTokens } from '../auth/token'
+import { ensureFreshToken, getAccessToken, refreshOrSignIn, sessionId } from '../auth/token'
 
 /**
  * Typed API client generated from the Resolver's OpenAPI spec (swagger.json).
@@ -13,29 +13,41 @@ import { ensureFreshToken, refreshAccessToken, clearTokens } from '../auth/token
  * To regenerate: npx openapi-typescript ../../platform/resolver/swagger.json -o src/api/schema.d.ts
  */
 export const client = createClient<paths>({
-  baseUrl: '',
+  baseUrl: window.location.origin,
+  fetch: request => fetch(request),
 })
+
+const requestSessions = new WeakMap<Request, string | null>()
+
+// The mounted view owns consent. Storage may already hold another login
+// before the browser delivers its storage event.
+let checkView: (() => boolean) | undefined
+
+export function bindViewSession(check: () => boolean) {
+  checkView = check
+  return () => { checkView = undefined }
+}
 
 // Inject auth token into every request (with proactive refresh)
 client.use({
   async onRequest({ request }) {
-    // Attempt to get a fresh token (refreshes proactively if near expiry)
+    const current = checkView
+    if (current && !current()) throw new Error('Session changed')
+    requestSessions.set(request, sessionId())
     const token = await ensureFreshToken()
+    if (current && !current()) throw new Error('Session changed')
     if (token) {
       request.headers.set('Authorization', `Bearer ${token}`)
     }
     return request
   },
-  async onResponse({ response }) {
-    // If we still get a 401, try one more refresh attempt
-    if (response.status === 401) {
-      const refreshed = await refreshAccessToken()
-      if (!refreshed) {
-        // Refresh failed — session is truly over
-        clearTokens()
-        window.location.href = '/login'
-      }
-      // If refresh succeeded, the next request from react-query retry will use the new token
+  async onResponse({ request, response }) {
+    // A delayed 401 must not refresh or clear a newer login.
+    if (response.status !== 401) return response
+    const access = getAccessToken()
+    if (!access || (requestSessions.get(request) === sessionId() &&
+        request.headers.get('Authorization') === `Bearer ${access}`)) {
+      await refreshOrSignIn()
     }
     return response
   },
@@ -46,7 +58,6 @@ client.use({
 // They match the actual JSON output of the controller actions.
 
 export interface UserSummary {
-  displayName: string
   email: string
   pendingCount: number
   activeApps: number
@@ -70,6 +81,7 @@ export interface CreateDeviceResponse {
 }
 
 export interface HistoryEntry {
+  answerSummary?: string | null
   id: string
   requestId: string
   appId: string

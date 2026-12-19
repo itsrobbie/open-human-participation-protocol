@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:ohpp_client/core/navigation/app_router.dart';
+import 'package:ohpp_client/core/theme/brand.dart';
 import 'package:ohpp_client/shared/providers/auth_provider.dart';
 import 'package:ohpp_client/shared/providers/pending_provider.dart';
 
@@ -11,11 +12,7 @@ class MainShell extends ConsumerStatefulWidget {
   final Widget child;
   final int currentIndex;
 
-  const MainShell({
-    super.key,
-    required this.child,
-    required this.currentIndex,
-  });
+  const MainShell({super.key, required this.child, required this.currentIndex});
 
   @override
   ConsumerState<MainShell> createState() => _MainShellState();
@@ -39,14 +36,14 @@ class _MainShellState extends ConsumerState<MainShell> {
             icon: Badge(
               isLabelVisible: queueBadge > 0,
               label: Text('$queueBadge'),
-              child: const Icon(Icons.notifications_outlined),
+              child: const Icon(Icons.forum_outlined),
             ),
             selectedIcon: Badge(
               isLabelVisible: queueBadge > 0,
               label: Text('$queueBadge'),
-              child: const Icon(Icons.notifications),
+              child: const Icon(Icons.forum),
             ),
-            label: 'Pending',
+            label: 'Questions',
           ),
           const NavigationDestination(
             key: Key('tab-history'),
@@ -56,15 +53,16 @@ class _MainShellState extends ConsumerState<MainShell> {
           ),
           const NavigationDestination(
             key: Key('tab-apps'),
-            icon: Icon(Icons.apps_outlined),
-            selectedIcon: Icon(Icons.apps),
-            label: 'Apps',
+            icon: Icon(Icons.hub_outlined),
+            selectedIcon: Icon(Icons.hub),
+            label: 'Services',
+            tooltip: 'Connected services',
           ),
           const NavigationDestination(
             key: Key('tab-profile'),
             icon: Icon(Icons.person_outlined),
             selectedIcon: Icon(Icons.person),
-            label: 'Profile',
+            label: 'Account',
           ),
         ],
       ),
@@ -73,8 +71,9 @@ class _MainShellState extends ConsumerState<MainShell> {
         child: ListView(
           padding: EdgeInsets.zero,
           children: [
-            const DrawerHeader(
-              child: Text('OHPP', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+            const SafeArea(
+              bottom: false,
+              child: Padding(padding: EdgeInsets.all(24), child: Brand()),
             ),
             ListTile(
               key: const Key('drawer-settings'),
@@ -95,56 +94,21 @@ class _MainShellState extends ConsumerState<MainShell> {
               },
             ),
             ListTile(
-              key: const Key('drawer-security'),
-              leading: const Icon(Icons.security),
-              title: const Text('Security'),
-              onTap: () {
-                Navigator.pop(context);
-                context.push(AppRoutes.security);
-              },
-            ),
-            ListTile(
-              key: const Key('drawer-notifications'),
-              leading: const Icon(Icons.notifications_outlined),
-              title: const Text('Notifications'),
-              onTap: () {
-                Navigator.pop(context);
-                context.push(AppRoutes.notifications);
-              },
-            ),
-            ListTile(
               key: const Key('drawer-rules'),
               leading: const Icon(Icons.rule),
-              title: const Text('Participation Rules'),
+              title: const Text('Rules'),
               onTap: () {
                 Navigator.pop(context);
                 context.push(AppRoutes.rules);
               },
             ),
             ListTile(
-              key: const Key('drawer-developer'),
-              leading: const Icon(Icons.bug_report_outlined),
-              title: const Text('Developer'),
-              onTap: () {
-                Navigator.pop(context);
-                context.push(AppRoutes.developer);
-              },
-            ),
-            const Divider(),
-            ListTile(
-              key: const Key('drawer-about'),
-              leading: const Icon(Icons.info_outline),
-              title: const Text('About'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
               key: const Key('drawer-logout'),
               leading: const Icon(Icons.logout),
-              title: const Text('Logout'),
+              title: const Text('Sign out'),
               onTap: () {
                 Navigator.pop(context);
                 ref.read(authProvider.notifier).logout();
-                context.go(AppRoutes.login);
               },
             ),
           ],

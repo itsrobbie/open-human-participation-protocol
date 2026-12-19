@@ -89,15 +89,16 @@ function configuredOrigins(requesterOrigins, requesterId, requesterOrigin) {
 }
 
 export function createAlternate(
-  { origin, requesterId, requesterOrigin, requesterOrigins, username, password, participationChoice, forwarding },
+  { origin, requesterId, requesterOrigin, requesterOrigins, email, password, participationChoice, forwarding },
   request = fetch,
 ) {
-  if (!origin || !username || !password)
-    throw new Error('origin, username and password are required')
+  const validEmail = (value) => typeof value === 'string' && /^[^@\s]+@[^@\s]+$/.test(value)
+  if (!origin || !validEmail(email) || !password)
+    throw new Error('origin, email and password are required')
   if (new URL(origin).protocol !== 'https:') throw new Error('origin must be HTTPS')
   const origins = configuredOrigins(requesterOrigins, requesterId, requesterOrigin)
   const delegate = participationChoice?.delegate
-  if (delegate && (!delegate.username || !delegate.password || delegate.username === username))
+  if (delegate && (!validEmail(delegate.email) || !delegate.password || delegate.email === email))
     throw new Error('participationChoice requires separate delegate credentials')
   const { publicKey, privateKey: resolverPriv } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const raw = publicKey.export({ format: 'jwk' })
@@ -282,18 +283,20 @@ export function createAlternate(
 
       if (method === 'POST' && p === '/api/auth/login') {
         const body = input
-        if (body.username === username && secretEq(body.password ?? '', password))
-          return reply(200, { accessToken: sessionToken })
-        if (delegate && body.username === delegate.username && secretEq(body.password ?? '', delegate.password))
-          return reply(200, { accessToken: delegateToken })
+        if (!body || Object.keys(body).length !== 2 || typeof body.password !== 'string')
+          return reply(401, { error: 'invalid credentials' })
+        if (body.email === email && secretEq(body.password ?? '', password))
+          return reply(200, { accessToken: sessionToken, userId })
+        if (delegate && body.email === delegate.email && secretEq(body.password ?? '', delegate.password))
+          return reply(200, { accessToken: delegateToken, userId: delegateId })
         return reply(401, { error: 'invalid credentials' })
       }
       if (method === 'POST' && p === '/api/users/me') {
         if (delegate && token === delegateToken)
-          return reply(200, { id: delegateId, userId: delegateId, username: delegate.username })
+          return reply(200, { id: delegateId, userId: delegateId, email: delegate.email })
         if (token !== sessionToken) return reply(401, { error: 'unauthorized' })
 
-        return reply(200, { id: userId, userId, username })
+        return reply(200, { id: userId, userId, email })
       }
       if (method === 'POST' && p === '/api/devices') {
         if (token !== sessionToken) return reply(401, { error: 'unauthorized' })
@@ -679,7 +682,7 @@ async function readBody(req) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const {
-    ORIGIN, REQUESTER_ID, REQUESTER_ORIGIN, REQUESTER_ORIGINS, DEMO_USERNAME, DEMO_PASSWORD, TLS_CERT, TLS_KEY,
+    ORIGIN, REQUESTER_ID, REQUESTER_ORIGIN, REQUESTER_ORIGINS, DEMO_EMAIL, DEMO_PASSWORD, TLS_CERT, TLS_KEY,
     FORWARD_RESOLVER, FORWARD_APP_ID, OHPP_SDK_URL,
   } = process.env
   let forwarding
@@ -693,7 +696,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     requesterId: REQUESTER_ID,
     requesterOrigin: REQUESTER_ORIGIN,
     requesterOrigins: REQUESTER_ORIGINS === undefined ? undefined : JSON.parse(REQUESTER_ORIGINS),
-    username: DEMO_USERNAME,
+    email: DEMO_EMAIL,
     password: DEMO_PASSWORD,
     forwarding,
   })

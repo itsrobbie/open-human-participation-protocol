@@ -10,7 +10,7 @@ export function ThemeToggle() {
     <button
       data-testid="ohpp.themetoggle.cycle"
       onClick={() => setTheme(next)}
-      className="text-slate-400 hover:text-white text-xs flex items-center gap-1"
+      className="nav-item flex items-center gap-2"
       aria-label={`Theme: ${label}. Click to switch.`}
       title={`Theme: ${label}`}
     >

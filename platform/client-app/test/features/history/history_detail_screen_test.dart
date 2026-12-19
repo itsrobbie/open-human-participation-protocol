@@ -5,10 +5,7 @@ import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/history/history_detail_screen.dart';
 
 void main() {
-  Widget buildDetail({
-    required Map<String, dynamic> entry,
-    ThemeData? theme,
-  }) {
+  Widget buildDetail({required Map<String, dynamic> entry, ThemeData? theme}) {
     return ProviderScope(
       child: MaterialApp(
         theme: theme ?? AppTheme.light(),
@@ -41,7 +38,7 @@ void main() {
       'summary': summary,
       'description': description,
       'status': status,
-      'decision': decision,
+      'answerSummary': decision,
       'ruleName': ruleName,
       'timestamp': timestamp,
       'resolvedAt': resolvedAt,
@@ -54,6 +51,103 @@ void main() {
   }
 
   group('HistoryDetailScreen', () {
+    testWidgets(
+      'Receipt uses the provider summary, reference and reported method',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(360, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(
+          buildDetail(
+            entry: {
+              'requestId': 'req-1',
+              'appId': 'repair.test',
+              'actionSummary': 'Visit day?',
+              'answerSummary': 'Friday',
+              'createdAt': '2026-01-04T10:00:00Z',
+              'resolvedAt': '2026-01-04T10:01:00Z',
+              'resolutionMethod': 'Device',
+              'status': 'Resolved',
+              'decisionPayload': 'internal data',
+            },
+          ),
+        );
+        expect(find.text('Visit day?'), findsOneWidget);
+        expect(find.text('Friday'), findsOneWidget);
+        expect(find.text('Direct from device'), findsOneWidget);
+        expect(find.text('req-1'), findsOneWidget);
+        expect(find.textContaining('receipt is unconfirmed'), findsOneWidget);
+        expect(find.textContaining('internal data'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Absent answer is explicit and expiry never implies a decision',
+      (tester) async {
+        await tester.pumpWidget(
+          buildDetail(
+            entry: {'status': 'Resolved', 'attestationPayload': 'private'},
+          ),
+        );
+        expect(find.text('Answer unavailable'), findsOneWidget);
+        expect(
+          find.byKey(const Key('detail-attestation-toggle')),
+          findsNothing,
+        );
+        await tester.pumpWidget(
+          buildDetail(
+            entry: {
+              'status': 'Expired',
+              'answerSummary': 'Friday',
+              'resolutionMethod': 'Device',
+            },
+          ),
+        );
+        expect(find.text('Friday'), findsNothing);
+        expect(find.text('Direct from device'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Delegated replies keep their method without revealing the answer or proof',
+      (tester) async {
+        await tester.pumpWidget(
+          buildDetail(
+            entry: {
+              'status': 'Resolved',
+              'resolutionMethod': 'Delegated',
+              'answerSummary': 'Friday',
+              'attestationPayload': 'private',
+              'deviceSignature': 'secret',
+            },
+          ),
+        );
+        expect(find.text('Delegated'), findsOneWidget);
+        expect(find.text('Friday'), findsNothing);
+        expect(
+          find.byKey(const Key('detail-attestation-toggle')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets('Raw decisions are never used as an answer fallback', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildDetail(
+          entry: {
+            'status': 'Resolved',
+            'decision': 'raw',
+            'decisionPayload': 'raw',
+          },
+        ),
+      );
+      expect(find.text('raw'), findsNothing);
+      expect(find.text('Answer unavailable'), findsOneWidget);
+    });
+
     testWidgets('HistoryDetail_ShowsFullInfo', (tester) async {
       await tester.pumpWidget(buildDetail(entry: makeEntry()));
       await tester.pumpAndSettle();
@@ -67,9 +161,9 @@ void main() {
     });
 
     testWidgets('HistoryDetail_AutoResponded_ShowsRuleName', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(ruleName: 'Low value auto-approve'),
-      ));
+      await tester.pumpWidget(
+        buildDetail(entry: makeEntry(ruleName: 'Low value auto-approve')),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('detail-rule-info')), findsOneWidget);
@@ -77,32 +171,43 @@ void main() {
     });
 
     testWidgets('HistoryDetail_WithTransaction_ShowsGrouping', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(
-          transactionId: 'txn-001',
-          transactionLabel: 'Pizza Order #1234',
+      await tester.pumpWidget(
+        buildDetail(
+          entry: makeEntry(
+            transactionId: 'txn-001',
+            transactionLabel: 'Pizza Order #1234',
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('detail-transaction')), findsOneWidget);
       expect(find.text('Pizza Order #1234'), findsOneWidget);
     });
 
-    testWidgets('HistoryDetail_AttestationExpand_ShowsCryptoInfo', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(
-          attestationPayload: '{"selectedOption":"approve"}',
-          deviceSignature: 'MEUCIQDfake...signature==',
+    testWidgets('HistoryDetail_AttestationExpand_ShowsCryptoInfo', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildDetail(
+          entry: makeEntry(
+            attestationPayload: '{"selectedOption":"approve"}',
+            deviceSignature: 'MEUCIQDfake...signature==',
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       // Attestation section should be collapsed initially
-      expect(find.byKey(const Key('detail-attestation-toggle')), findsOneWidget);
+      expect(
+        find.byKey(const Key('detail-attestation-toggle')),
+        findsOneWidget,
+      );
       expect(find.text('{"selectedOption":"approve"}'), findsNothing);
 
-      // Tap to expand
+      await tester.ensureVisible(
+        find.byKey(const Key('detail-attestation-toggle')),
+      );
       await tester.tap(find.byKey(const Key('detail-attestation-toggle')));
       await tester.pumpAndSettle();
 
@@ -113,12 +218,14 @@ void main() {
 
   group('Golden tests - history detail', () {
     testWidgets('history_detail_light', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(
-          attestationPayload: '{"selectedOption":"approve"}',
-          deviceSignature: 'MEUCIQDfake...signature==',
+      await tester.pumpWidget(
+        buildDetail(
+          entry: makeEntry(
+            attestationPayload: '{"selectedOption":"approve"}',
+            deviceSignature: 'MEUCIQDfake...signature==',
+          ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -128,10 +235,9 @@ void main() {
     });
 
     testWidgets('history_detail_dark', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(),
-        theme: AppTheme.dark(),
-      ));
+      await tester.pumpWidget(
+        buildDetail(entry: makeEntry(), theme: AppTheme.dark()),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -141,9 +247,9 @@ void main() {
     });
 
     testWidgets('history_detail_auto_responded_light', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(ruleName: 'Low value auto-approve'),
-      ));
+      await tester.pumpWidget(
+        buildDetail(entry: makeEntry(ruleName: 'Low value auto-approve')),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -153,10 +259,12 @@ void main() {
     });
 
     testWidgets('history_detail_auto_responded_dark', (tester) async {
-      await tester.pumpWidget(buildDetail(
-        entry: makeEntry(ruleName: 'Low value auto-approve'),
-        theme: AppTheme.dark(),
-      ));
+      await tester.pumpWidget(
+        buildDetail(
+          entry: makeEntry(ruleName: 'Low value auto-approve'),
+          theme: AppTheme.dark(),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(

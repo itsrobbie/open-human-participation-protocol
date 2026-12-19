@@ -33,7 +33,7 @@ test('all seven protocol types are resolved and interpreted by the Bank', async 
     { scenario: 'PaymentReference', answer: { kind: 'input', value: 'Bank browser reference' }, interpreted: 'Bank browser reference' },
     { scenario: 'TransferAmount', answer: { kind: 'input', value: '425' }, interpreted: '425' },
     { scenario: 'PaymentDate', answer: { kind: 'input', value: '2026-08-15' }, interpreted: '2026-08-15' },
-    { scenario: 'PaymentDateTime', answer: { kind: 'input', value: '2026-08-16T10:30' }, interpreted: '2026-08-16T10:30' },
+    { scenario: 'PaymentDateTime', answer: { kind: 'input', value: '2026-08-16T10:30' }, interpreted: new Date('2026-08-16T10:30').toISOString() },
     { scenario: 'HighValueAcknowledgement', answer: { kind: 'signature' }, interpreted: 'acknowledged' },
   ]
 

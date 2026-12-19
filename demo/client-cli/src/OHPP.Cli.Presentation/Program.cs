@@ -7,7 +7,7 @@ using OHPP.Cli.Services;
 // Kept alive for the process lifetime; disposal flushes on shutdown.
 using var telemetry = Observability.Init("ohpp.cli");
 
-// Explicit interactive provider-choice mode. Default behavior below is unchanged.
+// Explicit interactive provider-choice mode.
 var world = args.Contains("--world");
 if (world && !args.Contains("--choose"))
 {
@@ -171,61 +171,15 @@ catch (Exception ex)
 
 static async Task<CliConfig> RunSetup(ConfigurationService configService)
 {
-    const string resolverUrl = "http://resolver:8080";
-    const string keycloakTokenUrl = "http://keycloak:8080/realms/ohpp/protocol/openid-connect/token";
-    const string clientId = "ohpp-portal";
+    const string resolverUrl = "https://resolver:8443";
+    var (device, _) = await ChooseSession.SignInAsync(new HttpChooseTransport(), new Uri(resolverUrl),
+        Console.In, Console.Out, ReadPasswordAsync, CancellationToken.None, deviceName: "CLI Simulator");
+    if (device is null) Environment.Exit(1);
 
-    Console.Write("Username (default: demo): ");
-    var username = Console.ReadLine()?.Trim() ?? "";
-    if (string.IsNullOrEmpty(username)) username = "demo";
-
-    Console.Write("Password (default: demo): ");
-    var password = Console.ReadLine()?.Trim() ?? "";
-    if (string.IsNullOrEmpty(password)) password = "demo";
-
-    Console.WriteLine();
-    Console.WriteLine("Signing in...");
-
-    // Authenticate with Keycloak to get an identity token
-    using var http = new HttpClient();
-    var tokenBody = new FormUrlEncodedContent(new Dictionary<string, string>
-    {
-        ["client_id"] = clientId,
-        ["grant_type"] = "password",
-        ["username"] = username,
-        ["password"] = password,
-    });
-    var tokenResponse = await http.PostAsync(keycloakTokenUrl, tokenBody);
-    if (!tokenResponse.IsSuccessStatusCode)
-    {
-        Console.WriteLine("Sign-in failed. Check your credentials and that the dev stack is running.");
-        Environment.Exit(1);
-    }
-    var tokenJson = System.Text.Json.JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
-    var accessToken = tokenJson.RootElement.GetProperty("access_token").GetString()!;
-
-    // Create user profile in Resolver (idempotent)
-    http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
-    await http.PostAsync($"{resolverUrl}/api/users/me", null);
-
-    // Register a CLI device
-    Console.WriteLine("Registering CLI device...");
-    var deviceBody = new System.Net.Http.StringContent(
-        System.Text.Json.JsonSerializer.Serialize(new { name = "CLI Simulator", deviceType = "cli" }),
-        System.Text.Encoding.UTF8, "application/json");
-    var deviceResponse = await http.PostAsync($"{resolverUrl}/api/devices", deviceBody);
-    if (!deviceResponse.IsSuccessStatusCode)
-    {
-        Console.WriteLine($"Could not register device: HTTP {(int)deviceResponse.StatusCode}");
-        Environment.Exit(1);
-    }
-    var deviceJson = System.Text.Json.JsonDocument.Parse(await deviceResponse.Content.ReadAsStringAsync());
-    var deviceToken = deviceJson.RootElement.GetProperty("deviceToken").GetString()!;
-
-    var config = await configService.ConfigureAsync(deviceToken, resolverUrl);
+    var config = await configService.ConfigureAsync(device.Token, resolverUrl);
     Console.WriteLine();
     Console.WriteLine("━━━ READY ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    Console.WriteLine($"  Signed in as: {username}");
+    Console.WriteLine($"  Signed in as: {device.Email}");
     Console.WriteLine($"  Resolver:     {config.ResolverUrl}");
     Console.WriteLine($"  Device:       CLI Simulator (ES256 key pair generated)");
     Console.WriteLine();

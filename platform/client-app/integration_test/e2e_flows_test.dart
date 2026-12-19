@@ -1,20 +1,13 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-import 'package:ohpp_client/app.dart';
-import 'package:ohpp_client/features/login/login_screen.dart';
-import 'package:ohpp_client/shared/providers/apps_provider.dart';
-import 'package:ohpp_client/shared/providers/auth_provider.dart';
-import 'package:ohpp_client/shared/providers/history_provider.dart';
-import 'package:ohpp_client/shared/providers/pending_provider.dart';
-import 'package:ohpp_client/shared/providers/rules_provider.dart';
-
+import 'e2e_app_harness.dart';
 import 'e2e_helpers.dart';
+import 'support/ohpp_attester.dart' show pumpUntil;
+import 'support/ohpp_lifecycle_driver.dart';
 
 /// Comprehensive E2E tests covering real user journeys through the Flutter UI
 /// against the real Docker backend (make dev).
@@ -36,56 +29,12 @@ void main() {
 
   // --- Shared setup ---
 
-  Widget buildApp() {
-    return ProviderScope(
-      overrides: [
-        loginProvider.overrideWith((ref) {
-          return LoginNotifier(onLogin: (username, password) async {
-            final client = HttpClient();
-            final request = await client.postUrl(Uri.parse(
-                '$e2eKeycloakUrl/realms/$e2eRealm/protocol/openid-connect/token'));
-            request.headers.contentType =
-                ContentType('application', 'x-www-form-urlencoded');
-            request.write(Uri(queryParameters: {
-              'grant_type': 'password',
-              'client_id': e2eClientId,
-              'username': username,
-              'password': password,
-            }).query);
-            final response = await request.close();
-            final body = await response.transform(utf8.decoder).join();
-            client.close();
-            if (response.statusCode != 200) return false;
-            final json = jsonDecode(body) as Map<String, dynamic>;
-            final token = json['access_token'] as String?;
-            if (token == null) return false;
-            ref.read(authProvider.notifier).login(
-                  userId: username, accessToken: token);
-            return true;
-          });
-        }),
-        pendingProvider.overrideWith((ref) =>
-            PendingNotifier(dataSource: _PendingSource(e2eResolverUrl, ref))),
-        historyProvider.overrideWith((ref) =>
-            HistoryNotifier(dataSource: _HistorySource(e2eResolverUrl, ref))),
-        rulesProvider.overrideWith((ref) =>
-            RulesNotifier(dataSource: _RulesSource(e2eResolverUrl, ref))),
-        appsProvider.overrideWith((ref) =>
-            AppsNotifier(dataSource: _AppsSource(e2eResolverUrl, ref))),
-      ],
-      child: const OhppApp(),
-    );
-  }
+  Widget buildApp() => E2EHarness.create().buildAppForAuth();
 
   Future<void> loginAndWait(WidgetTester tester) async {
-    await tester.enterText(
-        find.byKey(const Key('login-username')), e2eTestUsername);
-    await tester.enterText(
-        find.byKey(const Key('login-password')), e2eTestPassword);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('login-submit')));
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
+    final driver = OhppLifecycleDriver(tester);
+    await driver.completeOnboarding();
+    await driver.uiLogin(e2eTestEmail, e2eTestPassword);
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -102,9 +51,9 @@ void main() {
 
       // With no seeded requests, should show empty or list
       // (other tests may have left data, so we check structure exists)
-      expect(find.text('Pending'), findsWidgets);
+      expect(find.text('Questions'), findsWidgets);
       final hasContent =
-          find.byKey(const Key('pending-list')).evaluate().isNotEmpty ||
+          OhppLifecycleDriver.questionCards.evaluate().isNotEmpty ||
           find.byKey(const Key('pending-empty')).evaluate().isNotEmpty;
       expect(hasContent, isTrue);
     });
@@ -119,10 +68,10 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
-      // The Pending screen should render without crash
-      expect(find.text('Pending'), findsWidgets);
+      // The Questions screen should render without crash
+      expect(find.text('Questions'), findsWidgets);
       // Should show either the list or empty state (both are valid)
-      final hasList = find.byKey(const Key('pending-list')).evaluate().isNotEmpty;
+      final hasList = OhppLifecycleDriver.questionCards.evaluate().isNotEmpty;
       final hasEmpty = find.byKey(const Key('pending-empty')).evaluate().isNotEmpty;
       expect(hasList || hasEmpty, isTrue,
           reason: 'Pending screen should show list or empty state');
@@ -135,18 +84,12 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
-      // Pull-to-refresh is only available when the RefreshIndicator has a scrollable child.
-      // If we're on the empty state, the list still wraps in a RefreshIndicator.
-      final scrollables = find.byType(Scrollable);
-      if (scrollables.evaluate().length >= 2) {
-        // The second scrollable is typically the list content (first is the tab bar)
-        await tester.fling(scrollables.at(1), const Offset(0, 300), 1000);
-        await tester.pump(const Duration(seconds: 2));
-        await tester.pumpAndSettle();
-      }
+      await tester.fling(find.byKey(const Key('pending-list')),
+          const Offset(0, 300), 1000);
+      await tester.pumpAndSettle();
 
       // App should still be functional after refresh attempt
-      expect(find.text('Pending'), findsWidgets);
+      expect(find.text('Questions'), findsWidgets);
     });
   });
 
@@ -163,14 +106,14 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tap the first pending card (if any exist)
-      final card = find.byKey(const Key('pending-card-0'));
-      if (card.evaluate().isEmpty) {
+      final cards = OhppLifecycleDriver.questionCards;
+      if (cards.evaluate().isEmpty) {
         // No pending requests available - test passes vacuously
         // (This tests the UI interaction, not data seeding)
         return;
       }
 
-      await tester.tap(card);
+      await tester.tap(cards.first);
       await tester.pumpAndSettle();
 
       // Detail sheet should be visible
@@ -185,10 +128,10 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
-      final card = find.byKey(const Key('pending-card-0'));
-      if (card.evaluate().isEmpty) return; // No pending data
+      final cards = OhppLifecycleDriver.questionCards;
+      if (cards.evaluate().isEmpty) return; // No pending data
 
-      await tester.tap(card);
+      await tester.tap(cards.first);
       await tester.pumpAndSettle();
 
       // Detail sheet should be visible with some form of response input
@@ -204,27 +147,31 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
-      final card = find.byKey(const Key('pending-card-0'));
-      if (card.evaluate().isEmpty) return; // No pending data
+      final cards = OhppLifecycleDriver.questionCards;
+      if (cards.evaluate().isEmpty) return; // No pending data
 
-      await tester.tap(card);
+      await tester.tap(cards.first);
       await tester.pumpAndSettle();
 
       // Find and tap the first available option chip
-      final chips = find.byType(ChoiceChip);
+      final chips = find.byWidgetPredicate(
+          (widget) => widget is ChoiceChip && widget.onSelected != null);
       if (chips.evaluate().isEmpty) return; // Not a select-type request
 
+      await tester.ensureVisible(chips.first);
       await tester.tap(chips.first);
       await tester.pumpAndSettle();
 
       // Tap submit
-      await tester.tap(find.byKey(const Key('detail-submit')));
-      await tester.pump(const Duration(seconds: 3));
+      final submit = find.byKey(const Key('detail-submit'));
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await pumpUntil(tester, find.text('Response submitted'));
       await tester.pumpAndSettle();
 
-      // Sheet should close (back on Pending screen)
+      // The sheet should close after successful delivery.
       expect(find.byKey(const Key('detail-header')), findsNothing);
-      expect(find.text('Pending'), findsWidgets);
+      expect(find.text('Questions'), findsWidgets);
     });
   });
 
@@ -285,8 +232,8 @@ void main() {
         await tester.tap(card);
         await tester.pumpAndSettle();
 
-        // Should navigate to detail screen
-        expect(find.text('Details'), findsOneWidget);
+        await pumpUntil(tester, find.text('Answer record'));
+        expect(find.text('Answer record'), findsOneWidget);
       }
     });
   });
@@ -305,9 +252,10 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
-      expect(find.text('Apps'), findsWidgets);
-      // Should have apps list or empty state
-      final hasList = find.byKey(const Key('apps-list')).evaluate().isNotEmpty;
+      expect(find.text('Connected services'), findsWidgets);
+      // The list also wraps the connection error state.
+      final hasList =
+          find.byKey(const Key('app-card-0')).evaluate().isNotEmpty;
       final hasEmpty = find.byKey(const Key('apps-empty')).evaluate().isNotEmpty;
       expect(hasList || hasEmpty, isTrue);
     });
@@ -349,11 +297,10 @@ void main() {
       // Enter invalid link
       await tester.enterText(
           find.byKey(const Key('paste-challenge-field')), 'not-a-valid-link');
-      await tester.tap(find.byKey(const Key('paste-challenge-submit')));
-      await tester.pumpAndSettle();
+      await OhppLifecycleDriver(tester).reviewPastedLink();
 
-      // Should show error snackbar
-      expect(find.textContaining('Invalid'), findsWidgets);
+      expect(find.text('Paste the full OHPP link or code from the service.'),
+          findsOneWidget);
     });
 
     testWidgets('paste valid ohpp:// link with expired challenge shows error',
@@ -380,11 +327,10 @@ void main() {
       await tester.enterText(
           find.byKey(const Key('paste-challenge-field')),
           'ohpp://register?challenge=$expired');
-      await tester.tap(find.byKey(const Key('paste-challenge-submit')));
-      await tester.pumpAndSettle();
+      await OhppLifecycleDriver(tester).reviewPastedLink();
 
-      // Should show expired error
-      expect(find.textContaining('expired'), findsWidgets);
+      expect(find.text('This link expired. Ask the service for a new link.'),
+          findsOneWidget);
     });
 
     testWidgets('tap app card opens detail sheet', (tester) async {
@@ -584,8 +530,8 @@ void main() {
       await tester.tap(find.byKey(const Key('tab-profile')));
       await tester.pumpAndSettle();
 
-      // Profile screen should render (no crash)
-      expect(find.byType(Scaffold), findsWidgets);
+      expect(find.text('Account'), findsWidgets);
+      expect(find.text(e2eTestEmail), findsOneWidget);
     });
 
     testWidgets('drawer settings navigates to settings screen', (tester) async {
@@ -721,149 +667,4 @@ void main() {
       expect(afterSubmit.any((r) => r['requestId'] == requestId), isFalse);
     });
   });
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// Data Sources (real backend via HttpClient)
-// ═══════════════════════════════════════════════════════════════════════════════
-
-class _PendingSource implements PendingDataSource {
-  final String _baseUrl;
-  final Ref _ref;
-  _PendingSource(this._baseUrl, this._ref);
-  String? get _token => _ref.read(authProvider).accessToken;
-
-  @override
-  List<Map<String, dynamic>> getCached() => [];
-
-  @override
-  Future<List<Map<String, dynamic>>> fetchPending() async {
-    if (_token == null) return [];
-    final client = HttpClient();
-    final request = await client
-        .getUrl(Uri.parse('$_baseUrl/api/participation-requests/pending'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    client.close();
-    if (response.statusCode != 200) return [];
-    return (jsonDecode(body) as List).cast<Map<String, dynamic>>();
-  }
-}
-
-class _HistorySource implements HistoryDataSource {
-  final String _baseUrl;
-  final Ref _ref;
-  _HistorySource(this._baseUrl, this._ref);
-  String? get _token => _ref.read(authProvider).accessToken;
-
-  @override
-  Future<Map<String, dynamic>> fetchHistory(
-      {required int page, required int pageSize}) async {
-    if (_token == null) return {'items': [], 'totalCount': 0};
-    final client = HttpClient();
-    final request = await client.getUrl(Uri.parse(
-        '$_baseUrl/api/participation-requests/history?page=$page&pageSize=$pageSize'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    client.close();
-    if (response.statusCode != 200) return {'items': [], 'totalCount': 0};
-    return jsonDecode(body) as Map<String, dynamic>;
-  }
-}
-
-class _RulesSource implements RulesDataSource {
-  final String _baseUrl;
-  final Ref _ref;
-  _RulesSource(this._baseUrl, this._ref);
-  String? get _token => _ref.read(authProvider).accessToken;
-
-  @override
-  Future<List<Map<String, dynamic>>> fetchRules() async {
-    if (_token == null) return [];
-    final client = HttpClient();
-    final request = await client.getUrl(Uri.parse('$_baseUrl/api/rules'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    client.close();
-    if (response.statusCode != 200) return [];
-    return (jsonDecode(body) as List).cast<Map<String, dynamic>>();
-  }
-
-  @override
-  Future<Map<String, dynamic>> createRule(Map<String, dynamic> data) async {
-    final client = HttpClient();
-    final request = await client.postUrl(Uri.parse('$_baseUrl/api/rules'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    request.headers.contentType = ContentType.json;
-    request.write(jsonEncode(data));
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    client.close();
-    if (response.statusCode == 201) return jsonDecode(body) as Map<String, dynamic>;
-    return data;
-  }
-
-  @override
-  Future<Map<String, dynamic>> updateRule(
-      String id, Map<String, dynamic> data) async {
-    final client = HttpClient();
-    final request = await client.putUrl(Uri.parse('$_baseUrl/api/rules/$id'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    request.headers.contentType = ContentType.json;
-    request.write(jsonEncode(data));
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    client.close();
-    if (response.statusCode == 200) return jsonDecode(body) as Map<String, dynamic>;
-    return {...data, 'id': id};
-  }
-
-  @override
-  Future<void> deleteRule(String id) async {
-    final client = HttpClient();
-    final request = await client.deleteUrl(Uri.parse('$_baseUrl/api/rules/$id'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    await request.close();
-    client.close();
-  }
-}
-
-class _AppsSource implements AppsDataSource {
-  final String _baseUrl;
-  final Ref _ref;
-  _AppsSource(this._baseUrl, this._ref);
-  String? get _token => _ref.read(authProvider).accessToken;
-
-  @override
-  Future<List<Map<String, dynamic>>> fetchApps() async {
-    if (_token == null) return [];
-    final client = HttpClient();
-    final request =
-        await client.getUrl(Uri.parse('$_baseUrl/api/registrations'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    client.close();
-    if (response.statusCode != 200) return [];
-    return (jsonDecode(body) as List).cast<Map<String, dynamic>>();
-  }
-
-  @override
-  Future<void> revokeApp(String appId) async {
-    final client = HttpClient();
-    final request =
-        await client.deleteUrl(Uri.parse('$_baseUrl/api/registrations/$appId'));
-    request.headers.set('Authorization', 'Bearer $_token');
-    await request.close();
-    client.close();
-  }
-
-  @override
-  Future<void> setNotificationPreference(String appId, bool enabled) async {}
-
-  @override
-  Future<Map<String, dynamic>> processChallenge(String base64Payload) async => {};
 }

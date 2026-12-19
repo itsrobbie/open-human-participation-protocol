@@ -3,25 +3,60 @@
 @tailwind utilities;
 
 @layer base {
-  /* A11Y-01: Global focus-visible ring for all interactive elements */
-  :focus-visible {
-    @apply outline-2 outline-offset-2 outline-indigo-500 dark:outline-indigo-400;
+  :root { color-scheme: light; }
+  :root.dark { color-scheme: dark; }
+  body {
+    @apply bg-brand-paper text-brand-dark antialiased dark:bg-slate-900 dark:text-slate-100;
+    overflow-wrap: anywhere;
+    line-height: 1.6;
   }
+  :focus-visible { @apply outline outline-2 outline-offset-4 outline-brand-primary dark:outline-blue-300; }
+  :focus:not(:focus-visible) { outline: none; }
+  h1, h2 { @apply tracking-tight; }
+  button:disabled { @apply cursor-not-allowed opacity-60; }
+  summary { @apply cursor-pointer font-semibold; }
+  dt { @apply text-sm text-slate-600 dark:text-slate-300; }
+  dd { @apply font-semibold; }
+}
 
-  /* Remove default outline since we're using focus-visible */
-  :focus:not(:focus-visible) {
-    outline: none;
+@layer components {
+  .wordmark { @apply inline-flex items-center gap-2 text-xl font-extrabold tracking-tight; }
+  .dark .signal path { fill: #88aaff; }
+  .nav-item {
+    @apply min-h-11 rounded-lg px-2.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700;
   }
+  .nav-item[aria-current="page"] {
+    @apply bg-indigo-50 font-semibold text-brand-primary dark:bg-slate-700 dark:text-blue-200;
+  }
+  .skip-to-content {
+    @apply sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-brand-primary focus:px-4 focus:py-3 focus:text-white;
+  }
+  .reading { @apply mx-auto max-w-2xl space-y-5; }
+  .page-title { @apply text-3xl font-bold leading-tight tracking-tight sm:text-4xl; }
+  .eyebrow { @apply flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-600 dark:text-slate-300; }
+  .eyebrow::before { content: ''; @apply h-2 w-2 shrink-0 rounded-full bg-brand-accent; }
+  .highlight { @apply text-brand-primary dark:text-blue-300; }
+  .muted { @apply text-slate-600 dark:text-slate-300; }
+  .panel {
+    @apply min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800 sm:p-7;
+  }
+  .actions { @apply flex flex-wrap items-center gap-3; }
+  .primary, .secondary, .danger {
+    @apply inline-flex min-h-11 max-w-full items-center justify-center rounded-xl px-4 py-2.5 text-center text-sm font-semibold transition-colors;
+  }
+  .primary { @apply bg-brand-primary text-white enabled:hover:bg-brand-primary-hover; }
+  a.primary:hover { @apply bg-brand-primary-hover; }
+  .secondary { @apply bg-slate-100 text-brand-dark hover:bg-slate-200 dark:bg-slate-700 dark:text-white dark:hover:bg-slate-600; }
+  .danger { @apply border border-red-200 text-red-800 hover:bg-red-50 dark:border-red-800 dark:text-red-200 dark:hover:bg-red-950; }
+  .text-link { @apply font-semibold text-brand-primary underline underline-offset-4 dark:text-blue-300; }
+  .field { @apply block text-sm font-semibold; }
+  .field input, .field textarea {
+    @apply mt-1.5 block w-full rounded-xl border border-slate-400 bg-white px-3 py-2.5 text-base font-normal dark:border-slate-500 dark:bg-slate-900;
+  }
+  .notice { @apply rounded-xl bg-indigo-50 p-4 text-sm leading-relaxed text-indigo-900 dark:bg-blue-950 dark:text-blue-100; }
+  .problem { @apply rounded-xl bg-red-50 p-4 text-sm leading-relaxed text-red-900 dark:bg-red-950 dark:text-red-100; }
 }
 
-body {
-  @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-900 dark:text-slate-100;
-}
-
-/* A11Y-03: Skip-to-content link — hidden until focused */
-.skip-to-content {
-  @apply absolute -top-10 left-4 z-[100] bg-indigo-600 text-white px-4 py-2 rounded-md text-sm font-medium transition-all;
-}
-.skip-to-content:focus {
-  @apply top-4;
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

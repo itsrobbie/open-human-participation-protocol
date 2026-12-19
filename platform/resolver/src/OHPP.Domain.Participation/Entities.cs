@@ -31,6 +31,7 @@ public sealed class DeviceParticipationRequest
     public string? Category { get; init; }
     public required string Type { get; init; }
     public IReadOnlyList<DeviceRequestOption>? Options { get; init; }
+    public bool Masked { get; init; }
     public DateTimeOffset? Expiry { get; init; }
     public DateTimeOffset ReceivedAt { get; init; }
     public string? TransactionId { get; init; }
@@ -68,6 +69,7 @@ public sealed class ParticipationRecord
 
 public sealed class ParticipationRule
 {
+    public const string ConsentedLabelField = "autoRespondOptionLabel";
     public const string RequiredDeviceAuthLevel = "requiredDevice";
 
     public Guid Id { get; set; }

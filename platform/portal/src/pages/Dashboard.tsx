@@ -1,125 +1,102 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { api } from '../api/client'
 import { ErrorState } from '../components/ErrorState'
 import { DashboardSkeleton } from '../components/Skeleton'
 
-const ONBOARDING_DISMISSED_KEY = 'ohpp_onboarding_dismissed'
-
 export function Dashboard() {
-  const { data: summary, isLoading, error, refetch } = useQuery({
+  const { data: summary, error, refetch } = useQuery({
     queryKey: ['user-summary'],
     queryFn: api.getUserSummary,
+    refetchOnMount: 'always',
+  })
+  const devices = useQuery({
+    queryKey: ['devices'],
+    queryFn: api.getDevices,
+    refetchOnMount: 'always',
+    enabled: !!summary,
   })
 
-  const [dismissed, setDismissed] = useState(() =>
-    localStorage.getItem(ONBOARDING_DISMISSED_KEY) === 'true'
-  )
-
-  const dismiss = () => {
-    localStorage.setItem(ONBOARDING_DISMISSED_KEY, 'true')
-    setDismissed(true)
-  }
-
-  if (isLoading) return <DashboardSkeleton />
   if (error) return <ErrorState message="Failed to load dashboard." onRetry={() => refetch()} />
+  if (!summary) return <DashboardSkeleton />
 
-  const hasDevice = summary!.activeDevices > 0
-  const hasApp = summary!.activeApps > 0
-  const hasPending = summary!.pendingCount > 0
-  const allDone = hasDevice && hasApp
+  const { pendingCount, activeApps, activeDevices } = summary
+  const firstSteps = !activeApps && !pendingCount
+  const keyed = devices.data?.some(device => device.isActive && device.hasKey)
+  const count = pendingCount === 1 ? '1 question' : pendingCount + ' questions'
+  const stats = [
+    { slug: 'pending-requests', label: 'Questions waiting', value: pendingCount, to: '/pending' },
+    { slug: 'connected-apps', label: 'Connected services', value: activeApps, to: '/apps' },
+    { slug: 'devices', label: 'Devices', value: activeDevices, to: '/devices' },
+  ] as const
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold mb-6" data-testid="ohpp.dashboard.heading">Dashboard</h1>
-
-      {/* Onboarding guide — shows until user dismisses it */}
-      {!dismissed && (
-        <div className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-700 rounded-lg p-6 mb-6">
-          <div className="flex items-start justify-between mb-3">
-            <h2 className="font-semibold text-indigo-900 dark:text-indigo-200">
-              {allDone ? 'You\'re all set!' : 'Get started'}
-            </h2>
-            <button
-              data-testid="ohpp.dashboard.dismiss-onboarding"
-              onClick={dismiss}
-              className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-100 text-sm"
-              aria-label="Dismiss getting started guide"
-            >
-              Dismiss
-            </button>
-          </div>
-
-          {allDone ? (
-            <p className="text-sm text-indigo-700 dark:text-indigo-300">
-              Your account is set up. When connected apps need your participation, requests will appear on the{' '}
-              <Link to="/pending" className="font-medium underline">Pending</Link> page.
-              {hasPending && <span className="font-medium"> You have {summary!.pendingCount} pending now.</span>}
+    <div className="space-y-6">
+      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
+        <section className="panel flex flex-col items-start justify-center gap-5 sm:p-10">
+          <p className="eyebrow" data-testid="ohpp.dashboard.welcome">Welcome</p>
+          <h1 className="page-title sm:text-5xl" data-testid="ohpp.dashboard.heading">
+            {firstSteps ? 'Connect your first service' : pendingCount ? count + ' waiting' : 'No questions waiting'}
+          </h1>
+          {devices.isError ? (
+            <ErrorState message="We couldn’t check where you can answer." onRetry={() => devices.refetch()} />
+          ) : !devices.data ? (
+            <p role="status">Checking devices…</p>
+          ) : keyed ? (
+            <p className="notice" data-testid="ohpp.dashboard.handoff">
+              Open OHPP on your enrolled device to answer. You can manage your account here, but you can’t reply or assign questions in this browser while a device key is active.
             </p>
           ) : (
-            <ol className="text-sm text-indigo-700 dark:text-indigo-300 space-y-3">
-              <li className="flex items-start gap-3">
-                <StepIndicator done={hasDevice} number={1} />
-                <span className={hasDevice ? 'line-through opacity-60' : ''}>
-                  <Link to="/devices" className="font-medium underline">Enable web approvals</Link> — register this browser so you can respond to requests here.
-                </span>
-              </li>
-              <li className="flex items-start gap-3">
-                <StepIndicator done={hasApp} number={2} />
-                <span className={hasApp ? 'line-through opacity-60' : ''}>
-                  <Link to="/register-app" className="font-medium underline">Connect an app</Link> — paste the connection link from the app you want to use.
-                </span>
-              </li>
-              <li className="flex items-start gap-3">
-                <StepIndicator done={hasPending} number={3} />
-                <span className={hasPending ? 'line-through opacity-60' : ''}>
-                  When the app needs your participation, respond on the{' '}
-                  <Link to="/pending" className="font-medium underline">Pending</Link> page.
-                </span>
-              </li>
-            </ol>
+            <p className="muted max-w-md">{firstSteps
+              ? 'Get an invitation from a service you use. You can answer eligible questions in this browser without adding a device.'
+              : 'You can answer eligible questions here. Questions that require an enrolled device stay restricted.'}</p>
           )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-        <StatCard label="Devices" value={summary!.activeDevices} />
-        <StatCard label="Connected Apps" value={summary!.activeApps} />
-        <StatCard label="Pending Requests" value={summary!.pendingCount} />
+          <div className="actions">
+            {firstSteps && <Link className="primary" data-testid="ohpp.dashboard.start" to="/register-app">Connect a service</Link>}
+            <Link className={firstSteps || keyed ? 'secondary' : 'primary'} data-testid="ohpp.dashboard.questions" to="/pending">
+              {firstSteps ? 'Skip for now' : 'View questions'}
+            </Link>
+            {keyed && <Link className="text-link" to="/devices" data-testid="ohpp.dashboard.devices">Manage devices</Link>}
+          </div>
+        </section>
+        <section className="rounded-2xl bg-brand-dark p-6 text-white dark:border dark:border-slate-700 sm:p-8">
+          <h2 className="text-xl font-bold">{firstSteps ? 'How it works' : 'Your next steps'}</h2>
+          {firstSteps ? (
+            <ol className="mt-5 space-y-5">
+              {[
+                ['Check the invitation', 'Paste the link and check the domain before you share your account ID.'],
+                ['Choose how to answer', 'Read the question and options. Decide whether to reply or leave it for later.'],
+                ['Find the record', 'Open History to review your reply. Check the outcome with the service.'],
+              ].map(([title, detail], index) => (
+                <li key={title} className="flex gap-4">
+                  <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-primary font-bold">{index + 1}</span>
+                  <div><h3 className="font-semibold">{title}</h3><p className="mt-1 text-sm text-slate-200">{detail}</p></div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="mt-4 divide-y divide-white/20">
+              <Link className="block py-4 hover:underline" to="/history" data-testid="ohpp.dashboard.history">
+                <strong>Review history →</strong>
+                <span className="mt-1 block text-sm text-slate-200">Find previous replies. Check with the service for the outcome.</span>
+              </Link>
+              <Link className="block py-4 hover:underline" to="/apps" data-testid="ohpp.dashboard.services">
+                <strong>Manage services →</strong>
+                <span className="mt-1 block text-sm text-slate-200">Connect another service or stop future questions from one you no longer use.</span>
+              </Link>
+            </div>
+          )}
+        </section>
       </div>
-
-      <div className="bg-white dark:bg-slate-800 rounded-lg p-6 shadow-sm dark:shadow-slate-900/20 border border-gray-200 dark:border-slate-700" data-testid="ohpp.dashboard.welcome">
-        <h2 className="text-lg font-semibold mb-2">Welcome, {summary!.displayName}</h2>
-        <p className="text-gray-600 dark:text-slate-400 text-sm">{summary!.email}</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {stats.map(stat => (
+          <Link key={stat.slug} to={stat.to} className="panel flex items-center justify-between gap-3 hover:border-brand-primary"
+            data-testid={`ohpp.dashboard.stat.${stat.slug}`}>
+            <span className="font-medium">{stat.label}</span>
+            <strong className="highlight text-3xl tabular-nums">{stat.value}</strong>
+          </Link>
+        ))}
       </div>
-    </div>
-  )
-}
-
-function StepIndicator({ done, number }: { done: boolean; number: number }) {
-  if (done) {
-    return (
-      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-500 text-white text-xs flex items-center justify-center">
-        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-        </svg>
-      </span>
-    )
-  }
-  return (
-    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-indigo-600 text-white text-xs flex items-center justify-center font-bold">
-      {number}
-    </span>
-  )
-}
-
-function StatCard({ label, value }: { label: string; value: number }) {
-  const slug = label.toLowerCase().replace(/\s+/g, '-')
-  return (
-    <div className="bg-white dark:bg-slate-800 rounded-lg p-5 shadow-sm dark:shadow-slate-900/20 border border-gray-200 dark:border-slate-700" data-testid={`ohpp.dashboard.stat.${slug}`}>
-      <p className="text-sm text-gray-500 dark:text-slate-400">{label}</p>
-      <p className="text-3xl font-bold mt-1">{value}</p>
     </div>
   )
 }

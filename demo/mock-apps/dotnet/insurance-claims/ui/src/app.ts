@@ -1,3 +1,4 @@
+import { renderSVG } from 'uqr'
 import createClient from 'openapi-fetch'
 import type { components, paths } from './schema'
 
@@ -64,6 +65,7 @@ function showApp() {
 }
 
 function signOut(message = '') {
+  clearChallenge()
   token = null
   sessionStorage.removeItem('ohpp-insurance-token')
   element('app').hidden = true
@@ -429,6 +431,7 @@ async function loadConnectionStatus() {
     element('ohpp-result').textContent = readableError(error, 'Could not load the connection status.')
     return
   }
+  if (result.connected) clearChallenge()
   const status = element('ohpp-status')
   status.textContent = result.connected ? 'Connected to the Resolver' : 'Not connected to the Resolver'
   status.className = result.connected ? 'success' : 'muted'
@@ -438,21 +441,41 @@ async function loadConnectionStatus() {
   badge.className = `badge ${result.connected ? 'badge-connected' : 'badge-disconnected'}`
 }
 
+const challengeUriEl = element<HTMLTextAreaElement>('challenge-uri')
+const challengeQr = element<HTMLImageElement>('challenge-qr')
+let challengeVersion = 0
+let expiryTimer: number | undefined
+
+function clearChallenge() {
+  challengeVersion++
+  window.clearTimeout(expiryTimer)
+  challengeQr.removeAttribute('src')
+  challengeUriEl.value = ''
+  element('challenge-panel').hidden = true
+  element('ohpp-result').textContent = ''
+}
+
 element('generate-challenge').addEventListener('click', async () => {
+  clearChallenge()
+  const version = challengeVersion
   const { data: challenge, error } = await client.POST('/api/ohpp/generate-challenge')
+  if (version !== challengeVersion) return
   if (!challenge) {
     element('ohpp-result').textContent = readableError(error, 'Could not generate a registration challenge.')
     return
   }
-  element<HTMLTextAreaElement>('challenge-uri').value = challenge.challengeUri
+  const remaining = Date.parse(challenge.expiresAt) - Date.now()
+  if (!(remaining > 0)) return
+  challengeUriEl.value = challenge.challengeUri
+  challengeQr.src = 'data:image/svg+xml,' + encodeURIComponent(renderSVG(challengeUriEl.value, { border: 4, ecc: 'M' }))
+  expiryTimer = window.setTimeout(clearChallenge, remaining)
   element('challenge-panel').hidden = false
   element('ohpp-result').className = 'status success'
-  element('ohpp-result').textContent = 'Challenge ready. Copy and paste into the Portal "Connect App" page.'
+  element('ohpp-result').textContent = 'Private connection link ready.'
 })
 
 element('copy-challenge').addEventListener('click', () => {
-  const uri = element<HTMLTextAreaElement>('challenge-uri').value
-  void navigator.clipboard.writeText(uri)
+  void navigator.clipboard.writeText(challengeUriEl.value)
   element('ohpp-result').className = 'status success'
   element('ohpp-result').textContent = 'Challenge URI copied to clipboard.'
 })
@@ -470,7 +493,7 @@ element('disconnect-ohpp').addEventListener('click', async () => {
     element('ohpp-result').textContent = readableError(error, 'Could not revoke the connection.')
     return
   }
-  element('challenge-panel').hidden = true
+  clearChallenge()
   element('ohpp-result').className = 'status success'
   element('ohpp-result').textContent = 'Resolver credentials revoked. Generate a new challenge to reconnect.'
   await loadConnectionStatus()

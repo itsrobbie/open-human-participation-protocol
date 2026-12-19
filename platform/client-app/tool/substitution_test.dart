@@ -79,9 +79,11 @@ void main() {
     inMemorySecureStorage();
     final opt = Platform.environment['OHPP_OPTION'];
     if ((opt ?? '').isEmpty) fail('OHPP_OPTION is required');
-    if ([e2eResolverUrl, e2eKeycloakUrl].any(
-      (u) => !{'localhost', '127.0.0.1', '::1'}.contains(Uri.parse(u).host),
-    )) {
+    if (!{
+      'localhost',
+      '127.0.0.1',
+      '::1',
+    }.contains(Uri.parse(e2eResolverUrl).host)) {
       fail('local network only');
     }
     final link =
@@ -92,14 +94,15 @@ void main() {
     final parsed = ChallengeParser().parse(link);
     if (!parsed.isSuccess) fail('invalid challenge URI');
     final exp = parsed.challenge!.appId;
-    final token = await _real(
+    final account = await _real(
       t,
-      () => getAccessToken().timeout(const Duration(seconds: 60)),
+      () => fixtureAccount(e2eResolverUrl).timeout(const Duration(seconds: 60)),
     );
-    if (token == null) fail('fixture identity unavailable');
+    if (account == null) fail('fixture identity unavailable');
     final dev = await _real(
       t,
-      () => setupDevice(token).timeout(const Duration(seconds: 60)),
+      () =>
+          setupDevice(account.accessToken).timeout(const Duration(seconds: 60)),
     );
     if (dev == null) fail('device enrollment failed');
     final harness = E2EHarness.create(
@@ -108,10 +111,7 @@ void main() {
     );
     await _rv(t, () => harness.registerDeviceKey());
     await t.pumpWidget(
-      harness.buildAppSignedIn(
-        identityToken: token,
-        deviceToken: dev.deviceToken,
-      ),
+      harness.buildAppSignedIn(account: account, deviceToken: dev.deviceToken),
     );
     await _until(
       t,

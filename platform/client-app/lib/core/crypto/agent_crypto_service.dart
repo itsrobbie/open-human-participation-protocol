@@ -23,7 +23,7 @@ import 'package:pointycastle/export.dart';
 ///
 /// This must never be selected on a release/device build. Selection happens
 /// once at the composition root via the build-time anti-agent mode flag.
-class AgentCryptoService implements CryptoServiceInterface {
+class AgentCryptoService implements DeviceKeyStore {
   final FlutterSecureStorage _storage;
 
   static const _keyPrivateD = 'ohpp_agent_ec_private_d';
@@ -36,6 +36,15 @@ class AgentCryptoService implements CryptoServiceInterface {
       : _storage = storage;
 
   static final ECDomainParameters _p256 = ECDomainParameters('prime256v1');
+
+  @override
+  Future<DevicePublicKey?> existingPublicKey() async {
+    if (!await _loadKeyPair()) return null;
+    return DevicePublicKey(
+      publicKeyPem: _encodeSpkiPem(_publicKey!),
+      algorithm: _algorithm,
+    );
+  }
 
   @override
   Future<DevicePublicKey> ensurePublicKey() async {
@@ -80,16 +89,21 @@ class AgentCryptoService implements CryptoServiceInterface {
 
   // --- key material ---------------------------------------------------------
 
-  Future<void> _ensureKeyPair() async {
-    if (_privateKey != null && _publicKey != null) return;
+  Future<bool> _loadKeyPair() async {
+    if (_privateKey != null && _publicKey != null) return true;
 
     final storedD = await _storage.read(key: _keyPrivateD);
     if (storedD != null) {
       final d = BigInt.parse(storedD, radix: 16);
       _privateKey = ECPrivateKey(d, _p256);
       _publicKey = ECPublicKey(_p256.G * d, _p256);
-      return;
+      return true;
     }
+    return false;
+  }
+
+  Future<void> _ensureKeyPair() async {
+    if (await _loadKeyPair()) return;
 
     // Generate a fresh P-256 keypair and persist the private scalar.
     final gen = KeyGenerator('EC')

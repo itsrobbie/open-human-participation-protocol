@@ -136,11 +136,11 @@ The reference provider sends requests through its device inbox and event stream.
 
 ## Participation controls
 
-- **Automatic answers** apply to future single-select requests that match the saved app ID and category and still offer the chosen option. The Resolver evaluates enabled rules in priority order. An earlier matching rule can take precedence. A tie or an unsupported condition leaves the request for review.
+- **Automatic answers** apply to future single-select requests that match the saved app ID and category and still offer the exact option key and label. Recreate older automatic choices without a saved label. The Resolver evaluates enabled rules in priority order. An earlier matching rule can take precedence. A tie or an unsupported condition leaves the request for review.
 - **Manual delegation** assigns one pending single-select request to another user on the same Resolver. Both accounts must be eligible for browser approvals. The delegate gets the question and its options in their inbox. After assignment, only that delegate can answer. The Requester receives the signed delegated result with a nested answer.
 - **Required device** takes precedence over automatic rules. The reference provider requires the device when the authenticated app ID and exact category match either a configured scope or an enabled device choice. By default it binds the request to the eligible iOS enrollment and its key at intake if exactly one is available. Browser replies and delegation are unavailable for that request. Rule edits and changes in enrollment cannot relax the requirement on a pending request. Without the required active enrollment, the request stays unanswered.
 
-Manage saved choices in **Portal → Pending → Saved choices**. This includes compatible rules you created with another client on the same provider. Disabling one choice leaves your other rules in place. Check for other matching rules if you want to answer every request yourself.
+Manage saved choices in **Portal → Questions → Saved choices**. This includes compatible rules you created with another client on the same provider. Disabling one choice leaves your other rules in place. Check for other matching rules if you want to answer every request yourself.
 
 When Portal saves a choice, it uses the pending request ID as the `Idempotency-Key` header on the provider’s `POST /api/rules` endpoint. Retrying the same save for that user, request and choice returns the existing rule while it remains unchanged. If you lose the response, check Saved choices before trying again. A different pending request can create another rule. This is a reference-provider API convention.
 

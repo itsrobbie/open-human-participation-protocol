@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using OHPP.Domain.Shared;
 
 namespace OHPP.Domain.Auth;
@@ -21,7 +22,7 @@ public interface IIdentityBroker
     /// <summary>
     /// Create a new end-user account with the provider and return its tokens so
     /// the caller is immediately authenticated (no second round-trip). Fails with
-    /// <see cref="Error.Conflict"/> if the username/email already exists and
+    /// <see cref="Error.Conflict"/> if the email already exists and
     /// <see cref="Error.Validation"/> for a rejected password/email.
     /// </summary>
     Task<Result<BrokeredAuth>> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default);
@@ -40,16 +41,26 @@ public interface IIdentityBroker
     Task<Result<BrokeredAuth>> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default);
 }
 
-/// <summary>New-account details supplied by the client (never the provider).</summary>
-public sealed record RegisterRequest(
-    string Username,
-    string Email,
-    string Password,
-    string? FirstName = null,
-    string? LastName = null);
+/// <summary>Credentials shared by account creation and sign-in.</summary>
+public abstract record EmailCredentials(string Email, string Password)
+{
+    public Error? Validate()
+    {
+        // Accept a bare address only. MailAddress also accepts display names and comments.
+        if (string.IsNullOrWhiteSpace(Email) || Email.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            || !MailAddress.TryCreate(Email, out var address) || address.Address != Email
+            || Uri.CheckHostName(address.Host) != UriHostNameType.Dns)
+            return Error.Validation("A valid email is required.", []);
+        if (string.IsNullOrWhiteSpace(Password))
+            return Error.Validation("A password is required.", []);
 
-/// <summary>Credentials for an existing account.</summary>
-public sealed record AuthenticateRequest(string Username, string Password);
+        return null;
+    }
+}
+
+public sealed record RegisterRequest(string Email, string Password) : EmailCredentials(Email, Password);
+
+public sealed record AuthenticateRequest(string Email, string Password) : EmailCredentials(Email, Password);
 
 /// <summary>
 /// The tokens the broker hands back. Provider-agnostic on purpose: the client

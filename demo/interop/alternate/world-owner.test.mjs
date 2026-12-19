@@ -23,7 +23,7 @@ function run(action, response, id = parent, status = 200) {
   `
   return spawnSync(process.execPath, ['--input-type=module', '-'], {
     input: mock + script, encoding: 'utf8', timeout: 5000,
-    env: { ORIGIN: origin, ACTION: action, REQUEST_ID: id, DEMO_USERNAME: 'owner', DEMO_PASSWORD: 'example' },
+    env: { ORIGIN: origin, ACTION: action, REQUEST_ID: id, DEMO_EMAIL: 'owner@example.test', DEMO_PASSWORD: 'example' },
   })
 }
 
@@ -39,7 +39,7 @@ test('owner stdin actions stay on Alternate and print only the paste value or wi
     assert.equal(result.stdout, output + '\n')
     const path = link ? '/api/forwarding/challenge' : '/api/participation/' + parent + '/forward'
     assert.deepEqual(result.stderr.trim().split('\n').map(line => JSON.parse(line)), [
-      [origin + '/api/auth/login', 'POST', null, '{"username":"owner","password":"example"}', 'error', true],
+      [origin + '/api/auth/login', 'POST', null, '{"email":"owner@example.test","password":"example"}', 'error', true],
       [origin + path, method, 'Bearer fixture', null, 'error', true],
     ])
   }

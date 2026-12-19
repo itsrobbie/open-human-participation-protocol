@@ -769,6 +769,7 @@ flutter-test-e2e: ## Run Flutter E2E on a booted iOS simulator against the dev s
 	echo "Running E2E tests on simulator $$SIM_ID..."; \
 	cd platform/client-app && flutter test integration_test/ -d "$$SIM_ID" \
 		--dart-define=OHPP_ANTI_AGENT_MODE=test \
+		--dart-define=OHPP_HEADLESS_PICKERS=true \
 		--dart-define=OTEL_ENDPOINT=$(if $(OTEL_ENDPOINT),$(OTEL_ENDPOINT),http://localhost:4318) \
 		--dart-define=CRASH_DSN=$(if $(CRASH_DSN),$(CRASH_DSN),$(SEEDED_CRASH_DSN)) \
 		--dart-define=E2E_PIZZA_URL=$(if $(E2E_PIZZA_URL),$(E2E_PIZZA_URL),http://localhost:5030) \
@@ -834,6 +835,7 @@ flutter-e2e-device: ## Validation sign-off: automated E2E on a WIRED physical de
 			--target=integration_test/$$t.dart \
 			-d "$(FLUTTER_DEVICE_ID)" \
 			--dart-define=OHPP_ANTI_AGENT_MODE=test \
+			--dart-define=OHPP_HEADLESS_PICKERS=true \
 			$(FLUTTER_DEVICE_E2E_DEFINES) \
 			--dart-define=OTEL_ENDPOINT=$(if $(OTEL_ENDPOINT),$(OTEL_ENDPOINT),http://$(FLUTTER_DEVICE_HOST):4318) \
 			|| exit 1; \

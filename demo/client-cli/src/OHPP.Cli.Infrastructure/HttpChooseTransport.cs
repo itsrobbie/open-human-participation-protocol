@@ -6,18 +6,24 @@ using OHPP.Cli.Infrastructure.Generated;
 
 namespace OHPP.Cli.Infrastructure;
 
-// Generated operations omit the response bodies needed for login and device enrollment.
 public sealed class HttpChooseTransport(Func<HttpMessageHandler>? handlerFactory = null) : IChooseTransport
 {
     private HttpClient CreateClient(Uri origin) =>
         new(handlerFactory?.Invoke() ?? new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = origin };
 
-    public async Task<string?> LoginAsync(Uri origin, string username, string password, CancellationToken cancellationToken = default)
+    public async Task<string?> LoginAsync(Uri origin, string email, string password, CancellationToken cancellationToken = default)
     {
-        using var response = await SendAsync(origin, HttpMethod.Post, "/api/auth/login",
-            JsonContent(new { username, password }), accessToken: null, cancellationToken);
-        if (!response.IsSuccessStatusCode) return null;
-        return await ReadStringPropertyAsync(response, "accessToken", "access_token", cancellationToken);
+        using var http = CreateClient(origin);
+        try
+        {
+            var response = await new ResolverApiClient(http).LoginAsync(
+                new LoginBody { Email = email, Password = password }, cancellationToken);
+            return response.AccessToken;
+        }
+        catch (ApiException)
+        {
+            return null;
+        }
     }
 
     public async Task<bool> EnsureUserAsync(Uri origin, string accessToken, CancellationToken cancellationToken = default) =>
@@ -26,8 +32,12 @@ public sealed class HttpChooseTransport(Func<HttpMessageHandler>? handlerFactory
 
     public async Task<(string? DeviceToken, Guid DeviceId)> CreateDeviceAsync(Uri origin, string accessToken, string deviceName, CancellationToken cancellationToken = default)
     {
-        using var response = await SendAsync(origin, HttpMethod.Post, "/api/devices",
-            JsonContent(new { name = deviceName, deviceType = "cli" }), accessToken, cancellationToken);
+        // The generated CreateDevice operation omits the enrollment response body.
+        using var http = CreateClient(origin);
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var body = new CreateDeviceRequest { Name = deviceName, DeviceType = "cli" };
+        using var content = new StringContent(Newtonsoft.Json.JsonConvert.SerializeObject(body), Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/api/devices", content, cancellationToken);
         if (!response.IsSuccessStatusCode) return (null, Guid.Empty);
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
@@ -56,33 +66,5 @@ public sealed class HttpChooseTransport(Func<HttpMessageHandler>? handlerFactory
         {
             return ex.StatusCode == 401 ? IdentityOperationResult.Unauthorized : IdentityOperationResult.Failed;
         }
-    }
-
-    private async Task<HttpResponseMessage> SendAsync(
-        Uri origin, HttpMethod method, string path, HttpContent? content,
-        string? accessToken, CancellationToken cancellationToken)
-    {
-        using var client = CreateClient(origin);
-        using var request = new HttpRequestMessage(method, path) { Content = content };
-        if (accessToken is not null)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        return await client.SendAsync(request, cancellationToken);
-    }
-
-    private static StringContent JsonContent(object value) =>
-        new(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");
-
-    private static async Task<string?> ReadStringPropertyAsync(
-        HttpResponseMessage response, string first, string second, CancellationToken cancellationToken)
-    {
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        foreach (var name in new[] { first, second })
-        {
-            if (document.RootElement.TryGetProperty(name, out var property)
-                && property.ValueKind == JsonValueKind.String)
-                return property.GetString();
-        }
-        return null;
     }
 }

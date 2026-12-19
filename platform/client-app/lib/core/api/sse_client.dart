@@ -83,7 +83,7 @@ class SseClient {
     if (!_connected) return; // disconnected while awaiting the token
     final hasToken = token != null && token.isNotEmpty;
     DevLog.instance.info('sse',
-        '→ connecting to $baseUrl/api/devices/me/events (auth=${hasToken ? 'present' : 'NONE'})');
+        '→ connecting to /api/devices/me/events (auth=${hasToken ? 'present' : 'NONE'})');
     if (!hasToken) {
       DevLog.instance.warning('sse',
           'No auth token for SSE; server will 401. Live push disabled (poll fallback covers it).');
@@ -101,7 +101,7 @@ class SseClient {
         _handleChunk(chunk);
       },
       onError: (Object error) {
-        DevLog.instance.error('sse', 'Stream error', detail: error.toString());
+        DevLog.instance.error('sse', 'Stream error', detail: error.runtimeType.toString());
         _handleDisconnect();
       },
       onDone: () {
@@ -117,7 +117,7 @@ class SseClient {
     _parser.addChunk(chunk);
     for (final frame in _parser.drain()) {
       _reconnectAttempts = 0; // a real frame proves the connection is healthy
-      DevLog.instance.debug('sse', 'event: ${frame.event}');
+      DevLog.instance.debug('sse', 'Received an event');
       onEvent(SseEvent(type: frame.event, data: frame.data));
     }
   }

@@ -4,21 +4,21 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../test/support/fixture_account.dart';
+
+export '../test/support/fixture_account.dart';
+
 /// Backend URLs for the dev stack (make dev).
 ///
 /// Default to localhost so the simulator/CI path is unchanged. Override at
 /// build time (e.g. running on a physical device that reaches the backend over
 /// a LAN/tailnet host) via:
-///   --dart-define=E2E_KEYCLOAK_URL=http://<host>:8080
-///   --dart-define=E2E_RESOLVER_URL=http://<host>:5050
+///   --dart-define=E2E_KEYCLOAK_URL=http://localhost:8080
+///   --dart-define=E2E_RESOLVER_URL=http://localhost:5050
 const e2eKeycloakUrl =
     String.fromEnvironment('E2E_KEYCLOAK_URL', defaultValue: 'http://localhost:8080');
 const e2eResolverUrl =
     String.fromEnvironment('E2E_RESOLVER_URL', defaultValue: 'http://localhost:5050');
-const e2eRealm = 'ohpp';
-const e2eClientId = 'ohpp-portal';
-const e2eTestUsername = 'demo';
-const e2eTestPassword = 'demo';
 
 /// Sets up the platform channel mock that bypasses biometric authentication
 /// and provides test crypto signatures. This allows E2E tests to run on
@@ -57,28 +57,11 @@ void teardownPlatformChannelOverrides() {
       .setMockMethodCallHandler(const MethodChannel('dev.ohpp/crypto'), null);
 }
 
-/// Obtain a Keycloak access token for the demo user.
-Future<String?> getAccessToken() async {
-  final client = HttpClient();
-  final request = await client.postUrl(
-    Uri.parse('$e2eKeycloakUrl/realms/$e2eRealm/protocol/openid-connect/token'),
-  );
-  request.headers.contentType = ContentType('application', 'x-www-form-urlencoded');
-  request.write(Uri(queryParameters: {
-    'grant_type': 'password',
-    'client_id': e2eClientId,
-    'username': e2eTestUsername,
-    'password': e2eTestPassword,
-  }).query);
+Future<String?> getAccessToken() async =>
+    (await fixtureAccount(e2eResolverUrl))?.accessToken;
 
-  final response = await request.close();
-  final body = await response.transform(utf8.decoder).join();
-  client.close();
-
-  if (response.statusCode != 200) return null;
-  final json = jsonDecode(body) as Map<String, dynamic>;
-  return json['access_token'] as String?;
-}
+Future<String?> getAccessTokenFor(String email, String password) async =>
+    (await fixtureAccount(e2eResolverUrl, email: email, password: password))?.accessToken;
 
 /// Create a device via the Portal API and return its device token.
 /// This simulates the mobile device registration step.

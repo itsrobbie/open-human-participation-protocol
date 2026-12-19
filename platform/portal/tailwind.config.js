@@ -5,12 +5,14 @@ export default {
   theme: {
     extend: {
       colors: {
+        indigo: { 50: '#eef3ff', 100: '#dee7ff', 500: '#416afa', 600: '#184BEB', 700: '#1237B5', 900: '#142c72' },
         brand: {
-          primary: '#6366f1',
-          'primary-hover': '#4f46e5',
-          accent: '#10b981',
-          'accent-hover': '#059669',
-          dark: '#0f172a',
+          paper: '#F8F7F2',
+          primary: '#184BEB',
+          'primary-hover': '#1237B5',
+          accent: '#FF5B30',
+          'accent-hover': '#D63C13',
+          dark: '#101D3B',
         },
       },
       keyframes: {

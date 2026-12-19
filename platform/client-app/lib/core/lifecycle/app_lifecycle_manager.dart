@@ -1,9 +1,8 @@
-import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:ohpp_client/core/api/sse_client.dart';
 import 'package:ohpp_client/core/lifecycle/pending_poller.dart';
 import 'package:ohpp_client/shared/providers/auth_provider.dart';
@@ -19,7 +18,9 @@ final sseClientProvider = Provider<SseClient?>((ref) => null);
 final sseConnectedProvider = StateProvider<bool>((ref) => false);
 
 /// Provider for the offline queue drain callback.
-final offlineQueueDrainProvider = Provider<Future<void> Function()?>((ref) => null);
+final offlineQueueDrainProvider = Provider<Future<void> Function()?>(
+  (ref) => null,
+);
 
 /// Widget that manages app lifecycle events:
 /// - On login: connects SSE, triggers full sync
@@ -33,12 +34,13 @@ class AppLifecycleManager extends ConsumerStatefulWidget {
   const AppLifecycleManager({super.key, required this.child});
 
   @override
-  ConsumerState<AppLifecycleManager> createState() => _AppLifecycleManagerState();
+  ConsumerState<AppLifecycleManager> createState() =>
+      _AppLifecycleManagerState();
 }
 
 class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
     with WidgetsBindingObserver {
-  bool _sseConnected = false;
+  SseClient? _activeStream;
 
   /// Foreground poller: keeps the pending list live even though the SSE push
   /// transport isn't a working stream yet. Started alongside SSE, stopped on
@@ -59,7 +61,6 @@ class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _disconnectSse();
-    _poller.stop();
     super.dispose();
   }
 
@@ -87,14 +88,14 @@ class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
   }
 
   void _connectSse() {
-    if (_sseConnected) {
+    if (_activeStream != null) {
       _syncPoller();
       return;
     }
     final sseClient = ref.read(sseClientProvider);
     if (sseClient != null) {
+      _activeStream = sseClient;
       sseClient.connect();
-      _sseConnected = true;
     }
     // Start the backup poller now; it will back off once SSE reports live.
     _syncPoller();
@@ -102,10 +103,10 @@ class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
 
   void _disconnectSse() {
     _poller.stop();
-    if (!_sseConnected) return;
-    final sseClient = ref.read(sseClientProvider);
-    sseClient?.disconnect();
-    _sseConnected = false;
+    // Teardown can run after Riverpod has detached this widget.
+    final stream = _activeStream;
+    _activeStream = null;
+    stream?.disconnect();
   }
 
   /// Poll only while attached (SSE requested) AND the SSE stream is NOT live.
@@ -113,7 +114,7 @@ class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
   void _syncPoller() {
     final sseLive = ref.read(sseConnectedProvider);
     final authed = ref.read(authProvider).state == AuthState.authenticated;
-    if (_sseConnected && authed && !sseLive) {
+    if (_activeStream != null && authed && !sseLive) {
       _poller.start();
     } else {
       _poller.stop();
@@ -124,8 +125,10 @@ class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
   Widget build(BuildContext context) {
     // When SSE goes live, stop polling; when it drops, resume polling.
     ref.listen<bool>(sseConnectedProvider, (previous, next) {
+      // Disconnect publishes synchronously, even during widget teardown.
+      if (_activeStream == null) return;
       _syncPoller();
-      if (next) {
+      if (next && ref.read(authProvider).state == AuthState.authenticated) {
         // A fresh push connection just came up; reconcile once immediately so
         // anything missed during the gap shows up without waiting for a push.
         ref.read(pendingProvider.notifier).refresh();
@@ -138,9 +141,9 @@ class _AppLifecycleManagerState extends ConsumerState<AppLifecycleManager>
           previous?.state != AuthState.authenticated) {
         // Just logged in: connect SSE
         _connectSse();
-      } else if (next.state == AuthState.unauthenticated &&
+      } else if (next.state != AuthState.authenticated &&
           previous?.state == AuthState.authenticated) {
-        // Logged out: disconnect SSE
+        // Sign-out and repair both suspend device traffic.
         _disconnectSse();
       }
     });

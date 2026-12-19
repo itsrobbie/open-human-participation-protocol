@@ -9,11 +9,19 @@ import 'package:ohpp_client/features/pending/attestation_builder.dart';
 /// Unlike the previous AdaptiveCryptoService, this does NOT silently fall back
 /// to a software/dev signer. If the platform crypto is unavailable, signing
 /// fails loudly — a real build must never degrade the anti-agent guarantee.
-class RealCryptoService implements FaceIdSigner {
+class RealCryptoService implements FaceIdSigner, DeviceKeyStore {
   final CryptoService _platform;
 
   RealCryptoService({CryptoService? platform})
       : _platform = platform ?? CryptoService();
+
+  @override
+  Future<DevicePublicKey?> existingPublicKey() async {
+    final pem = await _platform.existingPublicKey();
+    if (pem == null) return null;
+    if (pem.isEmpty) throw const FormatException();
+    return DevicePublicKey(publicKeyPem: pem, algorithm: 'ES256');
+  }
 
   @override
   Future<DevicePublicKey> ensurePublicKey() async {

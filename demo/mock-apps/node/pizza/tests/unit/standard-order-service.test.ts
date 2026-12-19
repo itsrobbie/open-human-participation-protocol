@@ -188,6 +188,10 @@ describe('StandardOrderService', () => {
     const result = await service.checkout({ userId: 'user-1', items: validItems, deliveryAddress: validAddress });
     expect(result.success).toBe(true);
     expect(ohppClient.sendRequest).toHaveBeenCalledTimes(1);
+    const { action, options } = vi.mocked(ohppClient.sendRequest).mock.calls[0][0];
+    expect(action.description).toContain('\n\nDelivery fee: £2.99\n\nTotal: £12.98');
+    expect(action.description).toContain('Answer yourself. Automatic or delegated answers cancel this order.');
+    expect(options).toContainEqual({ key: 'cancel', label: 'Cancel this order' });
     expect(result.order?.status).toBe('pending_confirmation');
     expect(result.order?.participationRequestId).toBe(LINKED_REQUEST_ID);
     expect(result.order).toMatchObject({ resolverBaseUrl: 'https://resolver:8443', challengeId: 'ch', registrationId: 'r1' });

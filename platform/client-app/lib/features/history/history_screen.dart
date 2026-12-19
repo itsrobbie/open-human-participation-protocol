@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import 'package:ohpp_client/core/theme/app_colors.dart';
 import 'package:ohpp_client/shared/providers/history_provider.dart';
+
+import 'receipt.dart';
 
 /// Paginated history list with search and filter.
 class HistoryScreen extends ConsumerStatefulWidget {
@@ -16,6 +16,34 @@ class HistoryScreen extends ConsumerStatefulWidget {
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   bool _isSearching = false;
+  bool _opening = false;
+  bool _detailError = false;
+
+  Future<void> _open(Map<String, dynamic> item) async {
+    if (_opening) return;
+    setState(() {
+      _opening = true;
+      _detailError = false;
+    });
+    final Map<String, dynamic> detail;
+    try {
+      detail = await ref.read(historyProvider.notifier).detail(item);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _opening = false;
+          _detailError = true;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _opening = false);
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      widget.onEntryTap?.call(detail);
+    }
+  }
+
   String? _statusFilter;
   final _searchController = TextEditingController();
   final _scrollController = ScrollController();
@@ -50,26 +78,42 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
         _scrollController.position.maxScrollExtent - 100) {
       // Near bottom - trigger load more if needed
       final state = ref.read(historyProvider);
-      if (state.hasMore && !state.isLoading) {
+      if (state.hasMore && !state.isLoading && state.error == null) {
         ref.read(historyProvider.notifier).loadMore();
       }
     }
   }
 
-  List<Map<String, dynamic>> _filterEntries(List<Map<String, dynamic>> entries) {
+  List<Map<String, dynamic>> _filterEntries(
+    List<Map<String, dynamic>> entries,
+  ) {
     var result = entries;
 
     final query = _searchController.text.toLowerCase();
     if (query.isNotEmpty) {
-      result = result.where((e) {
-        final summary = (e['summary'] as String? ?? '').toLowerCase();
-        final appId = (e['appId'] as String? ?? '').toLowerCase();
-        return summary.contains(query) || appId.contains(query);
-      }).toList();
+      result =
+          result.where((e) {
+            final receipt = Receipt(e);
+            return [
+              receipt.question,
+              receipt.answer,
+              receipt.service,
+              receipt.reference,
+              receipt.field('appName'),
+            ].any((value) => value?.toLowerCase().contains(query) ?? false);
+          }).toList();
     }
 
     if (_statusFilter != null) {
-      result = result.where((e) => e['status'] == _statusFilter).toList();
+      result =
+          result
+              .where(
+                (e) =>
+                    _statusFilter == 'auto'
+                        ? Receipt(e).automatic
+                        : Receipt(e).status == _statusFilter,
+              )
+              .toList();
     }
 
     return result;
@@ -81,21 +125,22 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: _isSearching
-            ? TextField(
-                key: const Key('history-search-field'),
-                controller: _searchController,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'Search history...',
-                  border: InputBorder.none,
-                ),
-                onChanged: (_) => setState(() {}),
-              )
-            : const Text('History'),
+        title:
+            _isSearching
+                ? TextField(
+                  key: const Key('history-search-field'),
+                  controller: _searchController,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: 'Search history...',
+                    border: InputBorder.none,
+                  ),
+                )
+                : const Text('History'),
         actions: [
           IconButton(
             key: const Key('history-search-toggle'),
+            tooltip: _isSearching ? 'Close search' : 'Search history',
             icon: Icon(_isSearching ? Icons.close : Icons.search),
             onPressed: () {
               setState(() {
@@ -111,7 +156,29 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       body: Column(
         children: [
           _buildFilterChips(),
-          Expanded(child: _buildBody(state)),
+          if (_opening)
+            const LinearProgressIndicator(
+              semanticsLabel: 'Opening answer record',
+            ),
+          if (_detailError)
+            Semantics(
+              liveRegion: true,
+              child: const Text(
+                'Couldn’t open the record. Tap it to try again.',
+              ),
+            ),
+          if (state.error != null)
+            TextButton.icon(
+              onPressed: ref.read(historyProvider.notifier).fetchFirstPage,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Couldn’t load history. Retry'),
+            ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: ref.read(historyProvider.notifier).fetchFirstPage,
+              child: _buildBody(state),
+            ),
+          ),
         ],
       ),
     );
@@ -146,7 +213,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
           const SizedBox(width: 8),
           _FilterChip(
             key: const Key('history-filter-auto'),
-            label: 'Auto-responded',
+            label: 'Automatic',
             selected: _statusFilter == 'auto',
             onSelected: () => setState(() => _statusFilter = 'auto'),
           ),
@@ -161,246 +228,98 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     }
 
     if (state.error != null && state.entries.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 48, color: AppColors.red),
-            const SizedBox(height: 12),
-            Text(state.error!, style: const TextStyle(color: AppColors.slate500)),
-          ],
-        ),
-      );
+      return const SizedBox.shrink();
     }
-
     final entries = _filterEntries(state.entries);
-
-    if (entries.isEmpty) {
-      return Center(
-        key: const Key('history-empty'),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.history, size: 64, color: AppColors.slate300),
-            const SizedBox(height: 16),
-            const Text(
-              'No history yet',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Your participation history will appear here.',
-              style: TextStyle(color: AppColors.slate500),
-            ),
-          ],
-        ),
-      );
-    }
-
     return ListView.builder(
       key: const Key('history-list'),
+      physics: const AlwaysScrollableScrollPhysics(),
       controller: _scrollController,
-      itemCount: entries.length + (state.hasMore ? 1 : 0),
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      itemCount:
+          (entries.isEmpty ? 1 : entries.length) + (state.hasMore ? 1 : 0),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
       itemBuilder: (context, index) {
-        if (index >= entries.length) {
+        if (entries.isEmpty && index == 0) {
           return Padding(
-            key: const Key('history-load-more'),
-            padding: const EdgeInsets.all(16),
-            child: const Center(child: CircularProgressIndicator()),
+            key: const Key('history-empty'),
+            padding: const EdgeInsets.symmetric(vertical: 64, horizontal: 16),
+            child: Column(
+              children: [
+                Icon(
+                  Icons.history,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  state.entries.isEmpty
+                      ? 'No history yet'
+                      : 'No matches in loaded history',
+                  style: Theme.of(context).textTheme.titleLarge,
+                  textAlign: TextAlign.center,
+                ),
+                if (state.entries.isEmpty)
+                  const Text(
+                    'Open an answered question here to check its record.',
+                    textAlign: TextAlign.center,
+                  ),
+              ],
+            ),
           );
         }
-
+        if (index >= entries.length) {
+          return TextButton(
+            key: const Key('history-load-more'),
+            onPressed:
+                state.isLoading
+                    ? null
+                    : ref.read(historyProvider.notifier).loadMore,
+            child: Text(state.isLoading ? 'Loading…' : 'Load more'),
+          );
+        }
         final entry = entries[index];
-        return _HistoryCard(
+        final receipt = Receipt(entry);
+        final theme = Theme.of(context);
+        return Card(
           key: Key('history-card-$index'),
-          entry: entry,
-          index: index,
-          onTap: widget.onEntryTap != null
-              ? () => widget.onEntryTap!(entry)
-              : null,
+          child: InkWell(
+            onTap:
+                _opening || widget.onEntryTap == null
+                    ? null
+                    : () => _open(entry),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    receipt.service,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(receipt.question, style: theme.textTheme.titleMedium),
+                  if (receipt.answer case final answer?)
+                    Text(answer, style: theme.textTheme.bodyLarge),
+                  const SizedBox(height: 8),
+                  Text(
+                    [
+                      receipt.statusLabel,
+                      if (receipt.method case final method?) method,
+                    ].join(' · '),
+                  ),
+                  if (receipt.field('ruleName') case final name?
+                      when receipt.automatic)
+                    Text(name, key: Key('history-rule-badge-$index')),
+                  if (receipt.recorded ?? receipt.created case final stamp?)
+                    Text(stamp, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
         );
       },
-    );
-  }
-}
-
-class _HistoryCard extends StatelessWidget {
-  final Map<String, dynamic> entry;
-  final int index;
-  final VoidCallback? onTap;
-
-  const _HistoryCard({
-    super.key,
-    required this.entry,
-    required this.index,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final appId = entry['appId'] as String? ?? '';
-    final summary = entry['summary'] as String? ?? '';
-    final status = entry['status'] as String? ?? 'resolved';
-    final ruleName = entry['ruleName'] as String?;
-    final timestamp = entry['timestamp'] as String? ?? '';
-    final deviceName = entry['deviceName'] as String?;
-
-    return Card(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: AppColors.indigo.withValues(alpha: 0.1),
-                    child: Text(
-                      appId.isNotEmpty ? appId[0].toUpperCase() : '?',
-                      style: const TextStyle(
-                        color: AppColors.indigo,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          appId,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.slate500,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          summary,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  _StatusBadge(status: status),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  if (ruleName != null) ...[
-                    Container(
-                      key: Key('history-rule-badge-$index'),
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppColors.emerald.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.auto_awesome, size: 12, color: AppColors.emerald),
-                          const SizedBox(width: 4),
-                          Text(
-                            ruleName,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.emerald,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  if (deviceName != null) ...[
-                    Icon(Icons.phone_iphone, size: 12, color: AppColors.slate400),
-                    const SizedBox(width: 4),
-                    Text(
-                      deviceName,
-                      style: const TextStyle(fontSize: 11, color: AppColors.slate400),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  const Spacer(),
-                  Text(
-                    _formatTimestamp(timestamp),
-                    style: const TextStyle(fontSize: 11, color: AppColors.slate400),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _formatTimestamp(String timestamp) {
-    final dt = DateTime.tryParse(timestamp);
-    if (dt == null) return timestamp;
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    if (diff.inDays < 7) return '${diff.inDays}d ago';
-    return '${dt.day}/${dt.month}/${dt.year}';
-  }
-}
-
-class _StatusBadge extends StatelessWidget {
-  final String status;
-  const _StatusBadge({required this.status});
-
-  @override
-  Widget build(BuildContext context) {
-    Color color;
-    String label;
-
-    switch (status) {
-      case 'resolved':
-        color = AppColors.emerald;
-        label = 'Resolved';
-      case 'expired':
-        color = AppColors.slate400;
-        label = 'Expired';
-      case 'cancelled':
-        color = AppColors.red;
-        label = 'Cancelled';
-      case 'auto':
-        color = AppColors.emerald;
-        label = 'Auto';
-      default:
-        color = AppColors.amber;
-        label = status;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: color,
-        ),
-      ),
     );
   }
 }
@@ -423,8 +342,6 @@ class _FilterChip extends StatelessWidget {
       label: Text(label),
       selected: selected,
       onSelected: (_) => onSelected(),
-      selectedColor: AppColors.indigo.withValues(alpha: 0.1),
-      checkmarkColor: AppColors.indigo,
     );
   }
 }

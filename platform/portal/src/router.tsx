@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   createRootRoute,
   createRoute,
@@ -6,19 +7,20 @@ import {
   Outlet,
   Link,
   redirect,
+  useLocation,
 } from '@tanstack/react-router'
 import { Dashboard } from './pages/Dashboard'
 import { History } from './pages/History'
 import { Devices } from './pages/Devices'
 import { Apps } from './pages/Apps'
 import { Settings } from './pages/Settings'
-import { Login } from './pages/Login'
-import { Register } from './pages/Register'
+import { AuthPage } from './pages/AuthPage'
+import { invitationHash } from './invitation'
 import { Pending } from './pages/Pending'
 import { RegisterApp } from './pages/RegisterApp'
 import { ProtocolLab } from './pages/ProtocolLab'
-import { api } from './api/client'
-import { hasValidSession, clearTokens, startTokenRefreshTimer } from './auth/token'
+import { api, bindViewSession } from './api/client'
+import { hasValidSession, clearTokens, sessionId, sessionSubject, startTokenRefreshTimer } from './auth/token'
 import { Logo } from './components/Logo'
 import { ThemeToggle } from './components/ThemeToggle'
 
@@ -31,104 +33,98 @@ const rootRoute = createRootRoute({
 function AuthenticatedLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
-  // Start the background token refresh timer when authenticated
-  useEffect(() => {
+  const cache = useQueryClient()
+  const [session] = useState(() => ({ id: sessionId(), subject: sessionSubject() }))
+  const [changed, setChanged] = useState(false)
+  const invitation = useLocation({ select: location =>
+    location.pathname === '/register-app' ? invitationHash(location.hash) : '' })
+
+  useLayoutEffect(() => {
+    let active = true
     const stopRefresh = startTokenRefreshTimer()
-    return stopRefresh
-  }, [])
+    function check() {
+      if (session.id && session.id === sessionId() && session.subject === sessionSubject()) return true
+      // A refresh can finish after this layout has been replaced.
+      if (!active) return false
+      active = false
+      stopRefresh()
+      setChanged(true)
+      cache.clear()
+      return false
+    }
+    const unbind = bindViewSession(check)
+    window.addEventListener('storage', check)
+    window.addEventListener('pageshow', check)
+    check()
+    return () => {
+      active = false
+      stopRefresh()
+      unbind()
+      window.removeEventListener('storage', check)
+      window.removeEventListener('pageshow', check)
+    }
+  }, [cache, session])
+
+  if (changed) return (
+    <main className="reading">
+      <p role="alert" data-testid={invitation ? 'ohpp.registerapp.error' : 'ohpp.session.changed'}>
+        Your account or session changed. Sign in again to continue.
+      </p>
+      <Link to="/login" replace hash={invitation} className="primary"
+        data-testid={invitation ? 'ohpp.registerapp.sign-in' : 'ohpp.session.sign-in'}>Sign in again</Link>
+    </main>
+  )
 
   const navLinks = [
-    { to: '/' as const, label: 'Dashboard' },
-    { to: '/pending' as const, label: 'Pending' },
-    { to: '/history' as const, label: 'History' },
-    { to: '/devices' as const, label: 'Devices' },
-    { to: '/apps' as const, label: 'Apps' },
-    { to: '/register-app' as const, label: 'Connect App' },
+    { to: '/pending', label: 'Questions' },
+    { to: '/history', label: 'History' },
+    { to: '/apps', label: 'Connected services' },
+    { to: '/settings', label: 'Account' },
+    { to: '/devices', label: 'Devices' },
     ...(protocolLabEnabled ? [{ to: '/protocol-lab' as const, label: 'Protocol Lab' }] : []),
-  ]
+    { to: '/register-app', label: '+ Connect' },
+  ] as const
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900">
-      <a href="#main-content" className="skip-to-content">Skip to content</a>
-      <nav className="bg-brand-dark border-b border-slate-700 px-4 sm:px-6 py-3">
-        <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2" data-testid="ohpp.nav.home" onClick={() => setMobileMenuOpen(false)}>
-            <Logo size={28} />
-            <span className="font-bold text-lg text-white">OHPP</span>
+    <div className="min-h-screen">
+      <a href="#main-content" data-testid="ohpp.nav.skip" className="skip-to-content"
+        onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>
+        Skip to content
+      </a>
+      <header className="border-b border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+        <nav aria-label="Main" className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 py-3 sm:px-6"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && mobileMenuOpen) {
+              setMobileMenuOpen(false)
+              document.getElementById('menu-toggle')?.focus()
+            }
+          }}>
+          <Link to="/" className="wordmark mr-auto" aria-label="OHPP home" data-testid="ohpp.nav.home" onClick={() => setMobileMenuOpen(false)}>
+            <Logo size={34} /><span data-testid="ohpp.nav.link./">OHPP</span>
           </Link>
-
-          {/* Desktop nav */}
-          <div className="hidden md:flex items-center gap-6 text-sm">
-            {navLinks.map((link) => (
-              <Link
-                key={link.to}
-                to={link.to}
-                data-testid={`ohpp.nav.link.${link.to}`}
-                className="text-slate-300 hover:text-white [&.active]:text-brand-accent [&.active]:font-medium"
-              >
+          <div className="order-2 flex items-center gap-3 lg:order-3">
+            <ThemeToggle />
+            <button id="menu-toggle" data-testid="ohpp.nav.mobile-menu-toggle"
+              className="secondary lg:hidden" aria-expanded={mobileMenuOpen} aria-controls="navigation"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
+              {mobileMenuOpen ? 'Close' : 'Menu'}
+            </button>
+          </div>
+          <div id="navigation" className={`${mobileMenuOpen ? 'flex' : 'hidden'} order-3 w-full flex-col pt-3 lg:order-2 lg:flex lg:w-auto lg:flex-row lg:flex-wrap lg:items-center lg:pt-0`}>
+            {navLinks.map(link => (
+              <Link key={link.to} to={link.to} className="nav-item" data-testid={`ohpp.nav.link.${link.to}`}
+                onClick={() => setMobileMenuOpen(false)}>
                 {link.label}
               </Link>
             ))}
-          </div>
-
-          <div className="hidden md:flex items-center gap-3">
-            <ThemeToggle />
-            <button
-              data-testid="ohpp.nav.logout"
-              onClick={() => { clearTokens(); window.location.href = '/login' }}
-              className="text-sm text-slate-400 hover:text-white"
-            >
+            <button className="nav-item text-left" data-testid="ohpp.nav.logout"
+              onClick={() => { clearTokens(); window.location.replace('/login') }}>
               Sign out
             </button>
           </div>
-
-          {/* Mobile hamburger */}
-          <button
-            data-testid="ohpp.nav.mobile-menu-toggle"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden text-slate-300 hover:text-white p-1"
-            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-            aria-expanded={mobileMenuOpen}
-          >
-            {mobileMenuOpen ? (
-              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            ) : (
-              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            )}
-          </button>
-        </div>
-
-        {/* Mobile menu drawer */}
-        {mobileMenuOpen && (
-          <div className="md:hidden mt-3 pt-3 border-t border-slate-700">
-            <div className="flex flex-col gap-1">
-              {navLinks.map((link) => (
-                <Link
-                  key={link.to}
-                  to={link.to}
-                  data-testid={`ohpp.nav.link.${link.to}`}
-                  className="text-slate-300 hover:text-white hover:bg-slate-800 px-3 py-2 rounded-md text-sm [&.active]:text-brand-accent [&.active]:font-medium [&.active]:bg-slate-800"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  {link.label}
-                </Link>
-              ))}
-              <button
-                data-testid="ohpp.nav.logout-mobile"
-                onClick={() => { clearTokens(); window.location.href = '/login' }}
-                className="text-left text-slate-400 hover:text-white hover:bg-slate-800 px-3 py-2 rounded-md text-sm mt-2 border-t border-slate-700 pt-3"
-              >
-                Sign out
-              </button>
-            </div>
-          </div>
-        )}
-      </nav>
-      <main id="main-content" className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+        </nav>
+      </header>
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
         <Outlet />
       </main>
     </div>
@@ -138,9 +134,10 @@ function AuthenticatedLayout() {
 const authenticatedLayout = createRoute({
   getParentRoute: () => rootRoute,
   id: 'authenticated',
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     if (!hasValidSession()) {
-      throw redirect({ to: '/login' })
+      const hash = location.pathname === '/register-app' ? invitationHash(location.hash) : ''
+      throw redirect({ to: '/login', hash, replace: true })
     }
     // Ensure user exists in the resolver (idempotent — creates on first call)
     try {
@@ -152,8 +149,8 @@ const authenticatedLayout = createRoute({
   component: AuthenticatedLayout,
 })
 
-const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: Login })
-const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: '/register', component: Register })
+const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: AuthPage })
+const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: '/register', component: () => <AuthPage register /> })
 const indexRoute = createRoute({ getParentRoute: () => authenticatedLayout, path: '/', component: Dashboard })
 const pendingRoute = createRoute({ getParentRoute: () => authenticatedLayout, path: '/pending', component: Pending })
 const historyRoute = createRoute({ getParentRoute: () => authenticatedLayout, path: '/history', component: History })

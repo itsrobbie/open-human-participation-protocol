@@ -8,8 +8,8 @@ async function capture() {
   const { appId } = requester
   const requesterOrigin = 'https://' + appId
   const resolverOrigin = 'https://alternate.test'
-  const owner = { username: 'owner', password: randomUUID() }
-  const delegate = { username: 'delegate', password: randomUUID() }
+  const owner = { email: 'owner@example.test', password: randomUUID() }
+  const delegate = { email: 'delegate@example.test', password: randomUUID() }
   const timestamp = () => new Date().toISOString()
   const expiresSoon = () => new Date(Date.now() + 60_000).toISOString()
   const challenge = {
