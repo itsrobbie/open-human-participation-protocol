@@ -520,7 +520,14 @@ describe('Review and recovery', () => {
     expect(input).toHaveAccessibleName()
     const value = type === 'number' ? '2.5' : type === 'date' ? '2027-01-02' : '2027-01-02T19:30'
     fireEvent.change(input, { target: { value } })
-    if (type === 'datetime') expect(screen.getByText(new RegExp(Intl.DateTimeFormat().resolvedOptions().timeZone))).toBeVisible()
+    if (type === 'datetime') {
+      const formatter = new Intl.DateTimeFormat(undefined, {
+        day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+      })
+      expect(input).toHaveAccessibleName(`Date and time · ${formatter.resolvedOptions().timeZone}`)
+      const preview = formatter.format(new Date(value)).replace(/\s+/g, ' ')
+      expect(screen.getByText(`You’ll send ${preview}.`)).toBeVisible()
+    }
     fireEvent.click(screen.getByTestId('ohpp.pending.input.submit'))
     await waitFor(() => expect(submitted).toEqual([{ value: type === 'datetime' ? new Date(value).toISOString() : value }]))
   })
