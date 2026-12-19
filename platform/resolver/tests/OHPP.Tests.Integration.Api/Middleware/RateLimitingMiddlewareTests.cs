@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using OHPP.Domain.Auth;
 using OHPP.Domain.Participation;
@@ -14,12 +16,21 @@ public sealed class RateLimitingMiddlewareTests
 {
     private readonly IRateLimitStore _rateLimitStore = Substitute.For<IRateLimitStore>();
 
-    private HttpContext CreateContextWithPrincipal(AuthenticatedPrincipal? principal = null)
+    private HttpContext CreateContextWithPrincipal(AuthenticatedPrincipal? principal = null,
+        string environment = "Production", string? optIn = null)
     {
         var context = new DefaultHttpContext();
         context.Response.Body = new MemoryStream();
 
         var services = new ServiceCollection();
+        var host = Substitute.For<IHostEnvironment>();
+        host.EnvironmentName.Returns(environment);
+        var configuration = new ConfigurationManager
+        {
+            ["Resolver:E2EUserRateLimit"] = optIn
+        };
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddSingleton(host);
         services.AddSingleton(_rateLimitStore);
         context.RequestServices = services.BuildServiceProvider();
 
@@ -27,6 +38,32 @@ public sealed class RateLimitingMiddlewareTests
             context.SetAuthenticatedPrincipal(principal);
 
         return context;
+    }
+
+    [Theory]
+    [InlineData("Production", "true", TokenType.IdentityProvider, 200)]
+    [InlineData("Development", "true", TokenType.IdentityProvider, 200)]
+    [InlineData("Docker", null, TokenType.IdentityProvider, 200)]
+    [InlineData("Docker", "false", TokenType.IdentityProvider, 200)]
+    [InlineData("Docker", "True", TokenType.IdentityProvider, 200)]
+    [InlineData("Docker", "true", TokenType.IdentityProvider, 600)]
+    [InlineData("Docker", "true", TokenType.Device, 200)]
+    [InlineData("Docker", "true", TokenType.AppAccess, 200)]
+    public async Task OnlyOptedInDockerUsers_GetHigherMinuteLimit(
+        string environment, string? optIn, TokenType tokenType, int expectedLimit)
+    {
+        var context = CreateContextWithPrincipal(new AuthenticatedPrincipal
+        {
+            UserId = Guid.NewGuid(),
+            TokenType = tokenType,
+            DeviceId = Guid.NewGuid(),
+            AppRegistrationId = Guid.NewGuid()
+        }, environment, optIn);
+
+        await new RateLimitingMiddleware(_ => Task.CompletedTask).InvokeAsync(context);
+
+        await _rateLimitStore.Received(1).IsRateLimitedAsync(
+            Arg.Any<string>(), expectedLimit, TimeSpan.FromMinutes(1), Arg.Any<CancellationToken>());
     }
 
     [Fact]

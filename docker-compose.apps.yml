@@ -25,6 +25,7 @@ services:
       # connect-heavy specs (bank/insurance/pizza/marketplace + the device/CLI
       # specs) are not rate-limited by each other. Default keeps prod behaviour.
       Resolver__MaxRegistrationsPerHour: ${OHPP_MAX_REGISTRATIONS_PER_HOUR:-10}
+      Resolver__E2EUserRateLimit: "${OHPP_E2E_USER_RATE_LIMIT:-false}"
       Auth__Provider: "Keycloak"
       # Internal JWKS/metadata fetch over HTTPS (U7.1). Browser-issued tokens carry
       # the localhost issuer; the validator accepts both (see KeycloakIdentityTokenValidator).

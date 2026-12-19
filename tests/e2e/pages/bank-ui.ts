@@ -182,14 +182,30 @@ export class BankUiPage {
 
   // --- Protocol scenarios (spec 22a) ---
 
-  /** On Settings, create a protocol scenario; asserts it is awaiting participation. */
-  async createProtocolScenario(scenario: string): Promise<void> {
+  // Refresh replaces the request ID with the interpretation before the next scenario.
+  private readonly protocolRequestIds = new Set<string>()
+
+  async createProtocolScenario(scenario: string): Promise<string> {
     await this.gotoNav('settings')
     await this.page.locator('#protocol-scenario').selectOption(scenario)
+    const result = this.page.locator('#protocol-scenario-result')
+    const readId = async () =>
+      (await result.textContent())?.match(/^Awaiting human participation\. Request ([0-9a-f-]+)$/i)?.[1]
+    const previous = await readId()
     await this.tid('create-protocol-scenario').click()
-    await expect(this.page.locator('#protocol-scenario-result')).toContainText('Awaiting human participation', {
-      timeout: 15_000,
-    })
+
+    let requestId = ''
+    await expect
+      .poll(
+        async () => {
+          requestId = (await readId()) ?? ''
+          return requestId.length > 0 && requestId !== previous && !this.protocolRequestIds.has(requestId)
+        },
+        { timeout: 15_000, message: `Awaiting a new Bank request ID for ${scenario}` },
+      )
+      .toBe(true)
+    this.protocolRequestIds.add(requestId)
+    return requestId
   }
 
   /** Poll refresh-until the scenario result reports a verified interpretation containing `value`. */
