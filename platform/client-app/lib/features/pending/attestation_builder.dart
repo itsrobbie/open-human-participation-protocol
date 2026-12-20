@@ -18,6 +18,11 @@ abstract class CryptoServiceInterface {
   Future<DevicePublicKey> ensurePublicKey();
 }
 
+/// A sign-in check may read a key but must never create one.
+abstract interface class DeviceKeyStore implements CryptoServiceInterface {
+  Future<DevicePublicKey?> existingPublicKey();
+}
+
 /// Capability for signing with the existing iPhone key after local Face ID.
 abstract interface class FaceIdSigner implements CryptoServiceInterface {
   Future<String> signWithFaceId(String payload);

@@ -72,12 +72,12 @@ export class StandardOrderService {
       type: 'select',
       action: {
         summary: `Confirm pizza order for ${totalFormatted}`,
-        description: `**Your Order**\n\n${itemList}\n\n**Delivery to**: ${params.deliveryAddress.line1}, ${params.deliveryAddress.city}`,
+        description: `**Your Order**\n\n${itemList}\n\nDelivery fee: £${(DELIVERY_FEE / 100).toFixed(2)}\n\nTotal: ${totalFormatted}\n\n**Delivery to**: ${params.deliveryAddress.line1}, ${params.deliveryAddress.city}\n\nAnswer yourself. Automatic or delegated answers cancel this order.`,
         category: 'orders',
       },
       options: [
         { key: 'confirm', label: `Confirm Order (${totalFormatted})` },
-        { key: 'cancel', label: 'Cancel' },
+        { key: 'cancel', label: 'Cancel this order' },
       ],
       expiresInMs: 10 * 60 * 1000, // 10 minutes
     });

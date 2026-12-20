@@ -36,13 +36,13 @@ public enum IdentityOperationResult
 }
 
 /// <summary>
-/// Provider-specific identity transport used only by interactive choose mode.
+/// Provider-specific identity transport for first-time setup and interactive provider choice.
 /// Each call targets the single origin chosen for that turn; no state is
 /// kept across turns by the transport itself.
 /// </summary>
 public interface IChooseTransport
 {
-    Task<string?> LoginAsync(Uri origin, string username, string password, CancellationToken cancellationToken = default);
+    Task<string?> LoginAsync(Uri origin, string email, string password, CancellationToken cancellationToken = default);
     Task<bool> EnsureUserAsync(Uri origin, string accessToken, CancellationToken cancellationToken = default);
     Task<(string? DeviceToken, Guid DeviceId)> CreateDeviceAsync(Uri origin, string accessToken, string deviceName, CancellationToken cancellationToken = default);
     Task<IdentityOperationResult> ProcessChallengeAsync(Uri origin, string accessToken, string challengePayload, CancellationToken cancellationToken = default);

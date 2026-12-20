@@ -152,6 +152,7 @@ test('Landing links inherit the published ports for standard and World tenants',
   const { services } = overlay('apps')
   const worldEnv = world.services.landing.environment
   assert.equal(worldEnv.OHPP_WORLD, '1')
+  assert.equal(world.services.portal.build.args.VITE_ENABLE_PROTOCOL_LAB, 'false')
   for (const name of ['bank', 'insurance-claims', 'pizza', 'marketplace', 'resolver', 'portal', 'agent']) {
     const port = services[name].ports[0].split('}')[0] + '}'
     const key = port.slice(2).split(':')[0]
@@ -164,4 +165,11 @@ test('the default Resolver callback advertises the same HTTPS origin the compani
   const { services } = overlay('apps')
   assert.equal(services.resolver.environment.Resolver__BaseUrl, services.pizza.environment.PIZZA_RESOLVER_URL)
   assert.equal(services.resolver.environment.Resolver__BaseUrl, services.marketplace.environment.MARKETPLACE_RESOLVER_URL)
+})
+
+test('World lets a newcomer create a separate OHPP account and choose a screen', () => {
+  const landing = readFileSync(new URL('platform/landing/public/index.html', root), 'utf8')
+  assert.match(landing, /href="http:\/\/localhost:\$OHPP_PORT_PORTAL\/register"/)
+  assert.match(landing, /iPhone simulator/i)
+  assert.match(landing, /browser replies/i)
 })

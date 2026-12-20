@@ -32,15 +32,13 @@ public sealed class DeviceController : OhppControllerBase
     [HttpPost("keys", Name = "RegisterDeviceKey")]
     public async Task<IActionResult> RegisterKey([FromBody] RegisterKeyRequest request)
     {
-        var device = await _deviceRepo.GetByIdAsync(Principal!.DeviceId!.Value);
-        if (device is null)
-            return NotFound();
+        var deviceId = Principal!.DeviceId!.Value;
+        if (!System.Net.Http.Headers.AuthenticationHeaderValue.TryParse(Request.Headers.Authorization, out var auth)
+            || string.IsNullOrWhiteSpace(auth.Parameter)
+            || !await _deviceRepo.TryPublishKeyAsync(deviceId, auth.Parameter, request.PublicKey, request.Algorithm))
+            return Unauthorized();
 
-        device.PublicKey = request.PublicKey;
-        device.KeyAlgorithm = request.Algorithm;
-        await _deviceRepo.UpdateAsync(device);
-
-        return Ok(new { deviceId = device.Id, keyRegistered = true });
+        return Ok(new { deviceId, keyRegistered = true });
     }
 
     [HttpPost("push-token", Name = "RegisterPushToken")]

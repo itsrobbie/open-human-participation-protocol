@@ -13,7 +13,7 @@ import 'support/ohpp_lifecycle_driver.dart';
 ///
 /// The app's sign-up form calls the Resolver's /api/auth/register; the Resolver
 /// brokers to the configured provider (Keycloak in dev) and returns tokens. The
-/// app then enrolls the device. The app names no provider on its auth path.
+/// user then confirms enrollment on the phone setup screen.
 ///
 /// Run on a wired device: make flutter-e2e-device FLUTTER_E2E_TESTS=account_creation_flow_test
 void main() {
@@ -26,32 +26,23 @@ void main() {
       (tester) async {
     final driver = OhppLifecycleDriver(tester);
 
-    // A device token is needed to seed the device-scoped API client; the real
-    // enrollment re-derives the device from the brokered identity token.
-    final seedIdentity = await getAccessToken();
-    expect(seedIdentity, isNotNull, reason: 'seed identity for the harness client');
-    final seedDevice = await setupDevice(seedIdentity!);
-    expect(seedDevice, isNotNull);
-
-    final harness = E2EHarness.create(deviceToken: seedDevice!.deviceToken);
-    await tester.pumpWidget(harness.buildAppForAuth(deviceToken: seedDevice.deviceToken));
+    final harness = E2EHarness.create();
+    await tester.pumpWidget(harness.buildAppForAuth());
     await tester.pumpAndSettle();
 
-    // The app boots to the login screen (unauthenticated). A brand-new user has
-    // no account, so they follow the in-app register link and sign up. Use a
-    // unique username so the run does not collide with a prior one.
+    // Use a unique email so the run does not collide with a prior one.
     final unique = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e_$unique';
-    await driver.registerViaApp(username, '$username@example.com', 'Pw-$unique!');
+    final email = 'e2e_$unique@example.test';
+    await driver.registerViaApp(email, 'Pw-$unique!');
 
-    // Landed authenticated: the Pending tab (authenticated shell) is shown.
+    // Landed authenticated: the Questions tab (authenticated shell) is shown.
     expect(find.byKey(const Key('tab-pending')), findsOneWidget,
-        reason: 'a newly-registered user should land authenticated on Pending');
+        reason: 'a newly-registered user should land authenticated on Questions');
 
     // And the account can sign in again through the resolver (proves it was
     // really created at the provider, not just a local session).
-    final reauth = await getAccessTokenFor(username, 'Pw-$unique!');
+    final reauth = await getAccessTokenFor(email, 'Pw-$unique!');
     expect(reauth, isNotNull,
-        reason: 'the in-app-created account must authenticate against the realm');
+        reason: 'the in-app-created account must sign in through the Resolver');
   });
 }

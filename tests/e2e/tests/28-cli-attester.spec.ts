@@ -1,10 +1,9 @@
 import { execSync, spawn } from 'child_process'
 import { resolve } from 'path'
 import { test, expect } from '@playwright/test'
-import { PORTAL_URL } from '../test-urls'
 import { BankPage } from '../pages/bank'
 import { BankUiPage } from '../pages/bank-ui'
-import { PortalPage } from '../pages/portal'
+import { PortalPage, REFERENCE_EMAIL } from '../pages/portal'
 import { ensureConnected } from '../fixtures/whole-case-scenario'
 
 const composeFile = resolve(__dirname, '../../../docker-compose.apps.yml')
@@ -18,7 +17,7 @@ const composeCmd = `docker compose -p ${OHPP_PROJECT} -f ${composeFile} ${PROFIL
 test.describe.serial('CLI attester simulator', () => {
   test.describe.configure({ timeout: 180_000 })
 
-  test('registers via username/password, appears in Portal, receives Bank request via SSE', async ({ page, context }) => {
+  test('registers via email and password, appears in Portal, receives Bank request via SSE', async ({ page, context }) => {
     // Ensure the CLI image is built for the test stack
     execSync(`${composeCmd} build cli`, { cwd: resolve(__dirname, '../../..'), stdio: 'pipe', timeout: 120_000 })
 
@@ -32,7 +31,7 @@ test.describe.serial('CLI attester simulator', () => {
     // version hardcoded '-p ohpp-test' here while build/reset used OHPP_PROJECT
     // (ohpp-0), so the config reset cleared a DIFFERENT cli_config volume than
     // the spawned CLI mounted — leaving a stale device token that sent the CLI
-    // straight to "Listening..." and never printed the "Username" prompt the
+    // straight to "Listening..." and never printed the "Email:" prompt the
     // test waits for (the CI timeout at this step).
     const cli = spawn('docker', [
       'compose', '-p', OHPP_PROJECT, '-f', composeFile,
@@ -44,11 +43,8 @@ test.describe.serial('CLI attester simulator', () => {
     cli.stdout.on('data', (data: Buffer) => { cliOutput += data.toString() })
     cli.stderr.on('data', (data: Buffer) => { cliOutput += data.toString() })
 
-    // Wait for the CLI to prompt for username
-    await waitForOutput(() => cliOutput, 'Username', 30_000)
-
-    // Send credentials (demo/demo)
-    cli.stdin.write('demo\n')
+    await waitForOutput(() => cliOutput, 'Email:', 30_000)
+    cli.stdin.write(REFERENCE_EMAIL + '\n')
     await waitForOutput(() => cliOutput, 'Password', 5_000)
     cli.stdin.write('demo\n')
 
@@ -68,18 +64,15 @@ test.describe.serial('CLI attester simulator', () => {
     const events = () => cliOutput.slice(cliOutput.indexOf(listening) + listening.length)
 
     // --- Verify the CLI device appears in Portal ---
-    await page.goto(`${PORTAL_URL}/login`)
-    await page.fill('input[placeholder="demo"]', 'demo')
-    await page.fill('input[type="password"]', 'demo')
-    await page.click('button[type="submit"]')
-    await expect(page).toHaveURL(PORTAL_URL + '/')
+    const portal = new PortalPage(page)
+    await portal.login()
 
-    await page.click('nav >> text=Devices')
+    await portal.gotoNav('/devices')
     await expect(page.getByText('CLI Simulator')).toBeVisible({ timeout: 10_000 })
 
     // --- Make a transfer in the Bank to create a pending request ---
     const bank = await context.newPage()
-    await ensureConnected(new PortalPage(page), new BankPage(bank))
+    await ensureConnected(portal, new BankPage(bank))
 
     // Make the transfer
     await bank.getByTestId('nav-payments').click()
@@ -89,10 +82,9 @@ test.describe.serial('CLI attester simulator', () => {
     await bank.click('#confirm-transfer')
     await expect(bank.locator('#transfer-result')).toContainText('Waiting for approval', { timeout: 10_000 })
 
-    // --- Verify Portal says web approvals is disabled (because CLI device has a key) ---
-    await page.click('nav >> text=Pending')
-    // The CLI has a registered key, so web approvals should be blocked
-    // (the Portal pending page either shows nothing or says web approvals disabled)
+    // The CLI's registered key disables web approvals.
+    await portal.gotoNav('/pending')
+    await expect(portal.testid('ohpp.pending.disabled-notice')).toBeVisible({ timeout: 10_000 })
 
     // --- The CLI should receive the request via SSE ---
     // The CLI is listening via SSE. The Bank just created a request.

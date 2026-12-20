@@ -185,3 +185,14 @@ body[data-world="1"] .dev-only,
 body:not([data-world="1"]) .world-only {
   display: none;
 }
+
+.entry { display:flex; flex-wrap:wrap; gap:12px; margin-top:24px; }
+.entry a {
+  background:#184beb; color:white; font-weight:650; line-height:1.4;
+  text-decoration:none; padding:13px 20px; border-radius:12px;
+}
+.entry a + a { color:#101d3b; background:#f8f7f2; }
+.entry a:hover { text-decoration:underline; text-underline-offset:4px; }
+.starthere details { margin:20px 0 8px 42px; color:var(--slate-300); }
+.starthere summary { color:#bbd3ff; cursor:pointer; }
+a:focus-visible, summary:focus-visible { outline:3px solid #ff976e; outline-offset:4px; }

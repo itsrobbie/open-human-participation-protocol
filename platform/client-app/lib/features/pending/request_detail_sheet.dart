@@ -2,37 +2,36 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
-
-import 'package:ohpp_client/core/theme/app_colors.dart';
 import 'package:ohpp_client/shared/models/attestation.dart';
 import 'package:ohpp_client/shared/models/enums.dart';
 import 'package:ohpp_client/shared/models/participation_request.dart';
+import 'package:ohpp_client/shared/providers/attestation_service_provider.dart';
 
-/// P7 test seam: in anti-agent test mode (OHPP_ANTI_AGENT_MODE=test, the same
-/// flag main.dart uses to select the software signer) the native OS date/time
-/// pickers are not drivable by a headless integration_test. In that mode the
-/// date/time steps resolve to a deterministic default instead of opening the OS
-/// modal, so the OhppAttester can drive the full ceremony. In real mode the
-/// native pickers run unchanged.
-const bool _kAntiAgentTestMode =
-    String.fromEnvironment('OHPP_ANTI_AGENT_MODE', defaultValue: 'real') ==
-        'test';
-
+// Only automated runs can substitute a deterministic picker result.
+// Interactive simulators use the same controls as installed apps.
+const bool _headlessPickers =
+    String.fromEnvironment('OHPP_ANTI_AGENT_MODE') == 'test' &&
+    bool.fromEnvironment('OHPP_HEADLESS_PICKERS');
 
 /// Modal bottom sheet showing full request details and response input.
-///
-/// Supports all 7 OHPP response types:
-/// select, multiselect, text, number, date, datetime, signature.
 class RequestDetailSheet extends StatefulWidget {
   final ParticipationRequest request;
   final bool alreadyResolved;
-  final void Function(AttestationDecision decision) onSubmit;
+  final Future<SubmitResult> Function(AttestationDecision decision) onSubmit;
+  final Future<bool> Function()? onRefresh;
+  final bool masked;
+  final bool refreshFailed;
+  final bool unavailable;
 
   const RequestDetailSheet({
     super.key,
     required this.request,
     this.alreadyResolved = false,
     required this.onSubmit,
+    this.masked = false,
+    this.refreshFailed = false,
+    this.unavailable = false,
+    this.onRefresh,
   });
 
   @override
@@ -53,9 +52,10 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
   DateTime? _selectedDate;
   TimeOfDay? _selectedTime;
 
-  // Signature state
-  bool _hasSignature = false;
-  final List<Offset?> _signaturePoints = [];
+  bool _busy = false;
+  bool _uncertain = false;
+  bool _closed = false;
+  String? _notice;
 
   // Countdown timer for expiry
   Timer? _expiryTimer;
@@ -78,6 +78,7 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
 
   void _startExpiryTimer() {
     _updateRemaining();
+    if (_isExpired) return;
     _expiryTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _updateRemaining();
     });
@@ -101,7 +102,14 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
   bool get _isExpired => _remaining == Duration.zero;
 
   bool get _hasValidInput {
-    if (widget.alreadyResolved) return false;
+    if (_busy ||
+        _uncertain ||
+        _closed ||
+        widget.unavailable ||
+        widget.alreadyResolved ||
+        widget.refreshFailed) {
+      return false;
+    }
     // Can't answer an expired request; the resolver would reject it anyway.
     if (_isExpired) return false;
     switch (widget.request.type) {
@@ -113,21 +121,74 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
         return _textController.text.trim().isNotEmpty;
       case RequestType.number:
         return _textController.text.trim().isNotEmpty &&
-            double.tryParse(_textController.text.trim()) != null;
+            double.tryParse(_textController.text.trim())?.isFinite == true;
       case RequestType.date:
         return _selectedDate != null;
       case RequestType.datetime:
         return _selectedDate != null && _selectedTime != null;
       case RequestType.signature:
-        return _hasSignature;
+        return false;
     }
   }
 
-  void _handleSubmit() {
+  Future<void> _handleSubmit() async {
     if (!_hasValidInput) return;
-
+    FocusScope.of(context).unfocus();
     final decision = _buildDecision();
-    widget.onSubmit(decision);
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    SubmitResult result;
+    try {
+      result = await widget.onSubmit(decision);
+    } catch (_) {
+      result = const SubmitResult(success: false);
+    }
+    if (!mounted) return;
+    if (result.success) {
+      Navigator.pop(context, result);
+      return;
+    }
+    final error = result.error ?? '';
+    setState(() {
+      _busy = false;
+      if (error == 'Authentication cancelled' ||
+          error == 'Authentication failed' ||
+          error.startsWith('Signing failed') ||
+          error.contains('requires an enrolled iPhone')) {
+        _notice =
+            widget.request.requiresDevice
+                ? 'Nothing sent. Try Face ID on the enrolled iPhone or ask the service for a new question.'
+                : 'Nothing sent. The device check didn’t finish. Try again or close this question.';
+      } else if (error.startsWith('Already resolved') ||
+          error == 'This request has expired and can no longer be answered.') {
+        _closed = true;
+        _notice =
+            error == 'This request has expired and can no longer be answered.'
+                ? 'Time ran out. Ask the service for a new question.'
+                : 'Already answered. Check History for the recorded answer.';
+      } else {
+        _uncertain = true;
+        _notice =
+            'We couldn’t confirm whether your answer arrived. Check status before sending again.';
+      }
+    });
+  }
+
+  Future<void> _checkStatus() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final pending = await widget.onRefresh!();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _uncertain = !pending;
+      _notice =
+          pending
+              ? 'Still waiting for an answer. Review before sending again.'
+              : 'Check History for the latest record.';
+    });
   }
 
   AttestationDecision _buildDecision() {
@@ -142,7 +203,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
         return AttestationDecision(value: _textController.text.trim());
       case RequestType.date:
         return AttestationDecision(
-            value: _selectedDate!.toIso8601String().split('T').first);
+          value: _selectedDate!.toIso8601String().split('T').first,
+        );
       case RequestType.datetime:
         final dt = DateTime(
           _selectedDate!.year,
@@ -153,124 +215,195 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
         );
         return AttestationDecision(value: dt.toUtc().toIso8601String());
       case RequestType.signature:
-        return AttestationDecision(signatureData: 'sig-data-placeholder');
+        throw UnsupportedError('Handwriting is unavailable');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.85,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) {
-        return SingleChildScrollView(
-          controller: scrollController,
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(),
-              const SizedBox(height: 16),
-              if (widget.alreadyResolved) _buildResolvedBanner(),
-              if (!widget.alreadyResolved && widget.request.requiresDevice)
-                const Text('Requires your enrolled iPhone with Face ID.'),
-              if (widget.request.expiry != null) _buildExpiryIndicator(),
-              if (widget.request.description != null) ...[
-                const SizedBox(height: 16),
-                _buildDescription(),
-              ],
-              const SizedBox(height: 24),
-              _buildResponseInput(),
-              const SizedBox(height: 24),
-              _buildSubmitButton(),
-            ],
+    final request = widget.request;
+    final theme = Theme.of(context);
+    final closed = widget.alreadyResolved || widget.unavailable || _closed;
+    final check = _uncertain || widget.refreshFailed;
+    final choices =
+        request.type == RequestType.select ||
+        request.type == RequestType.multiselect;
+    final options = request.options ?? const <RequestOption>[];
+    final invalidOptions =
+        choices &&
+        (options.isEmpty ||
+            options.any((o) => o.key.isEmpty || o.label.trim().isEmpty) ||
+            options.map((o) => o.key).toSet().length != options.length);
+    return PopScope(
+      canPop: !_busy && !check && !_closed,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildHeader() {
-    return Column(
-      key: const Key('detail-header'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            CircleAvatar(
-              backgroundColor: AppColors.indigo.withValues(alpha: 0.1),
-              child: Text(
-                widget.request.appId.isNotEmpty
-                    ? widget.request.appId[0].toUpperCase()
-                    : '?',
-                style: const TextStyle(
-                  color: AppColors.indigo,
-                  fontWeight: FontWeight.bold,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Column(
+                  key: const Key('detail-header'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (request.appName.isNotEmpty &&
+                        request.appName != request.appId)
+                      Text(request.appName, style: theme.textTheme.titleMedium),
+                    Text(
+                      request.appId,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      request.summary,
+                      key: const Key('detail-summary'),
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                  ],
                 ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.request.appName.isNotEmpty
-                        ? widget.request.appName
-                        : widget.request.appId,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: AppColors.slate500,
-                    ),
+                if (widget.unavailable && !_busy)
+                  const Text(
+                    'This question is no longer available. Check History or ask the service for an update.',
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    key: const Key('detail-summary'),
-                    widget.request.summary,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                    ),
+                if (widget.alreadyResolved)
+                  const Text(
+                    'Already resolved',
+                    key: Key('detail-resolved-banner'),
                   ),
+                if (request.expiry != null) _buildExpiryIndicator(),
+                if (!widget.refreshFailed &&
+                    !widget.unavailable &&
+                    request.description != null) ...[
+                  const SizedBox(height: 12),
+                  _buildDescription(),
                 ],
-              ),
+                if (!widget.refreshFailed &&
+                    !widget.unavailable &&
+                    request.rationale != null) ...[
+                  const SizedBox(height: 8),
+                  Text(request.rationale!),
+                ],
+                const SizedBox(height: 20),
+                if (!closed && !_isExpired && !widget.refreshFailed) ...[
+                  if (request.requiresDevice)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Use your enrolled iPhone. Face ID checks locally before sending.',
+                      ),
+                    ),
+                  if (invalidOptions)
+                    const Text(
+                      'These options can’t be answered here. Ask the service for a new question.',
+                    )
+                  else ...[
+                    if (choices && options.any((o) => o.freeText))
+                      const Text(
+                        'Options needing extra text are unavailable here.',
+                      ),
+                    AbsorbPointer(
+                      absorbing: _busy || check,
+                      child: ExcludeFocus(
+                        excluding: _busy || check,
+                        child: _buildResponseInput(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                ],
+                if (_notice != null || widget.refreshFailed)
+                  Semantics(
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        widget.refreshFailed
+                            ? 'Couldn’t check this question. Check your connection and retry.'
+                            : _notice!,
+                        style: theme.textTheme.bodyLarge,
+                      ),
+                    ),
+                  ),
+                if (check || _closed) Text('Reference · ${request.requestId}'),
+                if (_busy)
+                  Semantics(
+                    liveRegion: true,
+                    child: Column(
+                      children: [
+                        const LinearProgressIndicator(),
+                        const SizedBox(height: 10),
+                        Text(check ? 'Checking status…' : 'Sending…'),
+                      ],
+                    ),
+                  )
+                else if (!closed &&
+                    !_isExpired &&
+                    check &&
+                    widget.onRefresh != null)
+                  FilledButton(
+                    onPressed: _checkStatus,
+                    child: const Text('Check status'),
+                  )
+                else if (!closed &&
+                    !_isExpired &&
+                    !check &&
+                    !invalidOptions &&
+                    request.type != RequestType.signature)
+                  ElevatedButton(
+                    key: const Key('detail-submit'),
+                    onPressed: _hasValidInput ? _handleSubmit : null,
+                    child: Text(_sendLabel, textAlign: TextAlign.center),
+                  ),
+                if (!_busy)
+                  TextButton(
+                    key: const Key('detail-close'),
+                    onPressed:
+                        () => Navigator.pop(
+                          context,
+                          check || closed
+                              ? const SubmitResult(success: false)
+                              : null,
+                        ),
+                    child: Text(
+                      check || closed || _isExpired
+                          ? 'Close'
+                          : 'Close without answering',
+                    ),
+                  ),
+              ],
             ),
-          ],
+          ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _buildResolvedBanner() {
-    return Container(
-      key: const Key('detail-resolved-banner'),
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.amber.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.amber.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.info_outline, color: AppColors.amber, size: 20),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text(
-              'Already resolved',
-              style: TextStyle(
-                color: AppColors.amber,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+  String get _sendLabel {
+    if (!_hasValidInput) return 'Send answer';
+    final request = widget.request;
+    final selected = (request.options ?? const <RequestOption>[]).where(
+      (option) =>
+          option.key == _selectedOption ||
+          _selectedOptions.contains(option.key),
     );
+    final answer = switch (request.type) {
+      RequestType.select ||
+      RequestType.multiselect => selected.map((o) => '“${o.label}”').join(', '),
+      RequestType.date => _buildDecision().value!,
+      RequestType.datetime => _buildDecision().value!
+          .replaceFirst('T', ' ')
+          .replaceFirst(':00.000Z', ' UTC'),
+      _ => widget.masked ? 'hidden answer' : 'answer',
+    };
+    return 'Send $answer to ${request.appId}';
   }
 
   Widget _buildExpiryIndicator() {
@@ -278,7 +411,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
     if (remaining == null) return const SizedBox.shrink();
 
     final isUrgent = remaining.inMinutes < 15;
-    final color = remaining.inMinutes < 5 ? AppColors.red : AppColors.amber;
+    final colors = Theme.of(context).colorScheme;
+    final color = isUrgent ? colors.error : colors.onSurfaceVariant;
 
     String timeText;
     if (remaining == Duration.zero) {
@@ -286,40 +420,16 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
     } else if (remaining.inHours > 0) {
       timeText = '${remaining.inHours}h ${remaining.inMinutes % 60}m remaining';
     } else if (remaining.inMinutes > 0) {
-      timeText = '${remaining.inMinutes}m ${remaining.inSeconds % 60}s remaining';
+      timeText =
+          '${remaining.inMinutes}m ${remaining.inSeconds % 60}s remaining';
     } else {
       timeText = '${remaining.inSeconds}s remaining';
     }
 
-    return Container(
+    return Padding(
       key: const Key('detail-expiry'),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isUrgent
-            ? color.withValues(alpha: 0.1)
-            : AppColors.slate100,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.timer_outlined,
-            size: 16,
-            color: isUrgent ? color : AppColors.slate500,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            timeText,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: isUrgent ? color : AppColors.slate600,
-            ),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(timeText, style: TextStyle(color: color)),
     );
   }
 
@@ -327,9 +437,9 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
     return MarkdownBody(
       key: const Key('detail-description'),
       data: widget.request.description!,
-      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-        p: Theme.of(context).textTheme.bodyMedium,
-      ),
+      styleSheet: MarkdownStyleSheet.fromTheme(
+        Theme.of(context),
+      ).copyWith(p: Theme.of(context).textTheme.bodyMedium),
     );
   }
 
@@ -348,7 +458,10 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       case RequestType.datetime:
         return _buildDatetimeInput();
       case RequestType.signature:
-        return _buildSignatureInput();
+        return const Text(
+          'This app can’t send a handwritten signature. Ask the service for another format.',
+          key: Key('response-input-signature'),
+        );
     }
   }
 
@@ -359,31 +472,29 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       children: [
         const Text(
           'Choose one option',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.slate600,
-          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: (widget.request.options ?? []).map((option) {
-            final selected = _selectedOption == option.key;
-            return ChoiceChip(
-              key: Key('select-chip-${option.key}'),
-              label: Text(option.label),
-              selected: selected,
-              onSelected: widget.alreadyResolved
-                  ? null
-                  : (val) {
-                      setState(() {
-                        _selectedOption = val ? option.key : null;
-                      });
-                    },
-            );
-          }).toList(),
+          children:
+              (widget.request.options ?? []).map((option) {
+                final selected = _selectedOption == option.key;
+                return ChoiceChip(
+                  key: Key('select-chip-${option.key}'),
+                  label: Text(option.label),
+                  selected: selected,
+                  onSelected:
+                      option.freeText || _busy || _uncertain
+                          ? null
+                          : (val) {
+                            setState(() {
+                              _selectedOption = val ? option.key : null;
+                            });
+                          },
+                );
+              }).toList(),
         ),
       ],
     );
@@ -396,35 +507,33 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       children: [
         const Text(
           'Choose one or more options',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.slate600,
-          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: (widget.request.options ?? []).map((option) {
-            final selected = _selectedOptions.contains(option.key);
-            return FilterChip(
-              key: Key('multiselect-chip-${option.key}'),
-              label: Text(option.label),
-              selected: selected,
-              onSelected: widget.alreadyResolved
-                  ? null
-                  : (val) {
-                      setState(() {
-                        if (val) {
-                          _selectedOptions.add(option.key);
-                        } else {
-                          _selectedOptions.remove(option.key);
-                        }
-                      });
-                    },
-            );
-          }).toList(),
+          children:
+              (widget.request.options ?? []).map((option) {
+                final selected = _selectedOptions.contains(option.key);
+                return FilterChip(
+                  key: Key('multiselect-chip-${option.key}'),
+                  label: Text(option.label),
+                  selected: selected,
+                  onSelected:
+                      option.freeText || _busy || _uncertain
+                          ? null
+                          : (val) {
+                            setState(() {
+                              if (val) {
+                                _selectedOptions.add(option.key);
+                              } else {
+                                _selectedOptions.remove(option.key);
+                              }
+                            });
+                          },
+                );
+              }).toList(),
         ),
       ],
     );
@@ -437,21 +546,18 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       children: [
         const Text(
           'Enter your response',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.slate600,
-          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 12),
         TextField(
           key: const Key('ohpp.detail.text-field'),
           controller: _textController,
-          enabled: !widget.alreadyResolved,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'Type your response...',
-          ),
+          enabled: !_busy && !_uncertain,
+          obscureText: widget.masked,
+          autocorrect: !widget.masked,
+          enableSuggestions: !widget.masked,
+          maxLines: widget.masked ? 1 : 3,
+          decoration: const InputDecoration(hintText: 'Type your response...'),
           onChanged: (_) => setState(() {}),
         ),
       ],
@@ -465,21 +571,21 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       children: [
         const Text(
           'Enter a numeric value',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.slate600,
-          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 12),
         TextField(
           key: const Key('ohpp.detail.number-field'),
           controller: _textController,
-          enabled: !widget.alreadyResolved,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            hintText: 'Enter number...',
+          enabled: !_busy && !_uncertain,
+          obscureText: widget.masked,
+          autocorrect: !widget.masked,
+          enableSuggestions: !widget.masked,
+          keyboardType: const TextInputType.numberWithOptions(
+            signed: true,
+            decimal: true,
           ),
+          decoration: const InputDecoration(hintText: 'Enter number...'),
           onChanged: (_) => setState(() {}),
         ),
       ],
@@ -493,11 +599,7 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       children: [
         const Text(
           'Select a date',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.slate600,
-          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
@@ -520,134 +622,49 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       children: [
         const Text(
           'Select date and time',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.slate600,
-          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
         ),
         const SizedBox(height: 12),
-        Row(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: widget.alreadyResolved ? null : _pickDate,
-                icon: const Icon(Icons.calendar_today, size: 18),
-                label: Text(
-                  _selectedDate != null
-                      ? '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}'
-                      : 'Date',
-                ),
+            OutlinedButton.icon(
+              onPressed: widget.alreadyResolved ? null : _pickDate,
+              icon: const Icon(Icons.calendar_today, size: 18),
+              label: Text(
+                _selectedDate != null
+                    ? '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}'
+                    : 'Date',
               ),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: widget.alreadyResolved ? null : _pickTime,
-                icon: const Icon(Icons.access_time, size: 18),
-                label: Text(
-                  _selectedTime != null
-                      ? '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}'
-                      : 'Time',
-                ),
+            OutlinedButton.icon(
+              onPressed: widget.alreadyResolved ? null : _pickTime,
+              icon: const Icon(Icons.access_time, size: 18),
+              label: Text(
+                _selectedTime != null
+                    ? '${_selectedTime!.hour.toString().padLeft(2, '0')}:${_selectedTime!.minute.toString().padLeft(2, '0')}'
+                    : 'Time',
               ),
             ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSignatureInput() {
-    return Column(
-      key: const Key('response-input-signature'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
             const Text(
-              'Draw your signature',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: AppColors.slate600,
-              ),
+              'Choose your local time. Review the UTC time before sending.',
             ),
-            if (_hasSignature)
-              TextButton(
-                key: const Key('ohpp.detail.signature-clear'),
-                onPressed: () {
-                  setState(() {
-                    _signaturePoints.clear();
-                    _hasSignature = false;
-                  });
-                },
-                child: const Text('Clear'),
-              ),
           ],
         ),
-        const SizedBox(height: 12),
-        Container(
-          height: 150,
-          width: double.infinity,
-          decoration: BoxDecoration(
-            border: Border.all(color: AppColors.slate300),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: GestureDetector(
-            onPanStart: widget.alreadyResolved
-                ? null
-                : (details) {
-                    setState(() {
-                      _signaturePoints.add(details.localPosition);
-                      _hasSignature = true;
-                    });
-                  },
-            onPanUpdate: widget.alreadyResolved
-                ? null
-                : (details) {
-                    setState(() {
-                      _signaturePoints.add(details.localPosition);
-                    });
-                  },
-            onPanEnd: widget.alreadyResolved
-                ? null
-                : (_) {
-                    setState(() {
-                      _signaturePoints.add(null); // Break between strokes
-                    });
-                  },
-            child: CustomPaint(
-              size: Size.infinite,
-              painter: _SignaturePainter(points: _signaturePoints),
-            ),
-          ),
-        ),
       ],
-    );
-  }
-
-  Widget _buildSubmitButton() {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        key: const Key('detail-submit'),
-        onPressed: _hasValidInput ? _handleSubmit : null,
-        child: const Text('Submit Response'),
-      ),
     );
   }
 
   Future<void> _pickDate() async {
-    if (_kAntiAgentTestMode) {
+    if (_headlessPickers) {
       // Test seam: no native modal; pick a deterministic date so the headless
       // OhppAttester can drive the date step. Use tomorrow (relative to now),
       // not a fixed calendar date: requester flows validate the chosen date
       // against a window (the pizza flow requires now <= date <= now + 7 days),
       // so a hardcoded past date would be rejected and abandon the flow.
-      setState(() =>
-          _selectedDate = DateTime.now().add(const Duration(days: 1)));
+      setState(
+        () => _selectedDate = DateTime.now().add(const Duration(days: 1)),
+      );
       return;
     }
     final picked = await showDatePicker(
@@ -656,13 +673,13 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2030),
     );
-    if (picked != null) {
+    if (mounted && picked != null) {
       setState(() => _selectedDate = picked);
     }
   }
 
   Future<void> _pickTime() async {
-    if (_kAntiAgentTestMode) {
+    if (_headlessPickers) {
       setState(() => _selectedTime = const TimeOfDay(hour: 12, minute: 0));
       return;
     }
@@ -670,34 +687,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       context: context,
       initialTime: _selectedTime ?? TimeOfDay.now(),
     );
-    if (picked != null) {
+    if (mounted && picked != null) {
       setState(() => _selectedTime = picked);
     }
-  }
-}
-
-/// Custom painter for the signature drawing canvas.
-class _SignaturePainter extends CustomPainter {
-  final List<Offset?> points;
-
-  _SignaturePainter({required this.points});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = AppColors.slate900
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 2.0;
-
-    for (int i = 0; i < points.length - 1; i++) {
-      if (points[i] != null && points[i + 1] != null) {
-        canvas.drawLine(points[i]!, points[i + 1]!, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SignaturePainter oldDelegate) {
-    return oldDelegate.points.length != points.length;
   }
 }

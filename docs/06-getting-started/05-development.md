@@ -54,6 +54,18 @@ routing rules](../../tests/VALIDATION-FRAMEWORK.md) for separate gates, setup,
 base selection and JSON output. The aggregate `make test-unit` and
 `make validate` remain available.
 
+Flutter uses the Linux reference at `goldens/name.png` by default. Keep a
+`goldens/macos/name.png` reference only when native macOS rendering of the
+same UI demonstrably exceeds the 0.9% tolerance. Native macOS uses that file
+when present for both comparison and updates. A failed comparison is final.
+
+After an intentional UI change, regenerate the Linux references with
+`make ci-flutter-goldens`. For screens with a macOS variant, run
+`make flutter-golden-update` on a Mac in a separate checkout of the same
+revision. Copy back only the changed files under `goldens/macos/`.
+Both commands update the full suite. Review each image and keep only
+changes that match the intended design.
+
 On a Mac with Flutter packages installed, `make test-phone-host` exercises
 the linked widget, two Swift producers and one Resolver consumer. It passes
 the exact synthetic bytes across the bridge and removes the private temporary

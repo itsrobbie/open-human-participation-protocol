@@ -36,8 +36,10 @@ class ChallengeParseResult {
   final ParsedChallenge? challenge;
   final ChallengeError? error;
 
-  const ChallengeParseResult.success(ParsedChallenge this.challenge) : error = null;
-  const ChallengeParseResult.failure(ChallengeError this.error) : challenge = null;
+  const ChallengeParseResult.success(ParsedChallenge this.challenge)
+    : error = null;
+  const ChallengeParseResult.failure(ChallengeError this.error)
+    : challenge = null;
 
   bool get isSuccess => challenge != null;
 }
@@ -45,7 +47,9 @@ class ChallengeParseResult {
 /// Parses `ohpp://register?challenge={base64url}` URIs or raw base64url challenge strings.
 class ChallengeParser {
   /// Domain format: at least one dot, no spaces, alphanumeric + dots + hyphens.
-  static final _domainRegex = RegExp(r'^[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?)+$');
+  static final _domainRegex = RegExp(
+    r'^[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]*[a-zA-Z0-9])?)+$',
+  );
 
   /// Parse a challenge string. Accepts either:
   /// - Full URI: `ohpp://register?challenge={base64url}`
@@ -62,6 +66,12 @@ class ChallengeParser {
       final uri = Uri.tryParse(input);
       if (uri == null) {
         return const ChallengeParseResult.failure(ChallengeError.format);
+      }
+      if (uri.authority != 'register' ||
+          uri.path.isNotEmpty ||
+          uri.hasFragment ||
+          uri.queryParametersAll['challenge']?.length != 1) {
+        return const ChallengeParseResult.failure(ChallengeError.invalid);
       }
       final challengeParam = uri.queryParameters['challenge'];
       if (challengeParam == null || challengeParam.isEmpty) {
@@ -93,19 +103,16 @@ class ChallengeParser {
     // (emitted by the SDK's ChallengeGenerator and the resolver) uses
     // challengeId / requesterAppId / expiresAt. Older/alternate payloads used
     // id / appId / expiry, so accept either for backward compatibility.
-    final appId =
-        (json['requesterAppId'] ?? json['appId']) as String?;
-    final id = (json['challengeId'] ?? json['id']) as String?;
-    final expiryStr =
-        (json['expiresAt'] ?? json['expiry']) as String?;
+    final appId = json['requesterAppId'] ?? json['appId'];
+    final id = json['challengeId'] ?? json['id'];
+    final expiryStr = json['expiresAt'] ?? json['expiry'];
 
-    if (appId == null || appId.isEmpty) {
-      return const ChallengeParseResult.failure(ChallengeError.invalid);
-    }
-    if (id == null || id.isEmpty) {
-      return const ChallengeParseResult.failure(ChallengeError.invalid);
-    }
-    if (expiryStr == null || expiryStr.isEmpty) {
+    if (appId is! String ||
+        appId.isEmpty ||
+        id is! String ||
+        id.isEmpty ||
+        expiryStr is! String ||
+        expiryStr.isEmpty) {
       return const ChallengeParseResult.failure(ChallengeError.invalid);
     }
 
@@ -120,16 +127,18 @@ class ChallengeParser {
       return const ChallengeParseResult.failure(ChallengeError.invalid);
     }
 
-    if (expiry.isBefore(DateTime.now().toUtc())) {
+    if (!expiry.isAfter(DateTime.now().toUtc())) {
       return const ChallengeParseResult.failure(ChallengeError.expired);
     }
 
-    return ChallengeParseResult.success(ParsedChallenge(
-      appId: appId,
-      id: id,
-      expiry: expiry,
-      base64Payload: base64Payload,
-    ));
+    return ChallengeParseResult.success(
+      ParsedChallenge(
+        appId: appId,
+        id: id,
+        expiry: expiry,
+        base64Payload: base64Payload,
+      ),
+    );
   }
 
   /// Pad base64 string to multiple of 4 (base64url may omit padding).

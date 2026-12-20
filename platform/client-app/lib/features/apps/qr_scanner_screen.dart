@@ -1,272 +1,173 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
-import 'package:ohpp_client/core/theme/app_colors.dart';
+import 'challenge_parser.dart';
 
-/// State of the QR scanner screen.
-enum QrScannerState {
-  scanning,
-  processing,
-  error,
-}
+/// A null link requests manual paste. Dismissing the route returns no result.
+typedef ScanResult = ({String? link});
 
-/// QR code scanner for registration challenges.
-///
-/// In test mode ([testMode] = true), shows a placeholder instead of the real
-/// camera to allow widget testing without platform dependencies.
 class QrScannerScreen extends StatefulWidget {
-  final bool testMode;
-  final QrScannerState initialState;
-  final String? errorMessage;
-  final void Function(String value) onResult;
-  final VoidCallback? onCancel;
+  const QrScannerScreen({super.key}) : _simulated = null;
+  const QrScannerScreen.simulated(String value, {super.key})
+    : _simulated = value;
 
-  /// P7 test seam: in [testMode], tapping the keyed `scanner-simulate-detect`
-  /// button feeds this value through the real detection path (`_onDetected`),
-  /// so a whole-case test can drive the QR scan deterministically without a
-  /// camera. Ignored outside test mode.
-  final String? testScanValue;
-
-  const QrScannerScreen({
-    super.key,
-    this.testMode = false,
-    this.initialState = QrScannerState.scanning,
-    this.errorMessage,
-    required this.onResult,
-    this.onCancel,
-    this.testScanValue,
-  });
+  final String? _simulated;
 
   @override
   State<QrScannerScreen> createState() => _QrScannerScreenState();
 }
 
-class _QrScannerScreenState extends State<QrScannerScreen> {
-  late QrScannerState _state;
-  String? _errorMessage;
-  bool _flashOn = false;
+class _QrScannerScreenState extends State<QrScannerScreen>
+    with WidgetsBindingObserver {
+  MobileScannerController? _camera;
+  bool _finished = false;
+  String? _hint;
+
+  bool get _active =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   @override
   void initState() {
     super.initState();
-    _state = widget.initialState;
-    _errorMessage = widget.errorMessage;
+    if (widget._simulated != null) return;
+    _camera = MobileScannerController(
+      autoStart: false,
+      formats: const [BarcodeFormat.qrCode],
+    );
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _active) unawaited(_start());
+    });
   }
 
-  // Wired to MobileScanner's onDetect once the camera view is implemented
-  // (see _buildCameraView), and to the P7 test seam (scanner-simulate-detect)
-  // in test mode. Retained as the QR result handler.
-  void _onDetected(String rawValue) {
-    if (_state != QrScannerState.scanning) return;
-
-    setState(() => _state = QrScannerState.processing);
-
-    // Validate it's an OHPP URI
-    if (!rawValue.startsWith('ohpp://')) {
-      setState(() {
-        _state = QrScannerState.error;
-        _errorMessage = 'Invalid QR code. Not an OHPP registration link.';
-      });
+  Future<void> _start() async {
+    final camera = _camera!;
+    if (_finished || camera.value.isStarting || camera.value.error != null) {
       return;
     }
-
-    widget.onResult(rawValue);
+    await camera.start();
+    // Permission prompts can interrupt startup before stop() can take effect.
+    if (mounted && (!_active || _finished)) await camera.stop();
   }
 
-  void _retry() {
-    setState(() {
-      _state = QrScannerState.scanning;
-      _errorMessage = null;
-    });
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_start());
+    } else {
+      unawaited(_camera!.stop());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_camera?.dispose());
+    super.dispose();
+  }
+
+  void _finish([ScanResult? result]) {
+    if (_finished || ModalRoute.of(context)?.isCurrent != true) return;
+    _finished = true;
+    unawaited(_camera?.stop());
+    Navigator.pop(context, result);
+  }
+
+  void _detect(String? link) {
+    if (!mounted ||
+        _finished ||
+        !_active ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    ChallengeError? error;
+    try {
+      error =
+          link != null && link.startsWith('ohpp://register?')
+              ? ChallengeParser().parse(link).error
+              : ChallengeError.invalid;
+    } on FormatException {
+      // Query components can contain malformed UTF-8.
+      error = ChallengeError.format;
+    }
+    if (error == null) {
+      _finish((link: link));
+      return;
+    }
+    final hint =
+        error == ChallengeError.expired
+            ? 'This code expired. Ask the service for a new one.'
+            : 'Scan one OHPP invitation from your service.';
+    if (_hint != hint) setState(() => _hint = hint);
   }
 
   @override
   Widget build(BuildContext context) {
+    final simulated = widget._simulated;
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          // Camera or placeholder
-          _buildCameraView(),
-
-          // Frame overlay
-          _buildFrameOverlay(),
-
-          // Top bar
-          _buildTopBar(context),
-
-          // Bottom overlay for state indicators
-          if (_state == QrScannerState.processing) _buildProcessingOverlay(),
-          if (_state == QrScannerState.error) _buildErrorOverlay(),
-
-          // P7 seam (test mode only): a full-width button ON TOP of every
-          // overlay so a test tap always lands on it, feeding testScanValue
-          // through the real detection path (_onDetected).
-          if (widget.testMode && widget.testScanValue != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: ElevatedButton(
-                    key: const Key('scanner-simulate-detect'),
-                    onPressed: () => _onDetected(widget.testScanValue!),
-                    child: const Text('Simulate scan'),
+      appBar: AppBar(
+        leading: IconButton(
+          key: const Key('scanner-cancel'),
+          tooltip: 'Cancel',
+          onPressed: () => _finish(),
+          icon: const Icon(Icons.close),
+        ),
+        title: const Text('Scan QR code'),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const Text(
+              'Point your camera at the service’s QR code. You’ll review the connection before anything is sent.',
+            ),
+            const SizedBox(height: 20),
+            if (simulated != null)
+              FilledButton(
+                key: const Key('scanner-simulate-detect'),
+                onPressed: () => _detect(simulated),
+                child: const Text('Simulate scan'),
+              )
+            else
+              ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: MobileScanner(
+                    controller: _camera,
+                    onDetect: (capture) {
+                      final codes = capture.barcodes;
+                      _detect(codes.length == 1 ? codes.single.rawValue : null);
+                    },
+                    errorBuilder:
+                        (context, error) => Center(
+                          child: Text(
+                            error.errorCode ==
+                                    MobileScannerErrorCode.permissionDenied
+                                ? 'Camera access is off. Allow access for OHPP in Settings or paste the link instead.'
+                                : 'Camera unavailable. Paste the link instead.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                   ),
                 ),
               ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCameraView() {
-    if (widget.testMode) {
-      // Test placeholder
-      return Container(
-        key: const Key('scanner-viewfinder'),
-        color: AppColors.slate900,
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.camera_alt,
-                color: AppColors.slate600,
-                size: 64,
+            if (_hint != null)
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Text(_hint!, textAlign: TextAlign.center),
+                ),
               ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    // In real builds, this would be MobileScanner widget
-    return Container(
-      key: const Key('scanner-viewfinder'),
-      color: Colors.black,
-    );
-  }
-
-  Widget _buildFrameOverlay() {
-    return Center(
-      key: const Key('scanner-frame-overlay'),
-      child: Container(
-        width: 250,
-        height: 250,
-        decoration: BoxDecoration(
-          border: Border.all(color: AppColors.indigo, width: 3),
-          borderRadius: BorderRadius.circular(16),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTopBar(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            IconButton(
-              key: const Key('scanner-cancel'),
-              onPressed: widget.onCancel ?? () => Navigator.maybePop(context),
-              icon: const Icon(Icons.close, color: Colors.white, size: 28),
-            ),
-            Text(
-              'Scan QR Code',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            IconButton(
-              key: const Key('scanner-flash-toggle'),
-              onPressed: () {
-                setState(() => _flashOn = !_flashOn);
-              },
-              icon: Icon(
-                _flashOn ? Icons.flash_on : Icons.flash_off,
-                color: Colors.white,
-                size: 28,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProcessingOverlay() {
-    return Positioned(
-      bottom: 0,
-      left: 0,
-      right: 0,
-      child: Container(
-        key: const Key('scanner-processing'),
-        padding: const EdgeInsets.all(32),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.8),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(color: AppColors.indigo),
-            const SizedBox(height: 16),
-            const Text(
-              'Processing...',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Verifying registration challenge',
-              style: TextStyle(color: AppColors.slate400, fontSize: 13),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildErrorOverlay() {
-    return Positioned(
-      bottom: 0,
-      left: 0,
-      right: 0,
-      child: Container(
-        key: const Key('scanner-error'),
-        padding: const EdgeInsets.all(32),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.8),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, color: AppColors.red, size: 40),
-            const SizedBox(height: 12),
-            Text(
-              _errorMessage ?? 'An error occurred',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-              ),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              key: const Key('scanner-retry'),
-              onPressed: _retry,
-              child: const Text('Try again'),
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              key: const Key('connect-option-paste'),
+              onPressed: () => _finish((link: null)),
+              icon: const Icon(Icons.content_paste),
+              label: const Text('Paste link'),
             ),
           ],
         ),

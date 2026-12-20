@@ -212,7 +212,7 @@ test.describe.serial('Insurance Claims — browser journey', () => {
       { scenario: 'ClaimantNote', expectedStatus: 'MoreInformationRequired', answer: { kind: 'input', value: 'Additional claimant detail' }, interpreted: 'Additional claimant detail' },
       { scenario: 'EstimatedAmount', expectedStatus: 'InReview', answer: { kind: 'input', value: '800' }, interpreted: '800' },
       { scenario: 'IncidentDate', expectedStatus: 'InReview', answer: { kind: 'input', value: '2026-07-29' }, interpreted: '2026-07-29' },
-      { scenario: 'AdjusterAppointment', expectedStatus: 'InReview', answer: { kind: 'input', value: '2026-08-01T10:30' }, interpreted: '2026-08-01T10:30' },
+      { scenario: 'AdjusterAppointment', expectedStatus: 'InReview', answer: { kind: 'input', value: '2026-08-01T10:30' }, interpreted: new Date('2026-08-01T10:30').toISOString() },
       { scenario: 'ClaimantDeclaration', expectedStatus: 'ApprovedForNextStep', answer: { kind: 'signature' }, interpreted: 'acknowledged' },
     ]
 

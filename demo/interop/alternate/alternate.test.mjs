@@ -58,7 +58,7 @@ test('registration binds the response and its signatures to the enrolled endpoin
       origin: 'https://alternate.test',
       requesterId: RID,
       requesterOrigin: 'https://service.test',
-      username: 'u',
+      email: 'u@example.test',
       password: 'p',
     },
     async (url, init) => {
@@ -69,10 +69,16 @@ test('registration binds the response and its signatures to the enrolled endpoin
       return new Response(null, { status: 204 })
     },
   )
+  for (const body of [
+    { username: 'u@example.test', password: 'p' },
+    { email: 'u@example.test', username: 'u', password: 'p' },
+  ]) {
+    assert.equal((await req({ method: 'POST', path: '/api/auth/login', body })).status, 401)
+  }
   const login = await req({
     method: 'POST',
     path: '/api/auth/login',
-    body: { username: 'u', password: 'p' },
+    body: { email: 'u@example.test', password: 'p' },
   })
   assert.equal(login.status, 200)
   const session = login.json.accessToken
@@ -228,8 +234,8 @@ test('registration binds the response and its signatures to the enrolled endpoin
   assert.equal(signedInner.publicKeyJwk.kid, deviceId, 'enrolled endpoint must identify the device key')
 })
 
-const owner = { username: 'owner', password: 'synthetic-owner' }
-const delegate = { username: 'delegate', password: 'synthetic-delegate' }
+const owner = { email: 'owner@example.test', password: 'synthetic-owner' }
+const delegate = { email: 'delegate@example.test', password: 'synthetic-delegate' }
 const appId = 'requester.test'
 const options = [{ key: 'blue', label: 'Blue' }, { key: 'green', label: 'Green' }]
 

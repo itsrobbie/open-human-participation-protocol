@@ -4,18 +4,18 @@ This command-line program is a development simulator for the OHPP Attester role.
 
 ## Run it
 
-Start the development stack, register a device in Portal, and copy the device token. Then run:
+Start the development stack and run `make cli`. On the first run, enter your Reference email and password at the `Email:` and `Password:` prompts. The simulator registers its own device with the Resolver over HTTPS.
 
-```text
-make cli
-```
+For [Demo World](../world.md), run `make world-cli` and choose a provider. Use the matching local demo account.
 
-On the first run, enter:
+| Provider | Email | Password |
+| --- | --- | --- |
+| Reference | `demo@ohpp.dev` | `demo` |
+| Alternate | `guest@example.test` | `guest` |
 
-- Device token: the token shown after device registration in Portal
-- Resolver URL: `https://resolver:8443`
+World keeps one device per provider until you quit. For each service, paste its registration URI and choose a response when the question appears.
 
-Use the Docker-internal Resolver URL because the simulator runs in a container. The host URL `http://localhost:5050` points back to the simulator container and will not reach the Resolver.
+## Listen for requests with `make cli`
 
 The simulator registers its public key, fetches requests that are already pending, and then listens for new requests over server-sent events. For Select requests, enter the displayed option number. For other supported requests, enter the requested value. The simulator signs and submits the resulting attestation.
 
@@ -29,7 +29,7 @@ Run:
 make cli-reset
 ```
 
-This deletes only `/root/.ohpp/cli-config.json` from the CLI configuration volume. It does not delete the World database. The next `make cli` run asks for a token and generates a new key pair. Revoke the old device in Portal if it should no longer be trusted.
+This deletes only `/root/.ohpp/cli-config.json` from the CLI configuration volume. It does not delete the World database. The next `make cli` run asks you to sign in and generates a new key pair. Revoke the old device in Portal if it should no longer be trusted.
 
 ## Limits
 

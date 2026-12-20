@@ -45,7 +45,15 @@ public sealed class RateLimitingMiddleware
 
         var rateLimitStore = context.RequestServices.GetRequiredService<IRateLimitStore>();
 
-        if (await rateLimitStore.IsRateLimitedAsync(rateLimitKey, MaxRequestsPerMinute, Window))
+        var limit = MaxRequestsPerMinute;
+        if (principal.TokenType == TokenType.IdentityProvider &&
+            context.RequestServices.GetRequiredService<IHostEnvironment>().IsEnvironment("Docker") &&
+            context.RequestServices.GetRequiredService<IConfiguration>()["Resolver:E2EUserRateLimit"] == "true")
+        {
+            limit = 600;
+        }
+
+        if (await rateLimitStore.IsRateLimitedAsync(rateLimitKey, limit, Window))
         {
             context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             context.Response.ContentType = "application/json";

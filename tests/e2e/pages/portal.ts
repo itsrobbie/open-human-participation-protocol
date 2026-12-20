@@ -2,6 +2,8 @@ import { expect, type Page } from '@playwright/test'
 import { BasePage } from './base'
 import { PORTAL_URL } from '../test-urls'
 
+export const REFERENCE_EMAIL = 'demo@ohpp.dev'
+
 /**
  * PortalPage: the portal account-setup driver (P3). Login, enable web approvals
  * (register a keyless browser device), connect a requester app by challenge URI.
@@ -12,11 +14,8 @@ export class PortalPage extends BasePage {
     super(page, PORTAL_URL)
   }
 
-  async login(username = 'demo', password = 'demo'): Promise<void> {
-    await this.goto('/login')
-    await this.fillTestId('ohpp.login.username', username)
-    await this.fillTestId('ohpp.login.password', password)
-    await this.clickTestId('ohpp.login.submit')
+  async login(email = REFERENCE_EMAIL, password = 'demo'): Promise<void> {
+    await this.submitLogin(email, password)
     // Landing on the dashboard means auth succeeded.
     await this.page.waitForURL(`${PORTAL_URL}/`, { timeout: 15_000 })
   }
@@ -24,21 +23,20 @@ export class PortalPage extends BasePage {
   /**
    * Native Portal sign-up (Phase 4.1): from the login page, open the register
    * form, create a brand-new account through the resolver broker (IdP hidden),
-   * and land authenticated on the dashboard. Returns the username created.
+   * and land authenticated on the dashboard. Returns the account email.
    */
   async registerNewUser(): Promise<string> {
     const unique = Date.now()
-    const username = `e2e_portal_${unique}`
+    const email = `e2e_portal_${unique}@example.test`
     await this.goto('/login')
     await this.clickTestId('ohpp.login.create-account')
     await this.page.waitForURL(`${PORTAL_URL}/register`, { timeout: 15_000 })
-    await this.fillTestId('ohpp.register.username', username)
-    await this.fillTestId('ohpp.register.email', `${username}@example.com`)
+    await this.fillTestId('ohpp.register.email', email)
     await this.fillTestId('ohpp.register.password', `Pw-${unique}!`)
     await this.clickTestId('ohpp.register.submit')
     // Auto-signed-in on success -> dashboard.
     await this.page.waitForURL(`${PORTAL_URL}/`, { timeout: 20_000 })
-    return username
+    return email
   }
 
   /**
@@ -72,27 +70,9 @@ export class PortalPage extends BasePage {
       enable.waitFor({ state: 'visible', timeout: 15_000 }),
     ])
 
-    // Revoke EVERY active device so no keyed leftover blocks web approvals.
-    // Revoke buttons are keyed ohpp.devices.revoke.<id>; each opens a confirm
-    // dialog (ohpp.confirm.confirm). A revoked device's button becomes DISABLED
-    // and STAYS attached (the card moves to the "Revoked" section but keeps its
-    // testid) — this is especially true for CLI/keyed devices left by spec 28 —
-    // so waiting for the button to DETACH times out. Instead target only ENABLED
-    // revoke buttons and, after confirming, wait for the clicked button to go
-    // disabled (revocation accepted). Loop until no enabled revoke remains.
-    for (;;) {
-      const revoke = this.page
-        .locator('[data-testid^="ohpp.devices.revoke."]:not([disabled])')
-        .first()
-      if (!(await revoke.isVisible().catch(() => false))) break
-      await revoke.click()
-      await this.clickTestId('ohpp.confirm.confirm')
-      await expect(revoke).toBeDisabled({ timeout: 15_000 }).catch(() => {})
-    }
+    await this.revokeAllDevices()
 
-    // Now at zero ACTIVE devices -> the enable button renders. Register a fresh
-    // keyless browser device.
-    await enable.waitFor({ state: 'visible', timeout: 15_000 })
+    // Register a fresh keyless browser device.
     await enable.click()
     await anyCard.first().waitFor({ state: 'visible', timeout: 15_000 })
 
@@ -102,7 +82,7 @@ export class PortalPage extends BasePage {
     // web attester depends on.
     await this.goto('/pending')
     await this.page.waitForLoadState('networkidle')
-    const disabledNotice = this.page.getByText('Web approvals disabled', { exact: false })
+    const disabledNotice = this.testid('ohpp.pending.disabled-notice')
     if (await disabledNotice.isVisible().catch(() => false)) {
       throw new Error(
         'web approvals are still DISABLED after registering a browser device — ' +
@@ -117,21 +97,24 @@ export class PortalPage extends BasePage {
     await this.goto('/register-app')
     await this.fillTestId('ohpp.registerapp.uri', challengeUri)
     await this.clickTestId('ohpp.registerapp.connect')
+    const confirm = this.testid('ohpp.registerapp.confirm')
+    await expect(confirm.or(this.testid('ohpp.registerapp.error'))).toBeVisible()
+    if (await confirm.isVisible()) await confirm.click()
   }
 
   // --- Phase 4.1 conversion helpers (03/03a/04/08) ---
 
   /** Fill the login form and submit without asserting the outcome. */
-  async submitLogin(username = 'demo', password = 'demo'): Promise<void> {
+  async submitLogin(email: string, password: string): Promise<void> {
     await this.goto('/login')
-    await this.fillTestId('ohpp.login.username', username)
+    await this.fillTestId('ohpp.login.email', email)
     await this.fillTestId('ohpp.login.password', password)
     await this.clickTestId('ohpp.login.submit')
   }
 
   /** Attempt login expecting it to FAIL: the keyed error shows and we stay on /login. */
-  async loginExpectingError(username = 'demo', password = 'wrongpassword'): Promise<void> {
-    await this.submitLogin(username, password)
+  async loginExpectingError(email: string, password: string): Promise<void> {
+    await this.submitLogin(email, password)
     await expect(this.testid('ohpp.login.error')).toBeVisible()
     await expect(this.page).toHaveURL(`${PORTAL_URL}/login`)
   }
@@ -189,28 +172,17 @@ export class PortalPage extends BasePage {
 
   /** Assert every primary nav link + the logout control is visible (keyed). */
   async assertAllNavLinksVisible(): Promise<void> {
-    for (const to of ['/pending', '/history', '/devices', '/apps', '/register-app']) {
+    for (const to of ['/pending', '/history', '/devices', '/apps', '/settings', '/register-app']) {
       await expect(this.testid(`ohpp.nav.link.${to}`)).toBeVisible()
     }
     await expect(this.testid('ohpp.nav.home')).toBeVisible()
     await expect(this.testid('ohpp.nav.logout')).toBeVisible()
   }
 
-  /** Open the Developer Settings page (not in nav — direct route). */
+  /** Open Account. */
   async gotoSettings(): Promise<void> {
     await this.goto('/settings')
     await expect(this.testid('ohpp.settings.heading')).toBeVisible({ timeout: 10_000 })
-  }
-
-  /** Read the developer token textarea value. */
-  async readSettingsToken(): Promise<string> {
-    return (await this.testid('ohpp.settings.token').inputValue()).trim()
-  }
-
-  /** Click Save on Settings and assert the keyed confirmation shows. */
-  async saveSettingsAndConfirm(): Promise<void> {
-    await this.clickTestId('ohpp.settings.save')
-    await expect(this.testid('ohpp.settings.saved')).toBeVisible()
   }
 
   // --- Phase 4.1 batch-2b (20/21 unhappy portal) ---
@@ -247,6 +219,12 @@ export class PortalPage extends BasePage {
 
   // --- Phase 4.1 batch-2c (05/07/19 device flows) ---
 
+  async historyRecordIds(): Promise<string[]> {
+    const cards = this.page.locator('[data-testid^="ohpp.history.card."]')
+    await expect(cards.first()).toBeVisible()
+    return cards.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid')!))
+  }
+
   /** Open the Devices page (keyed heading present). */
   async gotoDevices(): Promise<void> {
     await this.goto('/devices')
@@ -264,13 +242,14 @@ export class PortalPage extends BasePage {
 
   /** Revoke every active device (confirm each), leaving zero active. */
   async revokeAllDevices(): Promise<void> {
-    for (;;) {
-      const revoke = this.activeRevokeButtons().first()
-      if (!(await revoke.isVisible().catch(() => false))) break
-      await revoke.click()
+    // Devices removes revoked cards and disables all revoke buttons during refresh.
+    const cards = this.page.locator('[data-testid^="ohpp.devices.card."]')
+    for (let remaining = await cards.count(); remaining > 0; remaining--) {
+      await this.activeRevokeButtons().first().click()
       await this.clickTestId('ohpp.confirm.confirm')
-      await expect(revoke).toBeDisabled({ timeout: 15_000 }).catch(() => {})
+      await expect(cards).toHaveCount(remaining - 1, { timeout: 15_000 })
     }
+    await expect(this.testid('ohpp.devices.enable-web-approvals')).toBeEnabled()
   }
 
   /** Click Enable web approvals (must be at zero active devices) and confirm the toast. */
@@ -291,9 +270,7 @@ export class PortalPage extends BasePage {
 
   /** On the Connect-App page, paste a URI, submit, and expect the keyed error banner. */
   async connectAppExpectingError(uri: string): Promise<string> {
-    await this.goto('/register-app')
-    await this.fillTestId('ohpp.registerapp.uri', uri)
-    await this.clickTestId('ohpp.registerapp.connect')
+    await this.connectApp(uri)
     const err = this.testid('ohpp.registerapp.error')
     await expect(err).toBeVisible({ timeout: 15_000 })
     return (await err.textContent()) ?? ''
@@ -303,7 +280,7 @@ export class PortalPage extends BasePage {
     await this.connectApp(uri)
     const success = this.testid('ohpp.registerapp.success')
     await expect(success).toBeVisible({ timeout: 15_000 })
-    await expect(success).toContainText('App registered')
+    await expect(success).toContainText('is connected')
   }
 
   /** Assert the Connect-App submit button is disabled (e.g. empty/whitespace input). */

@@ -38,21 +38,16 @@ void main() {
     final driver = OhppLifecycleDriver(tester);
     final attester = OhppAttester(tester);
 
-    final seedIdentity = await getAccessToken();
-    expect(seedIdentity, isNotNull);
-    final seedDevice = await setupDevice(seedIdentity!);
-    expect(seedDevice, isNotNull);
-
-    final harness = E2EHarness.create(deviceToken: seedDevice!.deviceToken);
-    await tester.pumpWidget(harness.buildAppForAuth(deviceToken: seedDevice.deviceToken));
+    final harness = E2EHarness.create();
+    await tester.pumpWidget(harness.buildAppForAuth());
     await tester.pumpAndSettle();
 
     // --- Arrange: sign up + answer one request so there is a proof to inspect. ---
     final unique = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e_hist_$unique';
+    final email = 'e2e_hist_$unique@example.test';
     final password = 'Pw-$unique!';
-    await driver.registerViaApp(username, '$username@example.com', password);
-    final identity = await getAccessTokenFor(username, password);
+    await driver.registerViaApp(email, password);
+    final identity = await getAccessTokenFor(email, password);
     expect(identity, isNotNull);
 
     await driver.gotoTab('pending');
@@ -73,6 +68,7 @@ void main() {
       await Future<void>.delayed(const Duration(seconds: 1));
     }
     expect(record?['resolvedAt'], isNotNull);
+    expect(record?['attestationPayload'], isNotNull);
 
     // --- Assert 1: HISTORY shows the resolved request with proof detail. ---
     await driver.gotoTab('history');
@@ -82,11 +78,16 @@ void main() {
     await tester.tap(find.byKey(const Key('history-card-0')));
     await tester.pumpAndSettle();
     await pumpUntilKey(tester, 'detail-attestation-toggle');
-    await tester.tap(find.byKey(const Key('detail-attestation-toggle')));
+    final toggle = find.byKey(const Key('detail-attestation-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
     await tester.pumpAndSettle();
     await pumpUntilKey(tester, 'detail-attestation-payload');
-    expect(find.byKey(const Key('detail-attestation-payload')), findsOneWidget,
+    final payload = find.byKey(const Key('detail-attestation-payload'));
+    expect(payload, findsOneWidget,
         reason: 'the resolved request detail must show the signed attestation payload');
+    expect(tester.widget<Text>(payload).data == record!['attestationPayload'], isTrue,
+        reason: 'the displayed payload must match the independent audit record');
 
     // --- Assert 2: PROFILE shows the enrolled device. ---
     await driver.gotoTab('profile');

@@ -60,6 +60,8 @@ export default async function globalSetup() {
   // default. docker-compose.apps.yml reads this via OHPP_MAX_REGISTRATIONS_PER_HOUR.
   process.env.OHPP_MAX_REGISTRATIONS_PER_HOUR =
     process.env.OHPP_MAX_REGISTRATIONS_PER_HOUR ?? '1000'
+  // Whole-case receipt history setup can exceed 200 requests per user in a minute.
+  process.env.OHPP_E2E_USER_RATE_LIMIT = process.env.OHPP_E2E_USER_RATE_LIMIT ?? 'true'
 
   const run = (cmd: string, timeout: number) =>
     execSync(cmd, { cwd: REPO_ROOT, stdio: 'inherit', timeout })

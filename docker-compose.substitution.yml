@@ -42,7 +42,7 @@ services:
       ORIGIN: https://alternate:8443
       REQUESTER_ID: insurance-claims.demo.test
       REQUESTER_ORIGIN: https://insurance-claims:8443
-      DEMO_USERNAME: guest
+      DEMO_EMAIL: guest@example.test
       DEMO_PASSWORD: guest
       NODE_EXTRA_CA_CERTS: /certs/ca_bundle.crt
       TLS_CERT: /certs/alternate.chain.crt

@@ -65,10 +65,14 @@ class ResolverAppsDataSource implements AppsDataSource {
 }
 
 /// Real data source for participation history backed by [TypedApiClient].
-class ResolverHistoryDataSource implements HistoryDataSource {
+class ResolverHistoryDataSource implements HistoryDetailDataSource {
   final TypedApiClient _api;
 
   ResolverHistoryDataSource({required TypedApiClient api}) : _api = api;
+
+  @override
+  Future<Map<String, dynamic>> fetchDetail(String requestId) =>
+      _api.getHistoryDetail(requestId);
 
   @override
   Future<Map<String, dynamic>> fetchHistory({

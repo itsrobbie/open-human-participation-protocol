@@ -169,6 +169,7 @@ services:
     build:
       args:
         VITE_OTEL_EXPORTER_OTLP_ENDPOINT: ""
+        VITE_ENABLE_PROTOCOL_LAB: "false"
     ports: !override
       - "127.0.0.1:${OHPP_PORT_PORTAL}:80"
     volumes: !override

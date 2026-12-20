@@ -5,6 +5,8 @@ import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/shell/main_shell.dart';
 import 'package:ohpp_client/shared/providers/pending_provider.dart';
 
+import '../../support/phone_golden.dart';
+
 void main() {
   Widget buildShell({int currentIndex = 0}) {
     return ProviderScope(
@@ -14,6 +16,7 @@ void main() {
         ),
       ],
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
         home: MainShell(
           currentIndex: currentIndex,
@@ -27,10 +30,10 @@ void main() {
     testWidgets('AppShell_Renders4Tabs', (tester) async {
       await tester.pumpWidget(buildShell());
 
-      expect(find.text('Pending'), findsOneWidget);
+      expect(find.text('Questions'), findsOneWidget);
       expect(find.text('History'), findsOneWidget);
-      expect(find.text('Apps'), findsOneWidget);
-      expect(find.text('Profile'), findsOneWidget);
+      expect(find.text('Services'), findsOneWidget);
+      expect(find.text('Account'), findsOneWidget);
     });
 
     testWidgets('AppShell_TabsHaveKeys', (tester) async {
@@ -56,11 +59,12 @@ void main() {
 
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Appearance'), findsOneWidget);
-      expect(find.text('Security'), findsOneWidget);
-      expect(find.text('Notifications'), findsOneWidget);
-      expect(find.text('Participation Rules'), findsOneWidget);
-      expect(find.text('About'), findsOneWidget);
-      expect(find.text('Logout'), findsOneWidget);
+      expect(find.text('Security'), findsNothing);
+      expect(find.text('Notifications'), findsNothing);
+      expect(find.text('Rules'), findsOneWidget);
+      expect(find.text('Developer'), findsNothing);
+      expect(find.text('About'), findsNothing);
+      expect(find.text('Sign out'), findsOneWidget);
     });
 
     testWidgets('AppShell_Content_Displays', (tester) async {
@@ -71,6 +75,8 @@ void main() {
   });
 
   group('Golden tests - app shell', () {
+    phoneGoldens();
+
     testWidgets('app_shell_pending_tab_light', (tester) async {
       await tester.pumpWidget(buildShell());
 
@@ -89,6 +95,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: AppTheme.dark(),
             home: const MainShell(
               currentIndex: 0,
@@ -126,6 +133,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: AppTheme.dark(),
             home: const MainShell(
               currentIndex: 0,

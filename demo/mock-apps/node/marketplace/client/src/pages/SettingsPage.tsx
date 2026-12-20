@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { renderSVG } from 'uqr';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link2, Link2Off, QrCode, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -47,7 +48,19 @@ export function SettingsPage() {
   });
 
   const isConnected = ohppStatus?.connected ?? false;
-  const challenge = challengeMutation.data;
+  const { data: invitation, reset } = challengeMutation;
+  const expiresAt = Date.parse(invitation?.expiresAt ?? '');
+  const challenge = expiresAt > Date.now() ? invitation : undefined;
+
+  useEffect(() => {
+    if (!invitation) return;
+    if (isConnected || !(expiresAt > Date.now())) {
+      reset();
+      return;
+    }
+    const timer = window.setTimeout(reset, expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [invitation, expiresAt, isConnected, reset]);
 
   return (
     <div className="max-w-2xl">
@@ -110,7 +123,13 @@ export function SettingsPage() {
 
             {challenge && (
               <div className="mt-4 bg-slate-50 dark:bg-slate-900 rounded-lg p-4" data-testid="challenge-display">
-                <p className="text-sm font-medium mb-2">Send this challenge URI to {challenge.resolverBaseUrl} through your client.</p>
+                <p className="text-sm font-medium mb-2">Scan with your OHPP app or paste the link below to connect via {challenge.resolverBaseUrl}.</p>
+                <img
+                  data-testid="challenge-qr"
+                  className="mx-auto mb-3 w-72 max-w-full"
+                  alt="Scan this code with your OHPP app to connect"
+                  src={'data:image/svg+xml,' + encodeURIComponent(renderSVG(challenge.uri, { border: 4, ecc: 'M' }))}
+                />
                 <code className="block text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded p-3 break-all" data-testid="challenge-uri">
                   {challenge.uri}
                 </code>

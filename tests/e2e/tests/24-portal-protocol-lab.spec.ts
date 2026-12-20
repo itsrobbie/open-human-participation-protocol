@@ -99,10 +99,11 @@ test.describe.serial('Portal Protocol Lab', () => {
       assertProtocolEnvelope(envelope, request, requestId)
       expect(envelope.innerAttestation.decision.selectedOption).toBe(item.answer.selectedOption)
       expect(envelope.innerAttestation.decision.selectedOptions).toEqual(item.answer.selectedOptions)
-      expect(envelope.innerAttestation.decision.value).toBe(item.answer.value)
+      const expectedValue = item.type === 'DateTime' ? new Date(item.answer.value!).toISOString() : item.answer.value
+      expect(envelope.innerAttestation.decision.value).toBe(expectedValue)
       if (item.answer.selectedOption) await lab.assertStatusContains(`selectedOption: ${item.answer.selectedOption}`)
       if (item.answer.selectedOptions) await lab.assertStatusContains(`selectedOptions: ${item.answer.selectedOptions.join(', ')}`)
-      if (item.answer.value) await lab.assertStatusContains(`value: ${item.answer.value}`)
+      if (expectedValue) await lab.assertStatusContains(`value: ${expectedValue}`)
     }
   })
 

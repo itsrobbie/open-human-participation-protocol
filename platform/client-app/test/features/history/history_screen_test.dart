@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ohpp_client/core/api/resolver_data_sources.dart';
+import 'package:ohpp_client/core/api/typed_api_client.dart';
 import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/history/history_screen.dart';
 import 'package:ohpp_client/shared/providers/history_provider.dart';
@@ -20,9 +22,7 @@ void main() {
       error: error,
     );
     return ProviderScope(
-      overrides: [
-        historyProvider.overrideWith((ref) => notifier),
-      ],
+      overrides: [historyProvider.overrideWith((ref) => notifier)],
       child: MaterialApp(
         theme: theme ?? AppTheme.light(),
         home: const HistoryScreen(),
@@ -52,14 +52,83 @@ void main() {
   }
 
   group('HistoryScreen', () {
+    testWidgets(
+      'Find a receipt by its visible answer without indexing raw decisions',
+      (tester) async {
+        await tester.pumpWidget(
+          buildHistory(
+            entries: [
+              {
+                'status': 'Resolved',
+                'actionSummary': 'First visit',
+                'answerSummary': 'Friday',
+              },
+              {
+                'status': 'Resolved',
+                'actionSummary': 'Delegated visit',
+                'resolutionMethod': 'Delegated',
+                'answerSummary': 'Friday',
+              },
+              {
+                'status': 'Resolved',
+                'actionSummary': 'Second visit',
+                'decisionPayload': 'Friday',
+              },
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('history-search-toggle')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('history-search-field')),
+          'friDAY',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('First visit'), findsOneWidget);
+        expect(find.text('Friday'), findsOneWidget);
+        expect(find.text('Second visit'), findsNothing);
+      },
+    );
+
+    testWidgets('Provider method determines automatic filter', (tester) async {
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            {
+              'status': 'Resolved',
+              'actionSummary': 'Visit day?',
+              'resolutionMethod': 'AutoApproved',
+            },
+            {
+              'status': 'Resolved',
+              'actionSummary': 'Visit time?',
+              'resolutionMethod': 'Device',
+            },
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('history-filter-auto')));
+      await tester.pumpAndSettle();
+      expect(find.text('Visit day?'), findsOneWidget);
+      expect(find.text('Visit time?'), findsNothing);
+    });
+
     testWidgets('History_WithEntries_ShowsCards', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Approve order'),
-          makeEntry(id: 'h2', summary: 'Transfer funds', appId: 'bank.example.com'),
-        ],
-        totalCount: 2,
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(id: 'h1', summary: 'Approve order'),
+            makeEntry(
+              id: 'h2',
+              summary: 'Transfer funds',
+              appId: 'bank.example.com',
+            ),
+          ],
+          totalCount: 2,
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('history-card-0')), findsOneWidget);
@@ -77,13 +146,23 @@ void main() {
     });
 
     testWidgets('History_Search_FiltersResults', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Approve pizza order', appId: 'food.example.com'),
-          makeEntry(id: 'h2', summary: 'Transfer bank funds', appId: 'bank.example.com'),
-        ],
-        totalCount: 2,
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(
+              id: 'h1',
+              summary: 'Approve pizza order',
+              appId: 'food.example.com',
+            ),
+            makeEntry(
+              id: 'h2',
+              summary: 'Transfer bank funds',
+              appId: 'bank.example.com',
+            ),
+          ],
+          totalCount: 2,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Verify both cards are visible before search
@@ -98,7 +177,10 @@ void main() {
       expect(find.byKey(const Key('history-search-field')), findsOneWidget);
 
       // Type search query
-      await tester.enterText(find.byKey(const Key('history-search-field')), 'pizza');
+      await tester.enterText(
+        find.byKey(const Key('history-search-field')),
+        'pizza',
+      );
       await tester.pumpAndSettle();
 
       // After filtering, only matching entry should remain
@@ -107,13 +189,15 @@ void main() {
     });
 
     testWidgets('History_StatusFilter_FiltersResults', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Resolved one', status: 'resolved'),
-          makeEntry(id: 'h2', summary: 'Expired one', status: 'expired'),
-        ],
-        totalCount: 2,
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(id: 'h1', summary: 'Resolved one', status: 'resolved'),
+            makeEntry(id: 'h2', summary: 'Expired one', status: 'expired'),
+          ],
+          totalCount: 2,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Tap filter chip for 'expired'
@@ -125,36 +209,74 @@ void main() {
     });
 
     testWidgets('History_AutoResponded_ShowsRuleBadge', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Auto approve', ruleName: 'Low value orders'),
-        ],
-        totalCount: 1,
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(
+              id: 'h1',
+              summary: 'Auto approve',
+              ruleName: 'Low value orders',
+            ),
+          ],
+          totalCount: 1,
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('history-rule-badge-0')), findsOneWidget);
       expect(find.text('Low value orders'), findsOneWidget);
     });
 
-    testWidgets('History_TapCard_NavigatesToDetail', (tester) async {
-      bool tapped = false;
-      await tester.pumpWidget(ProviderScope(
-        overrides: [
-          historyProvider.overrideWith((ref) {
-            return _TestHistoryNotifier(
-              entries: [makeEntry()],
-              totalCount: 1,
-            );
-          }),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.light(),
-          home: HistoryScreen(
-            onEntryTap: (_) => tapped = true,
+    testWidgets('Only matching provider detail opens a receipt with evidence', (
+      tester,
+    ) async {
+      final api = _HistoryApi();
+      Map<String, dynamic>? opened;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            historyProvider.overrideWith(
+              (_) => HistoryNotifier(
+                dataSource: ResolverHistoryDataSource(api: api),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            home: HistoryScreen(onEntryTap: (value) => opened = value),
           ),
         ),
-      ));
+      );
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('history-card-0'));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(opened, isNull);
+      expect(find.textContaining('Couldn’t open'), findsOneWidget);
+      api.match = true;
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(opened?['answerSummary'], 'Friday');
+      expect(opened?['attestationPayload'], 'proof');
+    });
+
+    testWidgets('History_TapCard_NavigatesToDetail', (tester) async {
+      bool tapped = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            historyProvider.overrideWith((ref) {
+              return _TestHistoryNotifier(
+                entries: [makeEntry()],
+                totalCount: 1,
+              );
+            }),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: HistoryScreen(onEntryTap: (_) => tapped = true),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('history-card-0')));
@@ -167,10 +289,12 @@ void main() {
         20,
         (i) => makeEntry(id: 'h$i', summary: 'Entry $i'),
       );
-      await tester.pumpWidget(buildHistory(
-        entries: entries,
-        totalCount: 40, // more than current, so hasMore = true
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: entries,
+          totalCount: 40, // more than current, so hasMore = true
+        ),
+      );
       await tester.pumpAndSettle();
 
       // The list should render with a load-more widget at the end since hasMore
@@ -190,14 +314,30 @@ void main() {
 
   group('Golden tests - history', () {
     testWidgets('history_populated_light', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Approve order for \$45.00', appId: 'pizza.example.com'),
-          makeEntry(id: 'h2', summary: 'Transfer to John', appId: 'bank.example.com', status: 'resolved'),
-          makeEntry(id: 'h3', summary: 'Sign document', appId: 'docs.example.com', status: 'expired'),
-        ],
-        totalCount: 3,
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(
+              id: 'h1',
+              summary: 'Approve order for \$45.00',
+              appId: 'pizza.example.com',
+            ),
+            makeEntry(
+              id: 'h2',
+              summary: 'Transfer to John',
+              appId: 'bank.example.com',
+              status: 'resolved',
+            ),
+            makeEntry(
+              id: 'h3',
+              summary: 'Sign document',
+              appId: 'docs.example.com',
+              status: 'expired',
+            ),
+          ],
+          totalCount: 3,
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -207,14 +347,25 @@ void main() {
     });
 
     testWidgets('history_populated_dark', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Approve order for \$45.00', appId: 'pizza.example.com'),
-          makeEntry(id: 'h2', summary: 'Transfer to John', appId: 'bank.example.com', status: 'resolved'),
-        ],
-        totalCount: 2,
-        theme: AppTheme.dark(),
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(
+              id: 'h1',
+              summary: 'Approve order for \$45.00',
+              appId: 'pizza.example.com',
+            ),
+            makeEntry(
+              id: 'h2',
+              summary: 'Transfer to John',
+              appId: 'bank.example.com',
+              status: 'resolved',
+            ),
+          ],
+          totalCount: 2,
+          theme: AppTheme.dark(),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await expectLater(
@@ -244,12 +395,14 @@ void main() {
     });
 
     testWidgets('history_filtered_light', (tester) async {
-      await tester.pumpWidget(buildHistory(
-        entries: [
-          makeEntry(id: 'h1', summary: 'Expired request', status: 'expired'),
-        ],
-        totalCount: 1,
-      ));
+      await tester.pumpWidget(
+        buildHistory(
+          entries: [
+            makeEntry(id: 'h1', summary: 'Expired request', status: 'expired'),
+          ],
+          totalCount: 1,
+        ),
+      );
       await tester.pumpAndSettle();
 
       // Tap the expired filter
@@ -293,7 +446,38 @@ class _StaticHistorySource implements HistoryDataSource {
   _StaticHistorySource(this._entries, this._totalCount);
 
   @override
-  Future<Map<String, dynamic>> fetchHistory({required int page, required int pageSize}) async {
+  Future<Map<String, dynamic>> fetchHistory({
+    required int page,
+    required int pageSize,
+  }) async {
     return {'items': _entries, 'totalCount': _totalCount};
   }
+}
+
+class _HistoryApi implements TypedApiClient {
+  bool match = false;
+  final item = {
+    'id': 'entry',
+    'requestId': 'ref1',
+    'appId': 'shop.test',
+    'actionSummary': 'Visit day?',
+    'status': 'Resolved',
+  };
+  @override
+  Future<Map<String, dynamic>> getHistory({
+    required int page,
+    required int pageSize,
+  }) async => {
+    'items': [item],
+    'totalCount': 1,
+  };
+  @override
+  Future<Map<String, dynamic>> getHistoryDetail(String id) async => {
+    ...item,
+    'requestId': match ? id : 'different',
+    'answerSummary': 'Friday',
+    'attestationPayload': 'proof',
+  };
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

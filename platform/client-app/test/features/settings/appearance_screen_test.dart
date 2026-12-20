@@ -3,11 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ohpp_client/core/theme/app_theme.dart';
 import 'package:ohpp_client/features/settings/appearance_screen.dart';
+import 'package:ohpp_client/shared/providers/appearance_provider.dart';
+
+import '../../support/phone_golden.dart';
 
 void main() {
   Widget buildAppearance({ThemeData? theme}) {
     return ProviderScope(
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: theme ?? AppTheme.light(),
         home: const AppearanceScreen(),
       ),
@@ -29,15 +33,20 @@ void main() {
       await tester.pumpAndSettle();
 
       // The Dark segment should now be selected (verified by key state)
-      expect(find.byKey(const Key('theme-segment-dark')), findsOneWidget);
+      expect(
+        ProviderScope.containerOf(
+          tester.element(find.byType(AppearanceScreen)),
+        ).read(appearanceProvider).themeMode,
+        ThemeMode.dark,
+      );
     });
 
-    testWidgets('Appearance_TextScale_UpdatesPreview', (tester) async {
+    testWidgets('Appearance defers text size to system settings', (
+      tester,
+    ) async {
       await tester.pumpWidget(buildAppearance());
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('text-scale-slider')), findsOneWidget);
-      expect(find.byKey(const Key('text-scale-preview')), findsOneWidget);
+      expect(find.textContaining('phone’s text size'), findsOneWidget);
+      expect(find.byType(Slider), findsNothing);
     });
 
     testWidgets('Appearance_Changes_Persist', (tester) async {
@@ -54,6 +63,8 @@ void main() {
   });
 
   group('Golden tests - appearance', () {
+    phoneGoldens();
+
     testWidgets('appearance_light', (tester) async {
       await tester.pumpWidget(buildAppearance());
       await tester.pumpAndSettle();

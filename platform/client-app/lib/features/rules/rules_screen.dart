@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-import 'package:ohpp_client/core/theme/app_colors.dart';
 import 'package:ohpp_client/shared/providers/rules_provider.dart';
+
+import 'rule_scope.dart';
 
 /// Participation rules loaded from the current provider.
 class RulesScreen extends ConsumerStatefulWidget {
@@ -17,7 +17,7 @@ class RulesScreen extends ConsumerStatefulWidget {
 
 class _RulesScreenState extends ConsumerState<RulesScreen> {
   static const _portalGuidance =
-      'Manage saved choices in your provider’s Portal → Pending → Saved choices.';
+      'Manage saved choices in your provider’s Portal → Questions → Saved choices.';
 
   bool _requestedRules = false;
   bool _saving = false;
@@ -49,6 +49,7 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
               ? null
               : FloatingActionButton(
                 key: const Key('rules-fab'),
+                tooltip: 'New rule',
                 onPressed: _saving ? null : widget.onCreateTap,
                 child: const Icon(Icons.add),
               ),
@@ -59,7 +60,7 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
   Widget _buildBody(RulesState state, bool waiting) {
     if (waiting) return const Center(child: CircularProgressIndicator());
     if (state.error != null) {
-      return Center(
+      return SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -78,26 +79,22 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
   }
 
   Widget _buildEmpty() {
-    return Center(
+    return SingleChildScrollView(
       key: const Key('rules-empty'),
+      padding: const EdgeInsets.fromLTRB(24, 64, 24, 100),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.auto_awesome_outlined,
-            size: 64,
-            color: AppColors.slate300,
+            Icons.tune,
+            size: 48,
+            color: Theme.of(context).colorScheme.primary,
           ),
           const SizedBox(height: 16),
-          const Text(
-            'No rules yet',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          ),
+          Text('No rules yet', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
           const Text(
-            'Create rules to auto-respond to\nparticipation requests.',
+            'Answer questions yourself by default. Use your provider’s Portal to set automatic answers or require an enrolled iPhone.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.slate500),
           ),
         ],
       ),
@@ -108,18 +105,21 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
     return ListView.builder(
       key: const Key('rules-list'),
       itemCount: state.rules.length,
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.only(top: 8, bottom: 100),
       itemBuilder: (context, index) {
         final rule = state.rules[index];
         final key = Key('rule-card-$index');
-        if (_isManagedChoice(rule)) {
+        final scope = RuleScope(rule);
+        if (scope.managed) {
           final status = rule['enabled'] == false ? 'Disabled' : 'Enabled';
           return Card(
             key: key,
             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: ListTile(
               title: Text(rule['name'] as String? ?? 'Unnamed rule'),
-              subtitle: Text('$status. $_portalGuidance'),
+              subtitle: Text(
+                '$status · ${scope.description}\n$_portalGuidance',
+              ),
             ),
           );
         }
@@ -137,32 +137,6 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
         );
       },
     );
-  }
-
-  bool _isManagedChoice(Map<String, dynamic> rule) {
-    if (rule['authLevel'] == 'requiredDevice') return true;
-
-    // Portal lists automatic choices for one exact app and category.
-    return switch (rule) {
-      {
-        'authLevel': 'none',
-        'autoRespondEnabled': true,
-        'autoRespondOption': final String option,
-        'appId': final String appId,
-        'conditions': [
-          {
-            'field': 'category',
-            'operator': 'equals',
-            'value': final String category,
-          },
-        ],
-      } =>
-        appId.trim().isNotEmpty &&
-            category.trim().isNotEmpty &&
-            option.trim().isNotEmpty &&
-            (rule['autoRespondValue'] ?? '') == '',
-      _ => false,
-    };
   }
 
   void _toggleRule(Map<String, dynamic> rule, bool enabled) {
@@ -198,6 +172,7 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
       builder:
           (ctx) => AlertDialog(
             key: const Key('rule-delete-confirm'),
+            scrollable: true,
             title: const Text('Delete rule?'),
             content: Text('Are you sure you want to delete "${rule['name']}"?'),
             actions: [
@@ -211,7 +186,9 @@ class _RulesScreenState extends ConsumerState<RulesScreen> {
                   Navigator.pop(ctx);
                   _save((notifier) => notifier.delete(rule['id'] as String));
                 },
-                style: TextButton.styleFrom(foregroundColor: AppColors.red),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
                 child: const Text('Delete'),
               ),
             ],
@@ -255,7 +232,7 @@ class _RuleCard extends StatelessWidget {
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 24),
-        color: AppColors.red,
+        color: Theme.of(context).colorScheme.error,
         child: const Icon(Icons.delete, color: Colors.white),
       ),
       child: Card(
@@ -264,48 +241,36 @@ class _RuleCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(48, 12, 16, 12),
-            child: Row(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 24,
-                  height: 24,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: AppColors.indigo.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '$priority',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.indigo,
+                Text(name, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text(RuleScope(rule).description),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Priority $priority · ${enabled ? 'Enabled' : 'Disabled'}',
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    name,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: enabled ? null : AppColors.slate400,
-                      decoration: enabled ? null : TextDecoration.lineThrough,
+                    Semantics(
+                      label: 'Enable $name',
+                      child: Switch(
+                        key: Key('rule-toggle-$index'),
+                        value: enabled,
+                        onChanged: onToggle,
+                      ),
                     ),
-                  ),
-                ),
-                Switch(
-                  key: Key('rule-toggle-$index'),
-                  value: enabled,
-                  onChanged: onToggle,
-                ),
-                IconButton(
-                  key: Key('rule-delete-$index'),
-                  icon: const Icon(Icons.delete_outline, size: 20),
-                  color: AppColors.slate400,
-                  onPressed: onDelete,
+                    IconButton(
+                      key: Key('rule-delete-$index'),
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Delete $name',
+                      onPressed: onDelete,
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -34,20 +34,16 @@ void main() {
     final driver = OhppLifecycleDriver(tester);
     final attester = OhppAttester(tester);
 
-    final seedIdentity = await getAccessToken();
-    expect(seedIdentity, isNotNull);
-    final seedDevice = await setupDevice(seedIdentity!);
-    expect(seedDevice, isNotNull);
-    final harness = E2EHarness.create(deviceToken: seedDevice!.deviceToken);
-    await tester.pumpWidget(harness.buildAppForAuth(deviceToken: seedDevice.deviceToken));
+    final harness = E2EHarness.create();
+    await tester.pumpWidget(harness.buildAppForAuth());
     await tester.pumpAndSettle();
 
     // --- Arrange: a brand-new user signs up in-app. ---
     final unique = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e_$unique';
+    final email = 'e2e_$unique@example.test';
     final password = 'Pw-$unique!';
-    await driver.registerViaApp(username, '$username@example.com', password);
-    final identity = await getAccessTokenFor(username, password);
+    await driver.registerViaApp(email, password);
+    final identity = await getAccessTokenFor(email, password);
     expect(identity, isNotNull);
 
     // --- Act 1: create a rule through the keyed UI. ---

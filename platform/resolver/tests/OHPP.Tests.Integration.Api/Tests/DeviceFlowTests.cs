@@ -14,6 +14,27 @@ public sealed class DeviceFlowTests : IntegrationTestBase
     public DeviceFlowTests(TestWebApplicationFactory factory) : base(factory) { }
 
     [Fact]
+    public async Task DelayedDeviceWrites_CannotUndoRevocation()
+    {
+        var (user, userId) = await CreateAuthenticatedUserAsync();
+        var (_, id, token) = await CreateAuthenticatedDeviceAsync(userId);
+        using var delayed = Factory.Services.CreateScope();
+        var repo = delayed.ServiceProvider.GetRequiredService<IDeviceTokenRepository>();
+        var stale = (await repo.GetByIdAsync(id))!;
+
+        // A different request removes the phone after authentication and before save.
+        (await user.DeleteAsync($"/api/devices/{id}")).EnsureSuccessStatusCode();
+        stale.PushToken = "late-update";
+        await repo.UpdateAsync(stale);
+        (await repo.TryPublishKeyAsync(id, token, "late-key", "ES256")).Should().BeFalse();
+        (await repo.TryRotateTokenAsync(stale, "late-token")).Should().BeFalse();
+
+        using var fresh = Factory.Services.CreateScope();
+        var current = await fresh.ServiceProvider.GetRequiredService<IDeviceTokenRepository>().GetByIdAsync(id);
+        current!.IsActive.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task DeviceRegistration_FullFlow_CreateDevice_RegisterKey()
     {
         // Portal creates a device

@@ -10,8 +10,7 @@
 ///
 /// Run:
 ///   flutter test test_e2e/e2e_device_test.dart \
-///     --dart-define=E2E_RESOLVER_URL=http://localhost:5100 \
-///     --dart-define=E2E_KEYCLOAK_URL=http://localhost:8081
+///     --dart-define=E2E_RESOLVER_URL=http://localhost:5100
 ///
 /// These tests bypass biometric auth via platform channel test overrides.
 library;
@@ -27,16 +26,9 @@ void main() {
     'E2E_RESOLVER_URL',
     defaultValue: 'http://localhost:5100',
   );
-  const keycloakUrl = String.fromEnvironment(
-    'E2E_KEYCLOAK_URL',
-    defaultValue: 'http://localhost:8081',
-  );
 
   setUpAll(() {
-    helper = E2eTestHelper(
-      resolverUrl: resolverUrl,
-      keycloakUrl: keycloakUrl,
-    );
+    helper = E2eTestHelper(resolverUrl: resolverUrl);
   });
 
   tearDownAll(() {
@@ -44,12 +36,14 @@ void main() {
   });
 
   group('E2E Device Tests (FINAL GATE)', () {
-    test('e2e_Login_RealKeycloak_NavigatesToHome', () async {
-      // Test: authenticate against real Keycloak and get valid token
+    test('e2e_Login_ResolverIssuesToken', () async {
+      // Test: authenticate through the Resolver and get valid token
       final token = await helper.getAccessToken();
 
       expect(token, isNotEmpty);
-      expect(token.split('.').length, 3); // JWT format: header.payload.signature
+      if (!const bool.fromEnvironment('E2E_ALTERNATE')) {
+        expect(token.split('.'), hasLength(3));
+      }
     });
 
     test('e2e_DeviceSetup_RegistersKeyWithResolver', () async {

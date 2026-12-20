@@ -1,44 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../test/support/fixture_account.dart';
+
 /// E2E test helper for Flutter client app.
 /// Provides utilities for seeding data and interacting with the real Resolver.
 class E2eTestHelper {
   final String resolverUrl;
-  final String keycloakUrl;
   final HttpClient _client = HttpClient();
 
-  static const testUsername = 'demo';
-  static const testPassword = 'demo';
-  static const clientId = 'ohpp-portal';
+  E2eTestHelper({this.resolverUrl = 'http://localhost:5100'});
 
-  E2eTestHelper({
-    this.resolverUrl = 'http://localhost:5100',
-    this.keycloakUrl = 'http://localhost:8081',
-  });
-
-  /// Get a valid access token from Keycloak for the test user.
   Future<String> getAccessToken() async {
-    final request = await _client.postUrl(
-      Uri.parse('$keycloakUrl/realms/ohpp/protocol/openid-connect/token'),
-    );
-    request.headers.contentType = ContentType('application', 'x-www-form-urlencoded');
-    request.write(Uri(queryParameters: {
-      'grant_type': 'password',
-      'client_id': clientId,
-      'username': testUsername,
-      'password': testPassword,
-    }).query);
-
-    final response = await request.close();
-    final body = await response.transform(utf8.decoder).join();
-    final json = jsonDecode(body) as Map<String, dynamic>;
-
-    if (json['access_token'] == null) {
-      throw Exception('Failed to get access token: ${json['error'] ?? json['error_description'] ?? body}');
-    }
-
-    return json['access_token'] as String;
+    final account = await fixtureAccount(resolverUrl);
+    if (account == null) throw StateError('Resolver rejected the test account');
+    return account.accessToken;
   }
 
   /// Create a participation request via the Resolver API (simulating an app).

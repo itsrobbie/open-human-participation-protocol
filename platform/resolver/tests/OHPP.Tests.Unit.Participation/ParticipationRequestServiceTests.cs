@@ -16,6 +16,18 @@ namespace OHPP.Tests.Unit.Participation;
 
 public class ParticipationRequestServiceTests
 {
+    [Fact]
+    public void DeviceDelivery_PreservesMaskedInput()
+    {
+        var request = new PendingRequest
+        {
+            Status = "Pending", ActionSummary = "Enter your answer", AppId = "service.test",
+            Type = "Text", RequestPayload = """{"type":"text","masked":true}"""
+        };
+        var item = JsonSerializer.SerializeToElement(DeviceParticipationRequestMapper.Map(request), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        item.GetProperty("masked").GetBoolean().Should().BeTrue();
+    }
+
     private readonly IPendingRequestRepository _pendingRequestRepo = Substitute.For<IPendingRequestRepository>();
     private readonly IDeviceTokenRepository _deviceTokenRepo = Substitute.For<IDeviceTokenRepository>();
     private readonly IAppRegistrationRepository _appRegistrationRepo = Substitute.For<IAppRegistrationRepository>();
@@ -95,6 +107,10 @@ public class ParticipationRequestServiceTests
     [InlineData("requiredDisabled", true)]
     [InlineData("scope", false)]
     [InlineData("invalidAnswer", false)]
+    [InlineData("missingLabel", false)]
+    [InlineData("legacyLabel", false)]
+    [InlineData("renamed", false)]
+    [InlineData("duplicateKey", false)]
     [InlineData("disabled", false)]
     public async Task SubmitRequest_OnlyAnEligibleWinningRuleSignsAndCompletes(string? restriction, bool autoApproved)
     {
@@ -109,19 +125,14 @@ public class ParticipationRequestServiceTests
         var json = SerialiseValidRequest(options: new[]
         {
             new RequestOption { Key = "yes", Label = "Yes" },
-            new RequestOption { Key = "no", Label = "No" }
+            new RequestOption { Key = restriction == "duplicateKey" ? "yes" : "no", Label = "No" }
         }, overrideDefaultOptions: true, category: "selected");
         SetupDeserialiserReturns(json, new DeserialisedRequest
         {
             Id = "legacy-opaque", UserId = _userId.ToString(), AppId = AppId, Summary = "Approve payment",
             Type = "Select", Category = "selected", Expiry = Now.AddMinutes(30)
         });
-        var rule = new ParticipationRule
-        {
-            Id = Guid.NewGuid(), UserId = _userId, Name = "Always choose yes",
-            Priority = 1, AppId = AppId, AuthLevel = "none", AutoRespondEnabled = true, AutoRespondOption = "yes",
-            Conditions = new List<RuleCondition> { new() { Field = "type", Operator = "equals", Value = "select" } }
-        };
+        var rule = CreateWinningRule();
         var ruleList = new List<ParticipationRule> { rule };
 
         switch (restriction)
@@ -156,6 +167,19 @@ public class ParticipationRequestServiceTests
                 break;
             case "scope":
                 rule.AppId = null;
+                break;
+            case "legacyLabel":
+                rule.Conditions.Single(c => c.Field == "autoRespondOptionLabel").Field = "optionLabel";
+                break;
+            case "missingLabel":
+                rule.Conditions.Remove(rule.Conditions.Single(c => c.Field == "autoRespondOptionLabel"));
+                break;
+            case "renamed":
+                rule.Conditions.Single(c => c.Field == "autoRespondOptionLabel").Value = "No";
+                // A change to the winning option must not release a lower priority rule.
+                var fallback = CreateWinningRule();
+                fallback.Priority++;
+                ruleList.Add(fallback);
                 break;
             case "invalidAnswer":
                 rule.AutoRespondOption = "unavailable";
@@ -753,7 +777,11 @@ public class ParticipationRequestServiceTests
     {
         Id = Guid.NewGuid(), UserId = _userId, Name = "Always choose yes",
         Priority = 1, AppId = AppId, AuthLevel = "none", AutoRespondEnabled = true, AutoRespondOption = "yes",
-        Conditions = new List<RuleCondition> { new() { Field = "type", Operator = "equals", Value = "select" } }
+        Conditions =
+        [
+            new() { Field = "type", Operator = "equals", Value = "select" },
+            new() { Field = "autoRespondOptionLabel", Operator = "equals", Value = "Yes" }
+        ]
     };
 
     private PendingRequest ReloadedRow(string status) => new()

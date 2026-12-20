@@ -671,10 +671,8 @@ flutter-golden-update: ## Update golden baselines (after intentional visual chan
 # from .devcontainer/Dockerfile and runs the same docker run commands, so a
 # green `make ci-flutter` locally means a green CI run. No registry involved.
 CI_IMAGE ?= ohpp-dev-image:ci
-# Build/run the image on the host's native arch. Goldens no longer need an exact
-# arch match: the tolerant comparator in test/flutter_test_config.dart absorbs
-# sub-pixel arm64-vs-amd64 rasterisation drift, so one baseline set passes on
-# both a local Mac (arm64) and the amd64 CI runner.
+# The Linux CI image uses canonical goldens even on a Mac. Native macOS
+# tests use existing macos/ references where needed. Both allow 0.9% drift.
 CI_RUN = docker run --rm -v "$(PWD)":/workspace -w /workspace/platform/client-app $(CI_IMAGE)
 
 ci-image: ## Build the one-OS CI image from .devcontainer/Dockerfile (what CI builds)
@@ -769,6 +767,7 @@ flutter-test-e2e: ## Run Flutter E2E on a booted iOS simulator against the dev s
 	echo "Running E2E tests on simulator $$SIM_ID..."; \
 	cd platform/client-app && flutter test integration_test/ -d "$$SIM_ID" \
 		--dart-define=OHPP_ANTI_AGENT_MODE=test \
+		--dart-define=OHPP_HEADLESS_PICKERS=true \
 		--dart-define=OTEL_ENDPOINT=$(if $(OTEL_ENDPOINT),$(OTEL_ENDPOINT),http://localhost:4318) \
 		--dart-define=CRASH_DSN=$(if $(CRASH_DSN),$(CRASH_DSN),$(SEEDED_CRASH_DSN)) \
 		--dart-define=E2E_PIZZA_URL=$(if $(E2E_PIZZA_URL),$(E2E_PIZZA_URL),http://localhost:5030) \
@@ -834,6 +833,7 @@ flutter-e2e-device: ## Validation sign-off: automated E2E on a WIRED physical de
 			--target=integration_test/$$t.dart \
 			-d "$(FLUTTER_DEVICE_ID)" \
 			--dart-define=OHPP_ANTI_AGENT_MODE=test \
+			--dart-define=OHPP_HEADLESS_PICKERS=true \
 			$(FLUTTER_DEVICE_E2E_DEFINES) \
 			--dart-define=OTEL_ENDPOINT=$(if $(OTEL_ENDPOINT),$(OTEL_ENDPOINT),http://$(FLUTTER_DEVICE_HOST):4318) \
 			|| exit 1; \

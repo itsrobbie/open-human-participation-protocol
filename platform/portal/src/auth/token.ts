@@ -10,6 +10,7 @@
 
 const KEYCLOAK_TOKEN_URL = '/auth/realms/ohpp/protocol/openid-connect/token'
 const ACCESS_TOKEN_KEY = 'ohpp_device_token'
+const SESSION_KEY = 'ohpp_session_id'
 const REFRESH_TOKEN_KEY = 'ohpp_refresh_token'
 
 // Buffer in seconds — refresh when less than this much time remains
@@ -19,7 +20,6 @@ const REFRESH_BUFFER_SECONDS = 60
 interface JwtPayload {
   exp: number
   sub?: string
-  preferred_username?: string
 }
 
 /** Decode a JWT payload without verifying signature (client-side only) */
@@ -33,6 +33,15 @@ function decodeJwtPayload(token: string): JwtPayload | null {
   } catch {
     return null
   }
+}
+
+export function signInPath(path = window.location.pathname, hash = window.location.hash) {
+  return path === '/register-app' && hash.startsWith('#challenge=') ? '/login' + hash : '/login'
+}
+
+/** Compare sessions locally. The provider authenticates the token on submission. */
+export function sessionSubject(token = getAccessToken()) {
+  return token && decodeJwtPayload(token)?.sub
 }
 
 /** Check if a token is expired or will expire within the buffer period */
@@ -53,8 +62,19 @@ export function getRefreshToken(): string | null {
   return localStorage.getItem(REFRESH_TOKEN_KEY)
 }
 
-/** Store tokens after login or refresh */
+// A new login (even for the same subject) invalidates reviews in other tabs.
+// Keep this non-secret identifier stable across token rotation.
+export function sessionId(): string | null {
+  if (!getAccessToken()) return null
+  return localStorage.getItem(SESSION_KEY) ?? 'legacy'
+}
+
 export function setTokens(accessToken: string, refreshToken: string): void {
+  localStorage.setItem(SESSION_KEY, crypto.getRandomValues(new Uint32Array(4)).join('-'))
+  storeTokens(accessToken, refreshToken)
+}
+
+function storeTokens(accessToken: string, refreshToken: string): void {
   localStorage.setItem(ACCESS_TOKEN_KEY, accessToken)
   localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken)
 }
@@ -63,6 +83,7 @@ export function setTokens(accessToken: string, refreshToken: string): void {
 export function clearTokens(): void {
   localStorage.removeItem(ACCESS_TOKEN_KEY)
   localStorage.removeItem(REFRESH_TOKEN_KEY)
+  localStorage.removeItem(SESSION_KEY)
 }
 
 /** Check if the user has a valid (non-expired) session */
@@ -80,28 +101,33 @@ export function hasValidSession(): boolean {
   return false
 }
 
-// Prevent concurrent refresh requests
-let refreshPromise: Promise<boolean> | null = null
+function credentials() {
+  return { id: sessionId(), access: getAccessToken(), refresh: getRefreshToken() }
+}
 
-/**
- * Attempt to refresh the access token using the stored refresh token.
- * Returns true if refresh succeeded, false if user needs to re-login.
- * Deduplicates concurrent calls.
- */
+type Credentials = ReturnType<typeof credentials>
+
+function current({ id, access, refresh }: Credentials) {
+  return sessionId() === id && getAccessToken() === access && getRefreshToken() === refresh
+}
+
+// Only callers using the same credentials can share an in-flight refresh.
+let pending: { source: Credentials, result: Promise<boolean> } | undefined
+
 export async function refreshAccessToken(): Promise<boolean> {
-  // If a refresh is already in progress, wait for it
-  if (refreshPromise) return refreshPromise
-
-  refreshPromise = doRefresh()
+  if (pending && current(pending.source)) return pending.result
+  const source = credentials()
+  const result = doRefresh(source)
+  pending = { source, result }
   try {
-    return await refreshPromise
+    return await result
   } finally {
-    refreshPromise = null
+    if (pending?.result === result) pending = undefined
   }
 }
 
-async function doRefresh(): Promise<boolean> {
-  const refreshToken = getRefreshToken()
+async function doRefresh(source: Credentials): Promise<boolean> {
+  const refreshToken = source.refresh
   if (!refreshToken) return false
 
   // If refresh token itself is expired, no point trying
@@ -122,12 +148,13 @@ async function doRefresh(): Promise<boolean> {
     })
 
     if (!res.ok) {
-      clearTokens()
+      if (current(source)) clearTokens()
       return false
     }
 
     const data = await res.json()
-    setTokens(data.access_token, data.refresh_token)
+    if (!current(source) || sessionSubject(data.access_token) !== sessionSubject(source.access)) return false
+    storeTokens(data.access_token, data.refresh_token)
     return true
   } catch {
     // Network error — don't clear tokens, might be temporary
@@ -141,6 +168,7 @@ async function doRefresh(): Promise<boolean> {
  * Returns the valid access token, or null if re-login is required.
  */
 export async function ensureFreshToken(): Promise<string | null> {
+  const id = sessionId()
   const accessToken = getAccessToken()
 
   // No token at all
@@ -153,11 +181,19 @@ export async function ensureFreshToken(): Promise<string | null> {
 
   // Token is expiring soon — try to refresh
   const refreshed = await refreshAccessToken()
-  if (refreshed) {
+  if (refreshed && sessionId() === id) {
     return getAccessToken()
   }
 
   return null
+}
+
+// A failed refresh may belong to a session that has already been replaced.
+export async function refreshOrSignIn(): Promise<void> {
+  const source = credentials()
+  if (await refreshAccessToken()) return
+  if (current(source)) clearTokens()
+  if (!getAccessToken()) window.location.replace(signInPath())
 }
 
 /**
@@ -176,12 +212,7 @@ export function startTokenRefreshTimer(): () => void {
 
     // If token is expiring within the buffer, refresh it
     if (isTokenExpiring(accessToken, REFRESH_BUFFER_SECONDS)) {
-      const success = await refreshAccessToken()
-      if (!success) {
-        // Refresh failed — session is truly over
-        clearTokens()
-        window.location.href = '/login'
-      }
+      await refreshOrSignIn()
     }
   }, CHECK_INTERVAL_MS)
 

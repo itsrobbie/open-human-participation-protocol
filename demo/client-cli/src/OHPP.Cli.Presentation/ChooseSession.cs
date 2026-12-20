@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using OHPP.Cli.Domain;
 using OHPP.Cli.Services;
 using OHPP.Protocol;
@@ -11,9 +12,9 @@ namespace OHPP.Cli.Presentation;
 /// </summary>
 public sealed class ChooseSession
 {
-    private sealed class Device(string username, string accessToken, string token, Guid id)
+    internal sealed class Device(string email, string accessToken, string token, Guid id)
     {
-        public string Username { get; } = username;
+        public string Email { get; } = email;
         public string? AccessToken { get; set; } = accessToken;
         public string Token { get; } = token;
         public Guid Id { get; } = id;
@@ -97,58 +98,61 @@ public sealed class ChooseSession
     }
 
     private async Task<string?> ReauthenticateAsync(
-        Uri origin, string username, TextWriter output,
+        Uri origin, string email, TextWriter output,
         Func<Task<string?>> passwordReader, CancellationToken cancellationToken)
     {
-        await output.WriteLineAsync($"Sign in again as {username} at {origin}");
+        await output.WriteLineAsync($"Sign in again as {email} at {origin}");
         var password = await PromptPasswordAsync(output, passwordReader);
         if (password is null) return null;
 
-        var token = await _transport.LoginAsync(origin, username, password, cancellationToken);
+        var token = await _transport.LoginAsync(origin, email, password, cancellationToken);
         if (!string.IsNullOrWhiteSpace(token)) return token;
         await output.WriteLineAsync("Sign-in failed. Returning to provider choice.");
         return null;
     }
 
-    private async Task<(Device? Device, bool Eof)> SignInAsync(
-        Uri origin, TextReader input, TextWriter output,
-        Func<Task<string?>> passwordReader, CancellationToken cancellationToken)
+    internal static async Task<(Device? Device, bool Eof)> SignInAsync(
+        IChooseTransport transport, Uri origin, TextReader input, TextWriter output,
+        Func<Task<string?>> passwordReader, CancellationToken cancellationToken, string? deviceName = null)
     {
-        await output.WriteAsync("Username: ");
+        await output.WriteAsync("Email: ");
         await output.FlushAsync();
-        var username = (await input.ReadLineAsync(cancellationToken))?.Trim();
-        if (username is null) return (null, true);
-        if (string.IsNullOrEmpty(username))
+        var email = (await input.ReadLineAsync(cancellationToken))?.Trim();
+        if (email is null) return (null, true);
+        if (!MailAddress.TryCreate(email, out var address) || address.Address != email)
         {
-            await output.WriteLineAsync("Username is required.");
+            await output.WriteLineAsync("Enter a valid email address.");
             return (null, false);
         }
 
         var password = await PromptPasswordAsync(output, passwordReader);
         if (password is null) return (null, false);
 
-        await output.WriteAsync("Device name [cli]: ");
-        await output.FlushAsync();
-        var deviceName = (await input.ReadLineAsync(cancellationToken))?.Trim();
-        if (deviceName is null) return (null, true);
-        if (string.IsNullOrEmpty(deviceName)) deviceName = "cli";
-
-        var accessToken = await _transport.LoginAsync(origin, username, password, cancellationToken);
-        if (string.IsNullOrEmpty(accessToken)
-            || !await _transport.EnsureUserAsync(origin, accessToken, cancellationToken))
+        if (deviceName is null)
         {
-            await output.WriteLineAsync("Sign-in failed. Returning to provider choice.");
+            await output.WriteAsync("Device name [cli]: ");
+            await output.FlushAsync();
+            deviceName = (await input.ReadLineAsync(cancellationToken))?.Trim();
+            if (deviceName is null) return (null, true);
+            if (deviceName.Length == 0) deviceName = "cli";
+        }
+
+        var accessToken = await transport.LoginAsync(origin, email, password, cancellationToken);
+        if (string.IsNullOrWhiteSpace(accessToken)
+            || !await transport.EnsureUserAsync(origin, accessToken, cancellationToken))
+        {
+            await output.WriteLineAsync("Sign-in failed.");
             return (null, false);
         }
 
-        var (deviceToken, enrolledDeviceId) = await _transport.CreateDeviceAsync(origin, accessToken, deviceName, cancellationToken);
-        if (string.IsNullOrEmpty(deviceToken) || enrolledDeviceId == Guid.Empty)
+        var (deviceToken, enrolledDeviceId) = await transport.CreateDeviceAsync(origin, accessToken, deviceName, cancellationToken);
+        if (string.IsNullOrWhiteSpace(deviceToken) || enrolledDeviceId == Guid.Empty)
         {
-            await output.WriteLineAsync("Device enrollment failed. Returning to provider choice.");
+            await output.WriteLineAsync("Device enrollment failed.");
             return (null, false);
         }
 
-        return (new Device(username, accessToken, deviceToken, enrolledDeviceId), false);
+        return (new Device(email, accessToken, deviceToken, enrolledDeviceId), false);
     }
 
     /// <returns>false only on EOF (exit); true to return to provider choice.</returns>
@@ -159,14 +163,14 @@ public sealed class ChooseSession
         var device = devices?.GetValueOrDefault(origin);
         if (device is null)
         {
-            (device, var eof) = await SignInAsync(origin, input, output, passwordReader, cancellationToken);
+            (device, var eof) = await SignInAsync(_transport, origin, input, output, passwordReader, cancellationToken);
             if (device is null) return !eof;
             devices?.Add(origin, device);
         }
-        device.AccessToken ??= await ReauthenticateAsync(origin, device.Username, output, passwordReader, cancellationToken);
+        device.AccessToken ??= await ReauthenticateAsync(origin, device.Email, output, passwordReader, cancellationToken);
         if (device.AccessToken is null) return true;
         if (devices is not null)
-            await output.WriteLineAsync($"Signed in as {device.Username} at {origin}");
+            await output.WriteLineAsync($"Signed in as {device.Email} at {origin}");
 
         await output.WriteAsync("Paste registration URI: ");
         await output.FlushAsync();
@@ -219,7 +223,7 @@ public sealed class ChooseSession
             // Invalidate before prompting so a failed or interrupted login cannot reuse the rejected token.
             device.AccessToken = null;
             await output.WriteLineAsync("Provider rejected the login. The link will not be retried automatically.");
-            device.AccessToken = await ReauthenticateAsync(origin, device.Username, output, passwordReader, cancellationToken);
+            device.AccessToken = await ReauthenticateAsync(origin, device.Email, output, passwordReader, cancellationToken);
             if (device.AccessToken is not null)
                 await output.WriteLineAsync("Signed in. Check the service, then choose this provider and paste a registration URI to link.");
             return true;

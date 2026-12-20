@@ -2,7 +2,7 @@
 /// Provides controllable responses for all API endpoints.
 class MockResolver {
   // Auth
-  String? validUsername = 'testuser';
+  String? validEmail = 'person@example.test';
   String? validPassword = 'password123';
   String accessToken = 'mock-access-token';
   String refreshToken = 'mock-refresh-token';
@@ -30,12 +30,13 @@ class MockResolver {
 
   // --- Auth endpoints ---
 
-  Map<String, dynamic> login(String username, String password) {
-    if (username == validUsername && password == validPassword) {
+  Map<String, dynamic> login(String email, String password) {
+    if (email == validEmail && password == validPassword) {
       return {
-        'access_token': accessToken,
-        'refresh_token': refreshToken,
-        'expires_in': 300,
+        'userId': 'subject-1',
+        'accessToken': accessToken,
+        'refreshToken': refreshToken,
+        'expiresInSeconds': 300,
       };
     }
     throw MockApiError(401, 'Invalid credentials');
@@ -46,9 +47,9 @@ class MockResolver {
       throw MockApiError(401, 'Refresh token expired');
     }
     return {
-      'access_token': 'refreshed-token-${DateTime.now().millisecondsSinceEpoch}',
-      'refresh_token': refreshToken,
-      'expires_in': 300,
+      'accessToken': 'refreshed-token-${DateTime.now().millisecondsSinceEpoch}',
+      'refreshToken': refreshToken,
+      'expiresInSeconds': 300,
     };
   }
 

@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
+using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using System.Text.Json;
 using OHPP.Domain.Auth;
 using OHPP.Domain.Attestation;
@@ -83,20 +85,31 @@ public sealed class PortalController : OhppControllerBase
     // --- History ---
 
     [HttpGet("history", Name = "GetParticipationHistory")]
+    [ProducesResponseType(typeof(PagedResult<HistoryEntry>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetHistory([FromQuery] int page = 1, [FromQuery] int pageSize = 20)
     {
         var result = await _recordRepo.GetByUserIdAsync(UserId, page, pageSize);
-        return Ok(result);
+        var requests = await _pendingRepo.GetHistoryRequestsAsync(UserId, result.Items.Select(r => r.RequestId).ToArray());
+        return Ok(new PagedResult<HistoryEntry>
+        {
+            Items = result.Items.Select(r => HistoryEntry.From(r, requests.GetValueOrDefault(r.RequestId))).ToList(),
+            TotalCount = result.TotalCount,
+            Page = result.Page,
+            PageSize = result.PageSize
+        });
     }
 
     [HttpGet("history/{id:guid}", Name = "GetParticipationHistoryDetail")]
+    [ProducesResponseType(typeof(HistoryEntry), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetHistoryDetail(Guid id)
     {
         var record = await _recordRepo.GetByRequestIdAsync(id);
         if (record is null || record.UserId != UserId)
             return NotFound();
 
-        return Ok(record);
+        var request = await _pendingRepo.GetByIdAsync(id);
+        return Ok(HistoryEntry.From(record, request, includeProof: true));
     }
 
     // --- Devices ---
@@ -113,6 +126,50 @@ public sealed class PortalController : OhppControllerBase
             d.RegisteredAt, d.LastSeenAt,
             hasKey = d.PublicKey is not null
         }));
+    }
+
+    [HttpPost("devices/resume", Name = "ResumeDevice")]
+    [ProducesResponseType(typeof(ResumeDeviceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ResumeDevice([FromBody] ResumeDeviceRequest request)
+    {
+        if (!Guid.TryParseExact(request.DeviceIdentifier, "D", out var install) || install == Guid.Empty ||
+            request.Algorithm != "ES256" || !IsP256PublicKey(request.PublicKey))
+            return BadRequest();
+
+        var device = await _deviceRepo.GetByUserAndDeviceIdentifierAsync(UserId, request.DeviceIdentifier);
+        if (device is null)
+            return Ok(new ResumeDeviceResponse("new"));
+        if (!device.IsActive)
+            return Ok(new ResumeDeviceResponse("revoked"));
+        if (device.PublicKey != request.PublicKey || device.KeyAlgorithm != request.Algorithm)
+            return Ok(new ResumeDeviceResponse("changed"));
+
+        var token = _tokenGenerator.GenerateDeviceToken();
+        if (device.Id == Guid.Empty || string.IsNullOrWhiteSpace(token) ||
+            !await _deviceRepo.TryRotateTokenAsync(device, token))
+            return Conflict();
+
+        return Ok(new ResumeDeviceResponse("ready", device.Id, token));
+    }
+
+    private static bool IsP256PublicKey(string pem)
+    {
+        if (string.IsNullOrWhiteSpace(pem) || !PemEncoding.TryFind(pem, out var fields) ||
+            pem[fields.Label] != "PUBLIC KEY" || pem[fields.Location] != pem.Trim())
+            return false;
+
+        try
+        {
+            using var key = ECDsa.Create();
+            key.ImportFromPem(pem);
+            return key.ExportParameters(false).Curve.Oid.Value == ECCurve.NamedCurves.nistP256.Oid.Value;
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return false;
+        }
     }
 
     [HttpPost("devices", Name = "CreateDevice")]
@@ -228,18 +285,19 @@ public sealed class PortalController : OhppControllerBase
         var pending = await _pendingRepo.GetPendingByUserIdAsync(UserId);
         var delegated = await _pendingRepo.GetDelegatedPendingAsync(UserId, _clock.UtcNow, HttpContext.RequestAborted);
 
-        // Deserialise RequestPayload to expose full request details to the portal
+        // Device-bound cards retain routing metadata only, even after revocation.
         var enriched = pending.Concat(delegated).Select(p =>
         {
-            var payload = TryParseRequestPayload(p.RequestPayload);
+            var original = TryParseRequestPayload(p.RequestPayload);
+            var payload = p.RequiresDevice ? null : original;
             return new
             {
                 p.Id,
                 p.AppId,
-                actionSummary = p.ActionSummary,
+                actionSummary = p.RequiresDevice ? "Device required" : p.ActionSummary,
                 description = payload?.Description,
                 rationale = payload?.Rationale,
-                category = payload?.Action?.Category,
+                category = original?.Action?.Category,
                 requiresDevice = p.RequiresDevice,
                 type = p.Type.ToLowerInvariant(),
                 options = payload?.Options,
@@ -413,6 +471,12 @@ public sealed class PortalController : OhppControllerBase
     }
 }
 
+public sealed record ResumeDeviceRequest(string DeviceIdentifier, string PublicKey, string Algorithm);
+public sealed record ResumeDeviceResponse(
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Id = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DeviceToken = null);
+
 public sealed record CreateDeviceRequest(string Name, string DeviceType, string? DeviceIdentifier = null);
 
 public sealed record WebDelegateRequest(Guid DelegateUserId);
@@ -452,4 +516,5 @@ internal sealed class ParsedRequestOption
 {
     public required string Key { get; set; }
     public required string Label { get; set; }
+    public bool FreeText { get; set; }
 }

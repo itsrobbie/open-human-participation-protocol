@@ -3,127 +3,91 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'ohpp_attester.dart' show pumpUntil, pumpUntilKey;
 
-/// Flutter app LIFECYCLE driver (P3: one driver per role), the counterpart to
-/// [OhppAttester] (which answers a participation request). Where OhppAttester
-/// drives the pending/detail surface, this drives the account + device + app
-/// lifecycle: onboarding, login, enrollment, app connect/revoke, rules,
-/// security, offline/online, re-auth.
-///
-/// Every primitive is keyed (no find.byType/text as logic) and deterministic
-/// (pumpUntil, no fixed sleeps). Tests express intent; this does the taps.
-///
-/// Keys it relies on (all verified present in lib/ 2026-10-25):
-///   onboarding: onboarding-pageview/-next/-back/-get-started/-login,
-///               onboarding-telemetry-toggle
-///   login:      login-username/-password/-submit/-loading/-error
-///   shell nav:  tab-pending/-apps/-history/-profile, app-drawer, drawer-*
-///   apps:       apps-fab, connect-option-paste/-qr, paste-challenge-dialog/
-///               -field/-submit, app-card-$i, app-detail-sheet,
-///               app-revoke-button, revoke-confirm-dialog/-yes
-///   rules:      rules-fab, rule-name-field/-auth-level/-add-condition,
-///               condition-field-dropdown/-operator-dropdown/-value-field/-save,
-///               rule-save-button, rule-toggle-$i, rule-delete-$i/-confirm
-///   security:   drawer-security, security-rotate-key, rotate-key-dialog,
-///               ohpp.security.dialog-confirm/-cancel
-///
-/// Navigation contract (core/navigation/app_router.dart): GoRouter redirects on
-/// authProvider: unauthenticated -> /login; authenticated-on-login -> /pending.
-/// Onboarding onComplete -> /login. Device enrollment happens post-login via
-/// DeviceRegistrationService (no dedicated screen); the app lands on the Pending
-/// tab once authenticated + registered.
+/// Keyed UI actions shared by account, enrollment and connection journeys.
 class OhppLifecycleDriver {
   OhppLifecycleDriver(this.tester);
 
   final WidgetTester tester;
 
-  // --- Onboarding -------------------------------------------------------------
+  Future<void> _tapVisible(String key) async {
+    final control = find.byKey(Key(key));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(control);
+    await tester.tap(control);
+  }
 
-  /// Page through the 4 onboarding screens and hand off to the login screen.
-  /// Taps onboarding-next until the final page, then onboarding-login.
-  /// Deterministic: waits for each keyed control before tapping.
+  /// Choose the existing-account path from the welcome screen.
   Future<void> completeOnboarding() async {
-    await pumpUntilKey(tester, 'onboarding-pageview');
-    // Three nexts: welcome -> how-it-works -> security -> get-started.
-    for (var i = 0; i < 3; i++) {
-      final next = find.byKey(const Key('onboarding-next'));
-      if (next.evaluate().isEmpty) break;
-      await tester.ensureVisible(next);
-      await tester.tap(next);
-      await tester.pumpAndSettle();
-    }
-    // The get-started page shows onboarding-login; tap it to reach /login.
     await pumpUntilKey(tester, 'onboarding-login');
-    await tester.tap(find.byKey(const Key('onboarding-login')));
+    await _tapVisible('onboarding-login');
     await tester.pumpAndSettle();
   }
 
-  /// Set the telemetry consent toggle on the final onboarding page before
-  /// handing off. [enabled] is the desired state; a no-op if already there.
-  Future<void> setOnboardingTelemetry({required bool enabled}) async {
-    final toggle = find.byKey(const Key('onboarding-telemetry-toggle'));
-    await pumpUntil(tester, toggle, reason: 'telemetry toggle on get-started');
-    final sw = tester.widget<Switch>(find.descendant(of: toggle, matching: find.byType(Switch)));
-    if (sw.value != enabled) {
-      await tester.tap(toggle);
-      await tester.pumpAndSettle();
-    }
-  }
-
-  // --- Login / re-auth --------------------------------------------------------
-
-  /// Create a new account IN-APP (never seeing the identity provider): from the
-  /// login screen, follow the register link, fill the keyed sign-up form, submit,
-  /// and wait for the authenticated shell (Pending tab). On success the resolver
-  /// brokered the account + issued tokens and the app enrolled the device.
-  Future<void> registerViaApp(String username, String email, String password) async {
-    await pumpUntilKey(tester, 'login-register-link');
-    await tester.tap(find.byKey(const Key('login-register-link')));
+  Future<void> registerViaApp(
+    String email,
+    String password,
+  ) async {
+    await pumpUntilKey(tester, 'onboarding-create');
+    await _tapVisible('onboarding-create');
     await tester.pumpAndSettle();
-    await pumpUntilKey(tester, 'ohpp.register.username');
-    await tester.enterText(find.byKey(const Key('ohpp.register.username')), username);
+    await pumpUntilKey(tester, 'ohpp.register.email');
     await tester.enterText(find.byKey(const Key('ohpp.register.email')), email);
-    await tester.enterText(find.byKey(const Key('ohpp.register.password')), password);
-    await tester.pumpAndSettle();
-    FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pumpAndSettle();
-    final submit = find.byKey(const Key('ohpp.register.submit'));
-    await tester.ensureVisible(submit);
-    await tester.tap(submit);
-    // Account creation + enrollment run server-side then post-auth; the app
-    // lands on the Pending tab once authenticated + registered.
-    await pumpUntilKey(tester, 'tab-pending', timeout: const Duration(seconds: 40));
+    await tester.enterText(
+      find.byKey(const Key('ohpp.register.password')),
+      password,
+    );
+    await _submitForm('ohpp.register.submit');
+    await _activatePhone();
   }
 
-  /// Drive the real UI login via the resolver broker, then wait for the
-  /// authenticated shell (Pending tab) to render. Unfocuses before tapping
-  /// submit so the soft keyboard action does not double-submit.
-  Future<void> uiLogin(String username, String password) async {
-    await pumpUntilKey(tester, 'login-username');
-    await tester.enterText(find.byKey(const Key('login-username')), username);
+  /// Sign-out returns directly to login, bypassing the welcome screen.
+  Future<void> uiLogin(String email, String password) async {
+    await submitLogin(email, password);
+    await _activatePhone();
+  }
+
+  Future<void> submitLogin(String email, String password) async {
+    await pumpUntilKey(tester, 'login-email');
+    await tester.enterText(find.byKey(const Key('login-email')), email);
     await tester.enterText(find.byKey(const Key('login-password')), password);
-    await tester.pumpAndSettle();
+    await _submitForm('login-submit');
+  }
+
+  Future<void> _submitForm(String key) async {
+    // Dismiss the keyboard without triggering a second form submission.
     FocusManager.instance.primaryFocus?.unfocus();
+    await _tapVisible(key);
+  }
+
+  Future<void> _activatePhone() async {
+    const timeout = Duration(seconds: 40);
+    await pumpUntilKey(tester, 'setup-activate', timeout: timeout);
+    expect(find.byKey(const Key('tab-pending')), findsNothing);
+    await _tapVisible('setup-activate');
+    await pumpUntilKey(tester, 'tab-pending', timeout: timeout);
     await tester.pumpAndSettle();
-    final submit = find.byKey(const Key('login-submit'));
-    await tester.ensureVisible(submit);
-    await tester.tap(submit);
-    // Enrollment (DeviceRegistrationService) runs post-login; the app lands on
-    // the Pending tab once authenticated + registered.
-    await pumpUntilKey(tester, 'tab-pending',
-        timeout: const Duration(seconds: 40));
   }
 
   /// Assert a login attempt FAILED: the keyed error renders and we stay on the
   /// login screen (for the unhappy-path re-auth test).
   Future<void> expectLoginError() async {
     await pumpUntilKey(tester, 'login-error');
-    expect(find.byKey(const Key('login-submit')), findsOneWidget,
-        reason: 'a failed login should remain on the login screen');
+    expect(
+      find.byKey(const Key('login-submit')),
+      findsOneWidget,
+      reason: 'a failed login should remain on the login screen',
+    );
   }
 
   // --- Navigation -------------------------------------------------------------
 
-  /// Pop any pushed full-screen routes (Rules/Security/editor etc. live OUTSIDE
+  /// The Questions list also wraps the loading, error and empty states.
+  static Finder get questionCards => find.descendant(
+    of: find.byKey(const Key('pending-list')),
+    matching: find.byType(Card),
+  );
+
+  /// Pop any pushed full-screen routes (Rules/editor etc. live OUTSIDE
   /// the ShellRoute) until the shell Scaffold is back in the tree, so tab and
   /// drawer navigation have the shell to act on. Bounded and canPop-guarded.
   Future<void> _popToShell() async {
@@ -145,7 +109,7 @@ class OhppLifecycleDriver {
   }
 
   Future<void> openDrawerItem(String item) async {
-    // Screens like Rules/Security are pushed FULL-SCREEN routes OUTSIDE the
+    // Screens like Rules are pushed FULL-SCREEN routes OUTSIDE the
     // ShellRoute, so the shell Scaffold (key 'ohpp.shell.scaffold') and the
     // drawer are not in the tree while one is showing. Pop back to the shell
     // first, then open its drawer through the ScaffoldState (the drawer is a
@@ -160,7 +124,7 @@ class OhppLifecycleDriver {
       await tester.pumpAndSettle();
     }
     await pumpUntilKey(tester, key);
-    await tester.tap(find.byKey(Key(key)));
+    await _tapVisible(key);
     await tester.pumpAndSettle();
   }
 
@@ -178,9 +142,15 @@ class OhppLifecycleDriver {
     await tester.pumpAndSettle();
     await pumpUntilKey(tester, 'paste-challenge-field');
     await tester.enterText(
-        find.byKey(const Key('paste-challenge-field')), challengeUri);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('paste-challenge-submit')));
+      find.byKey(const Key('paste-challenge-field')),
+      challengeUri,
+    );
+    await reviewPastedLink();
+    await _confirmConnection();
+  }
+
+  Future<void> reviewPastedLink() async {
+    await _submitForm('paste-challenge-submit');
     await tester.pumpAndSettle();
   }
 
@@ -197,7 +167,19 @@ class OhppLifecycleDriver {
     await tester.tap(find.byKey(const Key('connect-option-qr')));
     await tester.pumpAndSettle();
     await pumpUntilKey(tester, 'scanner-simulate-detect');
-    await tester.tap(find.byKey(const Key('scanner-simulate-detect')));
+    await _tapVisible('scanner-simulate-detect');
+    await _confirmConnection();
+  }
+
+  Future<void> _confirmConnection() async {
+    await pumpUntilKey(tester, 'connection-confirm');
+    await _tapVisible('connection-confirm');
+    // Wait for the connection result before leaving the dialog or scan route.
+    await pumpUntil(
+      tester,
+      find.textContaining('Connected to '),
+      reason: 'the service connection should be confirmed',
+    );
     await tester.pumpAndSettle();
   }
 
@@ -251,7 +233,7 @@ class OhppLifecycleDriver {
     final toggle = find.byKey(const Key('app-notification-toggle'));
     final current = tester.widget<Switch>(toggle).value;
     if (current != enabled) {
-      await tester.tap(toggle);
+      await _tapVisible('app-notification-toggle');
       await tester.pumpAndSettle();
     }
     // Close the detail sheet so the Apps list is in front again.
@@ -268,7 +250,7 @@ class OhppLifecycleDriver {
     await tester.tap(find.byKey(const Key('app-card-0')));
     await tester.pumpAndSettle();
     await pumpUntilKey(tester, 'app-revoke-button');
-    await tester.tap(find.byKey(const Key('app-revoke-button')));
+    await _tapVisible('app-revoke-button');
     await tester.pumpAndSettle();
     await pumpUntilKey(tester, 'revoke-confirm-yes');
     await tester.tap(find.byKey(const Key('revoke-confirm-yes')));
@@ -309,22 +291,11 @@ class OhppLifecycleDriver {
 
   // --- Security ---------------------------------------------------------------
 
-  /// Rotate the device key via the security screen + confirm dialog.
-  Future<void> rotateKey() async {
-    await openDrawerItem('security');
-    await pumpUntilKey(tester, 'security-rotate-key');
-    await tester.tap(find.byKey(const Key('security-rotate-key')));
-    await tester.pumpAndSettle();
-    await pumpUntilKey(tester, 'ohpp.security.dialog-confirm');
-    await tester.tap(find.byKey(const Key('ohpp.security.dialog-confirm')));
-    await tester.pumpAndSettle();
-  }
-
   /// Sign out via the drawer logout item; lands back on the login screen
   /// (authProvider.logout clears credentials, router redirects to /login).
   Future<void> signOut() async {
     await openDrawerItem('logout');
-    await pumpUntilKey(tester, 'login-username',
+    await pumpUntilKey(tester, 'login-email',
         timeout: const Duration(seconds: 20));
   }
 

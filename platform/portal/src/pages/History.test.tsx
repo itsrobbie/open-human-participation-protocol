@@ -126,12 +126,41 @@ describe('History', () => {
     renderHistory()
     await screen.findByText('Action first')
 
-    await user.type(screen.getByPlaceholderText('Search by app or action...'), 'Insurance')
+    await user.type(screen.getByRole('searchbox'), 'Insurance')
     expect(screen.queryByText('Action first')).not.toBeInTheDocument()
     expect(screen.getByText('Action second')).toBeInTheDocument()
 
-    await user.clear(screen.getByPlaceholderText('Search by app or action...'))
+    await user.clear(screen.getByRole('searchbox'))
     await user.selectOptions(screen.getByRole('combobox'), 'Resolved')
     await waitFor(() => expect(screen.queryByText('Action second')).not.toBeInTheDocument())
+  })
+
+  it('distinguishes matching questions by safe answer and reference, without searching private payloads', async () => {
+    const twin = entry('one')
+    const items = [
+      { ...twin, answerSummary: 'Friday' },
+      { ...twin, id: 'two', requestId: 'request-two', answerSummary: 'Decline', decisionPayload: 'secret' },
+      { ...entry('typed'), type: 'Text', answerSummary: 'secret' },
+      { ...entry('private'), masked: true, answerSummary: 'secret' },
+      { ...entry('protected'), requiresDevice: true, answerSummary: 'secret' },
+      { ...entry('old', 'Expired'), answerSummary: 'secret' },
+      { ...entry('malformed'), answerSummary: { value: 'secret' } },
+    ]
+    getHistory.mockResolvedValue({ items, totalCount: items.length, page: 1, pageSize: 20 })
+    const user = userEvent.setup()
+    renderHistory()
+    const search = await screen.findByRole('searchbox', { name: /Search/ })
+    expect(screen.getByText('Friday')).toBeVisible()
+    expect(screen.getByText('Decline')).toBeVisible()
+    expect(document.body).not.toHaveTextContent('secret')
+    await user.type(search, 'friday')
+    expect(screen.getByText('request-one')).toBeVisible()
+    expect(screen.queryByText('Decline')).toBeNull()
+    await user.clear(search)
+    await user.type(search, 'request-two')
+    expect(screen.getByText('Decline')).toBeVisible()
+    await user.clear(search)
+    await user.type(search, 'secret')
+    expect(screen.getByTestId('ohpp.history.clear-filters')).toBeVisible()
   })
 })

@@ -1,3 +1,5 @@
+import { renderSVG } from 'uqr';
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Shield, ShieldCheck, Unlink } from 'lucide-react';
@@ -31,6 +33,19 @@ export function SettingsPage() {
   });
 
   const isConnected = ohppStatus?.connected ?? false;
+  const { data: invitation, reset } = generateChallenge;
+  const expiresAt = Date.parse(invitation?.expiresAt ?? '');
+  const challenge = expiresAt > Date.now() ? invitation : undefined;
+
+  useEffect(() => {
+    if (!invitation) return;
+    if (isConnected || !(expiresAt > Date.now())) {
+      reset();
+      return;
+    }
+    const timer = window.setTimeout(reset, expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [invitation, expiresAt, isConnected, reset]);
 
   if (isLoading) return <div className="animate-pulse h-40 bg-stone-100 dark:bg-stone-800 rounded-lg" />;
 
@@ -67,7 +82,7 @@ export function SettingsPage() {
               Use the link with your chosen provider to require direct confirmation for standard orders.
             </p>
 
-            {!generateChallenge.data ? (
+            {!challenge ? (
               <button
                 onClick={() => generateChallenge.mutate()}
                 disabled={generateChallenge.isPending}
@@ -79,11 +94,32 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-3" data-testid="challenge-display">
                 <p className="text-sm text-stone-600 dark:text-stone-400">
-                  Open this link with the client for your chosen provider.
+                  Scan with your OHPP app or paste the private link below. Check that the service is pizza.demo.test before connecting.
                 </p>
+                <img
+                  data-testid="challenge-qr"
+                  className="mx-auto mb-3 w-72 max-w-full"
+                  alt="Scan this code with your OHPP app to connect"
+                  src={'data:image/svg+xml,' + encodeURIComponent(renderSVG(challenge.uri, { border: 4, ecc: 'M' }))}
+                />
+                <button
+                  type="button"
+                  className="rounded-lg bg-red-600 px-4 py-3 font-medium text-white hover:bg-red-700"
+                  data-testid="ohpp.pizza.settings.copy-link"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(challenge.uri);
+                      toast.success('Connection link copied');
+                    } catch {
+                      toast.error('Select the link below and copy it manually.');
+                    }
+                  }}
+                >
+                  Copy connection link
+                </button>
                 <div className="bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-lg p-3">
                   <code className="text-xs break-all" data-testid="challenge-uri">
-                    {generateChallenge.data.uri}
+                    {challenge.uri}
                   </code>
                 </div>
                 <button
@@ -95,7 +131,7 @@ export function SettingsPage() {
                   Replace this link
                 </button>
                 <p className="text-xs text-stone-400">
-                  Expires: {new Date(generateChallenge.data.expiresAt).toLocaleTimeString()}
+                  Expires: {new Date(challenge.expiresAt).toLocaleTimeString()}
                 </p>
                 <div className="flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400">
                   <div className="w-2 h-2 bg-amber-500 rounded-full animate-pulse" />
@@ -107,9 +143,9 @@ export function SettingsPage() {
             <div className="mt-6 pt-4 border-t border-stone-200 dark:border-stone-700">
               <h3 className="font-medium text-sm mb-2">How it works</h3>
               <ol className="text-sm text-stone-500 dark:text-stone-400 space-y-1 list-decimal list-inside">
-                <li>Click "Connect OHPP" to generate a challenge</li>
-                <li>Open the link on your OHPP device</li>
-                <li>Approve the connection on your device</li>
+                <li>Choose Connect OHPP to get a private link</li>
+                <li>Scan the code or paste the link in your chosen OHPP app</li>
+                <li>Review the service and decide whether to connect</li>
                 <li>Check the connected provider here before ordering</li>
               </ol>
             </div>

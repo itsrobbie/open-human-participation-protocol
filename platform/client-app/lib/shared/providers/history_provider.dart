@@ -40,6 +40,11 @@ abstract class HistoryDataSource {
   Future<Map<String, dynamic>> fetchHistory({required int page, required int pageSize});
 }
 
+/// Identity-scoped detail may include evidence omitted from list items.
+abstract interface class HistoryDetailDataSource implements HistoryDataSource {
+  Future<Map<String, dynamic>> fetchDetail(String requestId);
+}
+
 /// Manages paginated participation history.
 class HistoryNotifier extends StateNotifier<HistoryState> {
   final HistoryDataSource _dataSource;
@@ -47,6 +52,21 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
   HistoryNotifier({required HistoryDataSource dataSource})
       : _dataSource = dataSource,
         super(const HistoryState());
+
+  Future<Map<String, dynamic>> detail(Map<String, dynamic> item) async {
+    final source = _dataSource;
+    final id = item['requestId'];
+    if (source is! HistoryDetailDataSource || id is! String || id.isEmpty) {
+      return item;
+    }
+    final record = await source.fetchDetail(id);
+    if (record['requestId'] != id || record['appId'] != item['appId'] ||
+        record['id'] != item['id'] || record['userId'] != item['userId']) {
+      throw StateError('History record mismatch');
+    }
+    // Do not carry over fields the provider withheld from this detail.
+    return record;
+  }
 
   Future<void> fetchFirstPage() async {
     if (!mounted) return;

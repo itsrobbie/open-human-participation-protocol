@@ -31,10 +31,8 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
 
     public async Task<Result<BrokeredAuth>> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
-            return Error.Validation("Username and password are required.", []);
-        if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@'))
-            return Error.Validation("A valid email is required.", []);
+        if (request.Validate() is { } error)
+            return error;
 
         var adminToken = await GetAdminTokenAsync(cancellationToken);
         if (adminToken is null)
@@ -47,20 +45,13 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
         {
             Content = JsonContent.Create(new
             {
-                username = request.Username,
+                // The realm requires an internal username and both profile names.
+                // Only the email is a login input. We have not verified ownership.
+                username = Guid.NewGuid().ToString("N"),
                 email = request.Email,
-                // The ohpp realm's user profile requires first/last name, so a
-                // user missing them is "not fully set up" and the password grant
-                // fails with invalid_grant even when no required actions remain.
-                // Default them from the username when the client did not collect
-                // them, so a brokered account is always login-ready.
-                firstName = string.IsNullOrWhiteSpace(request.FirstName) ? request.Username : request.FirstName,
-                lastName = string.IsNullOrWhiteSpace(request.LastName) ? "User" : request.LastName,
+                firstName = "OHPP",
+                lastName = "User",
                 enabled = true,
-                emailVerified = true,
-                // Clear any admin-default required actions (e.g. VERIFY_EMAIL)
-                // so the account is "fully set up" and the password grant works
-                // immediately.
                 requiredActions = Array.Empty<string>(),
             })
         };
@@ -77,7 +68,7 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
         }
 
         if (createResp.StatusCode == HttpStatusCode.Conflict)
-            return Error.Conflict("An account with that username or email already exists.");
+            return Error.Conflict("An account with that email already exists.");
         if (!createResp.IsSuccessStatusCode)
         {
             var body = await createResp.Content.ReadAsStringAsync(cancellationToken);
@@ -112,16 +103,19 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
         }
 
         // Account fully set up — authenticate so the caller gets tokens.
-        return await AuthenticateAsync(new AuthenticateRequest(request.Username, request.Password), cancellationToken);
+        return await AuthenticateAsync(new AuthenticateRequest(request.Email, request.Password), cancellationToken);
     }
 
     public async Task<Result<BrokeredAuth>> AuthenticateAsync(AuthenticateRequest request, CancellationToken cancellationToken = default)
     {
+        if (request.Validate() is { } error)
+            return error;
+
         var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "password",
             ["client_id"] = _options.TokenClientId,
-            ["username"] = request.Username,
+            ["username"] = request.Email,
             ["password"] = request.Password,
             ["scope"] = "openid",
         });
@@ -139,11 +133,11 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
         }
 
         if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest)
-            return Error.Unauthorized("Invalid username or password.");
+            return Error.Unauthorized("Invalid email or password.");
         if (!resp.IsSuccessStatusCode)
             return Error.Unauthorized("Authentication failed.");
 
-        return await ParseTokenResponse(resp, request.Username, cancellationToken);
+        return await ParseTokenResponse(resp, cancellationToken);
     }
 
     public async Task<Result<BrokeredAuth>> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
@@ -173,11 +167,11 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
         if (!resp.IsSuccessStatusCode)
             return Error.Unauthorized("The session has expired. Please sign in again.");
 
-        return await ParseTokenResponse(resp, username: null, cancellationToken);
+        return await ParseTokenResponse(resp, cancellationToken);
     }
 
     private static async Task<Result<BrokeredAuth>> ParseTokenResponse(
-        HttpResponseMessage resp, string? username, CancellationToken ct)
+        HttpResponseMessage resp, CancellationToken ct)
     {
         var json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
@@ -189,7 +183,9 @@ public sealed class KeycloakIdentityBroker : IIdentityBroker
         var expires = root.TryGetProperty("expires_in", out var e) ? e.GetInt32() : 300;
 
         // Derive the user id from the token's 'sub' without a second round-trip.
-        var userId = ReadSubClaim(access) ?? username ?? string.Empty;
+        var userId = ReadSubClaim(access);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Error.Unauthorized("Authentication failed.");
 
         return new BrokeredAuth(access, refresh, expires, userId);
     }

@@ -16,23 +16,18 @@ class LoggingInterceptor extends Interceptor {
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final auth = options.headers['Authorization'];
     final tokenKind = _tokenKind(auth is String ? auth : null);
-    _log.info(
-      'api',
-      '→ ${options.method} ${options.uri}',
-      detail: 'auth=$tokenKind'
-          '${options.data != null ? '\n    body=${_previewBody(options.data)}' : ''}',
-    );
+    // Account data may appear in URLs, payloads and exception messages.
+    _log.info('api', '→ ${options.method}', detail: 'auth=$tokenKind');
     handler.next(options);
   }
 
   @override
-  void onResponse(Response<dynamic> response, ResponseInterceptorHandler handler) {
+  void onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
     final req = response.requestOptions;
-    _log.info(
-      'api',
-      '← ${response.statusCode} ${req.method} ${req.uri}',
-      detail: 'body=${_previewBody(response.data)}',
-    );
+    _log.info('api', '← ${response.statusCode} ${req.method}');
     handler.next(response);
   }
 
@@ -42,12 +37,8 @@ class LoggingInterceptor extends Interceptor {
     final status = err.response?.statusCode;
     _log.error(
       'api',
-      '✗ ${status ?? err.type.name} ${req.method} ${req.uri}',
-      detail: [
-        'type=${err.type.name}',
-        if (err.message != null) 'message=${err.message}',
-        if (err.response?.data != null) 'body=${_previewBody(err.response?.data)}',
-      ].join('\n    '),
+      '✗ ${status ?? err.type.name} ${req.method}',
+      detail: 'type=${err.type.name}',
     );
     handler.next(err);
   }
@@ -55,18 +46,12 @@ class LoggingInterceptor extends Interceptor {
   /// Describe the attached token without revealing it.
   String _tokenKind(String? authHeader) {
     if (authHeader == null || authHeader.isEmpty) return 'none';
-    final value = authHeader.replaceFirst(RegExp(r'^Bearer\s+', caseSensitive: false), '');
+    final value = authHeader.replaceFirst(
+      RegExp(r'^Bearer\s+', caseSensitive: false),
+      '',
+    );
     if (value.startsWith('ohpp_dev_')) return 'device-token';
     if (value.startsWith('eyJ')) return 'identity-jwt';
     return 'present';
-  }
-
-  /// Short, redacted preview of a request/response body.
-  String _previewBody(Object? data) {
-    if (data == null) return 'null';
-    var s = data.toString();
-    const max = 500;
-    if (s.length > max) s = '${s.substring(0, max)}… (${s.length} chars)';
-    return DevLog.redact(s);
   }
 }

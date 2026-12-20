@@ -80,6 +80,8 @@ The examples cover one forwarded choice with synthetic accounts and two implemen
 
 In [OHPP World](../demo/world.md), one scripted agent can order a pizza, start a purchase, request a transfer or submit an insurance claim. The agent can follow the outcome. It cannot answer the question or change your provider.
 
+You can [start with a new account](../demo/world.md#start-as-a-new-participant) using an email address and password in the reference web or mobile app. The reference app recognises a returning phone when the account, installation and signing key still match an active registration. Scan a service’s QR code on a phone or paste its invitation link, review the connection and compare your answer with the company’s own record.
+
 Try switching providers in one command-line client. Pizza requires a direct choice for checkout. Marketplace also accepts saved rules and delegated answers, including a decision forwarded to a second provider. Bank and Insurance require signed device replies for these tasks. Each company keeps its own history.
 
 The local walkthrough uses synthetic accounts and software keys. It tests how the systems work together. A software signature alone cannot establish who was present.

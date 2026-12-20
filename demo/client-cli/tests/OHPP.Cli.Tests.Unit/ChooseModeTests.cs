@@ -52,7 +52,7 @@ public sealed class ChooseModeTests
         device.PendingQueue.Enqueue(new[] { SelectRequest() });
         var session = CreateSession(transport, device);
         using var input = new StringReader(string.Join("\n",
-            "1", "demo-user", "cli-device", ValidChallengeUri(), "2", "q"));
+            "1", "alex@example.test", "cli-device", ValidChallengeUri(), "2", "q"));
         var output = new StringWriter();
 
         await session.RunAsync(new[] { ProviderA, ProviderB }, input, output,
@@ -61,7 +61,7 @@ public sealed class ChooseModeTests
         var text = output.ToString();
         text.Should().Contain("1. https://alternate.test:8443/");
         text.Should().Contain("Choose provider (number, or q to quit): ");
-        text.Should().Contain("Username: ");
+        text.Should().Contain("Email: ");
         text.Should().Contain("Password: ");
         text.Should().Contain("Device name [cli]: ");
         text.Should().Contain("Paste registration URI: ");
@@ -71,8 +71,7 @@ public sealed class ChooseModeTests
         text.Should().NotContain("access-token-123");
         text.Should().NotContain("device-token-456");
 
-        transport.LoginUser.Should().Be("demo-user");
-        transport.LoginPassword.Should().Be("secret-pass");
+        transport.Logins.Should().Equal((ProviderA, "alex@example.test", "secret-pass"));
         transport.EnsureUserToken.Should().Be("access-token-123");
         transport.CreatedDeviceName.Should().Be("cli-device");
         transport.ProcessedChallengePayload.Should().NotBeNullOrWhiteSpace();
@@ -110,14 +109,16 @@ public sealed class ChooseModeTests
             new Es256KeyPairGenerator(), new DirectSelectAttestationBuilder(), new ChallengeProcessor(),
             pollDelay: TimeSpan.Zero);
         using var input = new StringReader(string.Join("\n",
-            "1", "alex", "device-a", ValidChallengeUri(), "1",
-            "2", "sam", "device-b", ValidChallengeUri(), "2",
+            "1", " guest@example.test ", "device-a", ValidChallengeUri(), "1",
+            "2", "demo@ohpp.dev", "device-b", ValidChallengeUri(), "2",
             "1", ValidChallengeUri("other.test"), "2", "q"));
         var output = new StringWriter();
 
-        await session.RunAsync([ProviderA, ProviderB], input, output, () => Task.FromResult<string?>("pw"), world: true);
+        var passwords = new Queue<string>(["guest", "demo"]);
+        await session.RunAsync([ProviderA, ProviderB], input, output,
+            () => Task.FromResult<string?>(passwords.Dequeue()), world: true);
 
-        transport.Logins.Should().Equal(ProviderA, ProviderB);
+        transport.Logins.Should().Equal((ProviderA, "guest@example.test", "guest"), (ProviderB, "demo@ohpp.dev", "demo"));
         transport.Enrollments.Should().Equal(ProviderA, ProviderB);
         transport.Challenges.Should().Equal((ProviderA, "access-token-123"), (ProviderB, "access-b"),
             (ProviderA, "access-token-123"));
@@ -129,8 +130,8 @@ public sealed class ChooseModeTests
             FakeTransport.EnrolledDeviceId, "decline", fresh.RequestId);
         VerifyDirectSelectPayload(second.SubmittedPayload!, second.SubmittedSignature!, second.RegisteredPublicKey!,
             FakeTransport.OtherDeviceId);
-        output.ToString().Should().Contain($"Signed in as alex at {ProviderA}", Exactly.Twice())
-            .And.Contain($"Signed in as sam at {ProviderB}");
+        output.ToString().Should().Contain($"Signed in as guest@example.test at {ProviderA}", Exactly.Twice())
+            .And.Contain($"Signed in as demo@ohpp.dev at {ProviderB}");
     }
 
     [Fact]
@@ -147,7 +148,7 @@ public sealed class ChooseModeTests
         device.PendingQueue.Enqueue([stale, fresh]);
         var replacement = ValidChallengeUri("other.test");
         using var input = new StringReader(string.Join("\n",
-            "2", "sam", "", ValidChallengeUri(), "1",
+            "2", "sam@example.test", "", ValidChallengeUri(), "1",
             "2", ValidChallengeUri("other.test"),
             "2", replacement, "2", "q"));
         var output = new StringWriter();
@@ -156,7 +157,7 @@ public sealed class ChooseModeTests
         await CreateSession(provider.Transport, device).RunAsync([ProviderA, ProviderB], input, output,
             () => Task.FromResult<string?>(passwords.Dequeue()), world: true);
 
-        provider.Logins.Should().Equal(("sam", "first-pass"), ("sam", "fresh-pass"));
+        provider.Logins.Should().Equal(("sam@example.test", "first-pass"), ("sam@example.test", "fresh-pass"));
         provider.Enrollments.Should().Be(1);
         provider.ChallengeTokens.Should().Equal("identity-1", "identity-1", "identity-2");
         provider.LastPayload.Should().Be(replacement.Split("challenge=")[1]);
@@ -164,7 +165,7 @@ public sealed class ChooseModeTests
         device.Submissions.Should().Equal(SelectRequestId, fresh.RequestId);
         VerifyDirectSelectPayload(device.SubmittedPayload!, device.SubmittedSignature!, device.RegisteredPublicKey!,
             FakeTransport.OtherDeviceId, "decline", fresh.RequestId);
-        output.ToString().Should().Contain($"Sign in again as sam at {ProviderB}")
+        output.ToString().Should().Contain($"Sign in again as sam@example.test at {ProviderB}")
             .And.NotContain("fresh-pass").And.NotContain("identity-2");
     }
 
@@ -176,7 +177,7 @@ public sealed class ChooseModeTests
     {
         var provider = new IdentityProvider(status);
         var device = new FakeDeviceClient();
-        using var input = new StringReader(string.Join("\n", "1", "sam", "", ValidChallengeUri(), "q"));
+        using var input = new StringReader(string.Join("\n", "1", "sam@example.test", "", ValidChallengeUri(), "q"));
         var output = new StringWriter();
 
         await CreateSession(provider.Transport, device).RunAsync([ProviderB], input, output,
@@ -196,7 +197,7 @@ public sealed class ChooseModeTests
         device.PendingQueue.Enqueue([]);
         device.PendingQueue.Enqueue([]);
         device.PendingQueue.Enqueue([SelectRequest()]);
-        using var input = new StringReader(string.Join("\n", "1", "sam", "", ValidChallengeUri(),
+        using var input = new StringReader(string.Join("\n", "1", "sam@example.test", "", ValidChallengeUri(),
             "1", ValidChallengeUri()));
         var output = new StringWriter();
         var passwords = new Queue<string>(["first", "wrong", "correct"]);
@@ -205,7 +206,7 @@ public sealed class ChooseModeTests
             () => Task.FromResult<string?>(passwords.Dequeue()), world: true);
 
         output.ToString().Should().Contain("Sign-in failed").And.EndWith("Select option (number): ");
-        provider.Logins.Should().Equal(("sam", "first"), ("sam", "wrong"), ("sam", "correct"));
+        provider.Logins.Should().Equal(("sam@example.test", "first"), ("sam@example.test", "wrong"), ("sam@example.test", "correct"));
         provider.ChallengeTokens.Should().Equal("identity-1", "identity-3");
         provider.Enrollments.Should().Be(1);
         device.KeyRegistrations.Should().Be(1);
@@ -218,7 +219,7 @@ public sealed class ChooseModeTests
         var transport = new FakeTransport();
         var device = new FakeDeviceClient();
         using var input = new StringReader(string.Join("\n",
-            "1", "alex", "", "invalid", "1", ValidChallengeUri(), "q"));
+            "1", "alex@example.test", "", "invalid", "1", ValidChallengeUri(), "q"));
         var output = new StringWriter();
 
         await CreateSession(transport, device).RunAsync([ProviderA], input, output,
@@ -235,12 +236,12 @@ public sealed class ChooseModeTests
         var transport = new FakeTransport();
         var device = new FakeDeviceClient();
         using var input = new StringReader(string.Join("\n",
-            "1", "alex", "", ValidChallengeUri(), "1", "sam", "", ValidChallengeUri(), "q"));
+            "1", "alex@example.test", "", ValidChallengeUri(), "1", "sam@example.test", "", ValidChallengeUri(), "q"));
 
         await CreateSession(transport, device).RunAsync([ProviderA], input, TextWriter.Null,
             () => Task.FromResult<string?>("pw"));
 
-        transport.LoginUser.Should().Be("sam");
+        transport.Logins.Last().Email.Should().Be("sam@example.test");
         transport.Enrollments.Should().Equal(ProviderA, ProviderA);
         device.KeyRegistrations.Should().Be(2);
     }
@@ -251,7 +252,7 @@ public sealed class ChooseModeTests
         var device = new FakeDeviceClient();
         device.PendingQueue.Enqueue([]);
         device.PendingQueue.Enqueue([SelectRequest(), SelectRequest(type: "select")]);
-        using var input = new StringReader(string.Join("\n", "1", "user", "", ValidChallengeUri(), "1", "q"));
+        using var input = new StringReader(string.Join("\n", "1", "user@example.test", "", ValidChallengeUri(), "1", "q"));
         await CreateSession(new FakeTransport(), device).RunAsync([ProviderA], input,
             TextWriter.Null, () => Task.FromResult<string?>("pw"));
         device.SubmittedPayload.Should().BeNull();
@@ -263,16 +264,32 @@ public sealed class ChooseModeTests
         var transport = new FakeTransport();
         var device = new FakeDeviceClient();
         var session = CreateSession(transport, device);
-        using var input = new StringReader(string.Join("\n", "2", "u", "", "not-a-challenge", "q"));
+        using var input = new StringReader(string.Join("\n", "2", "u@example.test", "", "not-a-challenge", "q"));
         var output = new StringWriter();
 
         await session.RunAsync(new[] { ProviderA, ProviderB }, input, output,
             () => Task.FromResult<string?>("pw"));
 
-        transport.LoginOrigin.Should().Be(ProviderB);
+        transport.Logins.Single().Origin.Should().Be(ProviderB);
         transport.ProcessedChallengePayload.Should().BeNull();
         device.SubmittedPayload.Should().BeNull();
         output.ToString().Should().Contain("Challenge not accepted");
+    }
+
+    [Theory]
+    [InlineData("demo")]
+    [InlineData(" ")]
+    public async Task SignIn_RequiresEmailBeforeAskingForPassword(string invalidEmail)
+    {
+        var transport = new FakeTransport();
+        using var input = new StringReader($"1\n{invalidEmail}\nq\n");
+        var output = new StringWriter();
+
+        await CreateSession(transport, new FakeDeviceClient()).RunAsync([ProviderB], input, output,
+            () => Task.FromResult<string?>("pw"));
+
+        output.ToString().Should().Contain("Email: ").And.NotContain("Password: ").And.NotContain("Username");
+        transport.Logins.Should().BeEmpty();
     }
 
     [Fact]
@@ -287,13 +304,13 @@ public sealed class ChooseModeTests
             () => Task.FromResult<string?>("pw"));
 
         output.ToString().Should().Contain("Invalid provider choice");
-        transport.LoginUser.Should().BeNull();
+        transport.Logins.Should().BeEmpty();
 
         using var eofInput = new StringReader("1\n");
         var eofOutput = new StringWriter();
         await session.RunAsync(new[] { ProviderA }, eofInput, eofOutput,
             () => Task.FromResult<string?>("pw"));
-        eofOutput.ToString().Should().Contain("Username: ");
+        eofOutput.ToString().Should().Contain("Email: ");
     }
 
     [Fact]
@@ -302,7 +319,7 @@ public sealed class ChooseModeTests
         var transport = new FakeTransport();
         var device = new FakeDeviceClient { AcceptKey = false };
         var session = CreateSession(transport, device);
-        using var input = new StringReader(string.Join("\n", "1", "demo", "", ValidChallengeUri(), "q"));
+        using var input = new StringReader(string.Join("\n", "1", "guest@example.test", "", ValidChallengeUri(), "q"));
         await session.RunAsync([ProviderA], input, TextWriter.Null, () => Task.FromResult<string?>("pw"));
         device.RegisteredPublicKey.Should().NotBeNull();
         transport.ProcessedChallengePayload.Should().BeNull();
@@ -412,7 +429,7 @@ public sealed class ChooseModeTests
     private sealed class IdentityProvider(params HttpStatusCode[] results)
     {
         public HttpChooseTransport Transport => new(() => new Handler(this));
-        public List<(string User, string Password)> Logins { get; } = [];
+        public List<(string Email, string Password)> Logins { get; } = [];
         public int Enrollments { get; private set; }
         public List<string?> ChallengeTokens { get; } = [];
         public string? LastPayload { get; private set; }
@@ -425,9 +442,11 @@ public sealed class ChooseModeTests
                 case "/api/auth/login":
                     using (var login = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)))
                     {
-                        var user = login.RootElement.GetProperty("username").GetString()!;
+                        request.Method.Should().Be(HttpMethod.Post);
+                        login.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("email", "password");
+                        var email = login.RootElement.GetProperty("email").GetString()!;
                         var password = login.RootElement.GetProperty("password").GetString()!;
-                        Logins.Add((user, password));
+                        Logins.Add((email, password));
                         if (password == "wrong") return new(HttpStatusCode.Unauthorized);
                         return Json(new { accessToken = $"identity-{Logins.Count}" });
                     }
@@ -460,21 +479,17 @@ public sealed class ChooseModeTests
 
     private sealed class FakeTransport : IChooseTransport
     {
-        public List<Uri> Logins { get; } = [];
+        public List<(Uri Origin, string Email, string Password)> Logins { get; } = [];
         public List<Uri> Enrollments { get; } = [];
         public List<(Uri, string)> Challenges { get; } = [];
         public static readonly Guid OtherDeviceId = Guid.NewGuid();
-        public Uri? LoginOrigin { get; private set; }
-        public string? LoginUser { get; private set; }
-        public string? LoginPassword { get; private set; }
         public string? EnsureUserToken { get; private set; }
         public string? CreatedDeviceName { get; private set; }
         public string? ProcessedChallengePayload { get; private set; }
 
-        public Task<string?> LoginAsync(Uri origin, string username, string password, CancellationToken ct = default)
+        public Task<string?> LoginAsync(Uri origin, string email, string password, CancellationToken ct = default)
         {
-            Logins.Add(origin);
-            LoginOrigin = origin; LoginUser = username; LoginPassword = password;
+            Logins.Add((origin, email, password));
             return Task.FromResult<string?>(origin == ProviderA ? "access-token-123" : "access-b");
         }
 

@@ -13,9 +13,9 @@ test.describe('Portal — Authentication', () => {
     await portal.assertOnDashboard()
   })
 
-  test('2. login with invalid credentials shows error', async ({ page }) => {
+  test('2. login with an unknown email shows error', async ({ page }) => {
     const portal = new PortalPage(page)
-    await portal.loginExpectingError('demo', 'wrongpassword')
+    await portal.loginExpectingError('unknown@example.test', 'demo')
   })
 
   test('3. logout redirects to login', async ({ page }) => {

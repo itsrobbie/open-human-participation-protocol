@@ -12,16 +12,17 @@ void main() {
 
   group('Authentication Flow', () {
     test('integration_Login_ValidCredentials_NavigatesToHome', () {
-      final result = resolver.login('testuser', 'password123');
+      final result = resolver.login('person@example.test', 'password123');
 
-      expect(result['access_token'], isNotEmpty);
-      expect(result['refresh_token'], isNotEmpty);
-      expect(result['expires_in'], 300);
+      expect(result['userId'], 'subject-1');
+      expect(result['accessToken'], isNotEmpty);
+      expect(result['refreshToken'], isNotEmpty);
+      expect(result['expiresInSeconds'], 300);
     });
 
     test('integration_Login_InvalidCredentials_ShowsError', () {
       expect(
-        () => resolver.login('wrong', 'wrong'),
+        () => resolver.login('wrong@example.test', 'wrong'),
         throwsA(isA<MockApiError>().having((e) => e.statusCode, 'status', 401)),
       );
     });
@@ -30,8 +31,8 @@ void main() {
       // Simulate: first token expired, refresh works
       final refreshResult = resolver.refresh(resolver.refreshToken);
 
-      expect(refreshResult['access_token'], isNotEmpty);
-      expect(refreshResult['access_token'], isNot(resolver.accessToken));
+      expect(refreshResult['accessToken'], isNotEmpty);
+      expect(refreshResult['accessToken'], isNot(resolver.accessToken));
     });
 
     test('integration_Login_RefreshFails_RedirectsToLogin', () {
@@ -45,8 +46,8 @@ void main() {
 
     test('integration_Logout_ClearsState_NavigatesToLogin', () {
       // Login first
-      final loginResult = resolver.login('testuser', 'password123');
-      expect(loginResult['access_token'], isNotEmpty);
+      final loginResult = resolver.login('person@example.test', 'password123');
+      expect(loginResult['accessToken'], isNotEmpty);
 
       // Simulate logout by verifying token can be cleared
       // In real app: TokenManager.clear() + navigate to login

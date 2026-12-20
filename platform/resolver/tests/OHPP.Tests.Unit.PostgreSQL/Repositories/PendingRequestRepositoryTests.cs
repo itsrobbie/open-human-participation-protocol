@@ -111,6 +111,26 @@ public sealed class PendingRequestRepositoryTests
     }
 
     [Fact]
+    public async Task HistoryLookup_OnlyReadsRequestedOrdinaryRowsForOwner()
+    {
+        using var ctx = TestDbContextFactory.Create();
+        var row = CreateRequest(status: "Resolved");
+        var other = CreateRequest(status: "Resolved");
+        var outsidePage = CreateRequest(userId: row.UserId);
+        var restricted = CreateRequest(userId: row.UserId, requiredDevice: new Device
+        {
+            Id = Guid.NewGuid(), Name = "Phone", DeviceType = "ios", DeviceToken = "test"
+        });
+        ctx.PendingRequests.AddRange(row, other, outsidePage, restricted);
+        await ctx.SaveChangesAsync();
+
+        var result = await new PendingRequestRepository(ctx).GetHistoryRequestsAsync(
+            row.UserId, [row.Id, other.Id, restricted.Id]);
+
+        result.Keys.Should().Equal(row.Id);
+    }
+
+    [Fact]
     public async Task GetPendingByUserIdAsync_ReturnsOnlyPendingForUser()
     {
         using var ctx = TestDbContextFactory.Create();
