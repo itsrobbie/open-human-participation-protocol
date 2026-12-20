@@ -66,3 +66,5 @@ Run `make conformance` with Node.js 20+, npm and the .NET 8 SDK to compare signe
 ## License and contributions
 
 [Apache License 2.0](LICENSE). This repository is currently closed to external contributions.
+
+Ask a question in [OHPP Discussions](https://github.com/orgs/ohpp-org/discussions) or [prepare a protocol proposal](CONTRIBUTING.md). See the [draft governance process](GOVERNANCE.md) and [protocol change history](CHANGELOG.md). Report suspected vulnerabilities privately under the [security policy](https://github.com/ohpp-org/.github/blob/main/SECURITY.md).
