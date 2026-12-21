@@ -39,6 +39,8 @@ A valid signature tells you which key signed which bytes. On the iPhone, the par
 
 ## Build with OHPP
 
+Coming from the all-in-one repository? [Find your old folders and choose a fresh checkout](docs/06-getting-started/05-development.md#switching-from-the-all-in-one-repository).
+
 Run `make conformance` with Git, GNU Make, Python 3.12, Node.js 24 with npm and the .NET 8 SDK to compare signed replies locally. You can also [check a capture from your own Resolver](docs/04-specification/06-conformance.md#check-your-own-output) without running the reference stack.
 
 | I want to… | Start here |
