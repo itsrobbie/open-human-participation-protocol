@@ -38,6 +38,6 @@ The bank keeps the exact terms, the account permissions and the original request
 
 A separate question might ask for a payee nickname using `text` with `inputValidation`. A third might offer a choice of limits. A transaction ID can group questions for display. Each still has its own request ID and none grants the others' permissions.
 
-The [synthetic lab](../06-getting-started/05-development.md#running-tests) explores posting and retry behaviour. The ordinary phone demonstration used Pizza and Insurance. This example makes no claim of banking qualification.
+The [synthetic lab](../06-getting-started/05-development.md#synthetic-lab) explores posting and retry behaviour. The ordinary phone demonstration used Pizza and Insurance. This example makes no claim of banking qualification.
 
 [Request fields](../04-specification/01-message-schemas.md#participationrequest) · [All use cases](../README.md)

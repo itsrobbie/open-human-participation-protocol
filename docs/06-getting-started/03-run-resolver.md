@@ -34,7 +34,7 @@ For most Requesters (apps integrating OHPP), you don't need to run a Resolver. Y
 
 ### Optional capabilities and proposals
 
-The provider chooses how to route to one or more compatible devices. [Cross-provider delegation](../../demo/interop/README.md#delegate-across-providers) lets one provider act as a Requester to another. The reference Resolver receives an ordinary question in this demo. [Resolution notifications](../04-specification/05-proposals.md) are proposed wake-up signals to poll. Neither is required to try the reference flow. Keep the status path as the source of the signed result.
+The provider chooses how to route to one or more compatible devices. [Cross-provider delegation](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md#delegate-across-providers) lets one provider act as a Requester to another. The reference Resolver receives an ordinary question in this demo. [Resolution notifications](../04-specification/05-proposals.md) are proposed wake-up signals to poll. Neither is required to try the reference flow. Keep the status path as the source of the signed result.
 
 ## ServiceMetadata format
 
@@ -155,7 +155,7 @@ Participation__DeviceRequired__0__Category=insurance-claim
 
 The settings apply to new matching requests across that provider. Enroll the iPhone before sending the request. If the key changes or no single eligible key was available at intake, send a new request after resolving the enrollment issue. An old client may not recognise the provider's device requirement. Use the updated reference client for the local Face ID check.
 
-[OHPP World](../../demo/world.md) explicitly allows a CLI software key for two synthetic categories with `AllowCli=true` on those scopes. This setting applies only if every matching configured scope allows it. A matching user choice to require the iPhone takes priority. Without that stricter choice, exactly one eligible enrolment across the permitted types must be present. Use separate accounts to compare the CLI and iPhone.
+[OHPP World](https://github.com/ohpp-org/world/blob/main/demo/world.md) explicitly allows a CLI software key for two synthetic categories with `AllowCli=true` on those scopes. This setting applies only if every matching configured scope allows it. A matching user choice to require the iPhone takes priority. Without that stricter choice, exactly one eligible enrolment across the permitted types must be present. Use separate accounts to compare the CLI and iPhone.
 
 The Requester sets its own evidence policy. In its trusted HTTPS profile, Insurance uses the existing SDK to require verified direct device evidence for the expected request before accepting a decision. In the default local profile it verifies the attestation without requiring device proof. The requester check and the provider’s choice of local authentication are separate.
 
@@ -163,7 +163,7 @@ The Requester sets its own evidence policy. In its trusted HTTPS profile, Insura
 
 ## Reference implementation
 
-The [reference Resolver](../../platform/resolver/) targets .NET 8. Use
+The [reference Resolver](https://github.com/ohpp-org/platform/blob/main/resolver/README.md) targets .NET 8. Use
 [the quick start](01-quick-start.md) for the local demo. The
 [protocol specification](../04-specification/01-message-schemas.md) defines
 the contract for independent implementations. The optional strict lab

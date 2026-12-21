@@ -1,7 +1,0 @@
-{
-  "diagnosticMessages": true,
-  "longRunningTestSeconds": 30,
-  "maxParallelThreads": 1,
-  "parallelizeAssembly": true,
-  "parallelizeTestCollections": false
-}

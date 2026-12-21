@@ -1,0 +1,112 @@
+name: Protocol CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Protocol verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      site: ${{ steps.plan.outputs.site }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 tools/check-links.py
+      - name: Select checks from changed paths
+        id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+          import { appendFileSync } from 'node:fs'
+          import { siteInput, specification } from './site/inputs.mjs'
+
+          // Run both checks on an initial push or when history is unavailable.
+          let files
+          const base = process.env.BASE
+          if (base && !/^0+$/.test(base)) {
+            try {
+              files = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD'],
+                { encoding: 'utf8' }).split('\0').filter(Boolean)
+            } catch {
+              console.warn('Cannot compare revisions, running all checks')
+            }
+          }
+          const conformance = !files || files.some(file =>
+            file.startsWith(specification) || !/^(docs|research|assets|site)\/|^[^/]+\.md$|^LICENSE$/.test(file))
+          const site = !files || files.some(siteInput)
+          appendFileSync(process.env.GITHUB_OUTPUT, `conformance=${conformance}\nsite=${site}\n`)
+          JS
+      - uses: actions/setup-dotnet@v4
+        if: steps.plan.outputs.conformance != 'false'
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify protocol conformance
+        # The directory alone would satisfy Make if the target disappeared.
+        run: |
+          grep -q '^conformance:' Makefile
+          make conformance
+        if: steps.plan.outputs.conformance != 'false'
+      - run: make -C site test-unit-site
+        if: steps.plan.outputs.site != 'false'
+      - uses: actions/upload-pages-artifact@v5
+        if: >-
+          steps.plan.outputs.site == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: site/dist
+
+  pages-deploy:
+    name: Publish the OHPP website
+    needs: verify
+    if: >-
+      needs.verify.outputs.site == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: gh-pages
+      queue: max
+    steps:
+      # A late build or manual rerun must not replace a newer site.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for newer website inputs
+        id: current
+        run: |
+          git diff --no-renames --name-only -z "$GITHUB_SHA" HEAD |
+            node --input-type=module -e '
+              import { readFileSync, appendFileSync } from "node:fs"
+              import { siteInput } from "./site/inputs.mjs"
+              const files = readFileSync(0, "utf8").split("\0")
+              const newer = files.some(siteInput)
+              appendFileSync(process.env.GITHUB_OUTPUT, "publish=" + !newer + "\n")
+            '
+        shell: bash
+      - uses: actions/deploy-pages@v5
+        id: publish
+        if: steps.current.outputs.publish == 'true'

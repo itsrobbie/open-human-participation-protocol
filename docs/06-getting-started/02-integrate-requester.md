@@ -176,7 +176,7 @@ Successful verification authenticates the Resolver's reported method and answer,
 
 ### Verify an opt-in cross-provider reply
 
-For a forwarded delivery-day question, keep the original request and its home Resolver binding. Your app must already allow a particular remote Resolver origin. Before accepting a reply, retain the forwarding record with the child ID and registered delegate and match its origin to that configured origin. The local [interop walkthrough](../../demo/interop/README.md) shows how the owner grants forwarding in the demo.
+For a forwarded delivery-day question, keep the original request and its home Resolver binding. Your app must already allow a particular remote Resolver origin. Before accepting a reply, retain the forwarding record with the child ID and registered delegate and match its origin to that configured origin. The local [interop walkthrough](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md) shows how the owner grants forwarding in the demo.
 
 For example, let `parentId` be the original ID from Step 4 and `userId` the home registration's user ID. The following values illustrate the independent origin and the two fields retained from the grant.
 
@@ -225,7 +225,7 @@ If a question expires or a user cancels, do not interpret that as a signed choic
 
 ## SDK support
 
-| Integration | [.NET](../../sdks/dotnet/README.md) | [Node.js](../../sdks/node/README.md) |
+| Integration | [.NET](https://github.com/ohpp-org/sdk-dotnet/blob/main/README.md) | [Node.js](https://github.com/ohpp-org/sdk-node/blob/main/README.md) |
 | --- | --- | --- |
 | Configure | `AddOhppRequester` and host callback routes | `OhppRequesterClient` and a credential store, optional Express middleware |
 | Send | `SendRequestAsync`, compatibility wrapper | `sendRequest`, direct object |
