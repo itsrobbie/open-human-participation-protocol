@@ -18,7 +18,7 @@ One person used a single app and one enrolled key for seven steps of a pizza ord
 
 **Demonstrated locally**
 
-We changed the provider while keeping the client, then changed the client while keeping the provider. The [interoperability demo](../demo/interop/README.md) uses one insurance question, two providers and two compatible clients. Each change requires an explicit link. The Flutter step runs on a computer. A client still needs to support the provider’s own delivery interface.
+We changed the provider while keeping the client, then changed the client while keeping the provider. The [interoperability demo](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md) uses one insurance question, two providers and two compatible clients. Each change requires an explicit link. The Flutter step runs on a computer. A client still needs to support the provider’s own delivery interface.
 
 ## An agent that waits for a decision
 
@@ -30,7 +30,7 @@ We changed the provider while keeping the client, then changed the client while 
 
 **Checked in both SDKs**
 
-The reference Resolver can report a direct reply, apply a saved rule or pass a single choice to another person on the same provider. Both SDKs check the [signed method and its evidence](04-specification/01-message-schemas.md#resolution-methods). In a local check, both SDKs accepted signed examples of rule and delegate replies and rejected them when a direct reply was required. The separate [cross-provider demo](../demo/interop/README.md#delegate-across-providers) covers one forwarded choice with the Node.js SDK.
+The reference Resolver can report a direct reply, apply a saved rule or pass a single choice to another person on the same provider. Both SDKs check the [signed method and its evidence](04-specification/01-message-schemas.md#resolution-methods). In a local check, both SDKs accepted signed examples of rule and delegate replies and rejected them when a direct reply was required. The separate [cross-provider demo](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md#delegate-across-providers) covers one forwarded choice with the Node.js SDK.
 
 ## Control over how requests are answered
 
@@ -66,9 +66,9 @@ The [compatibility matrix](04-specification/06-conformance.md#compatibility-matr
 
 **Demonstrated locally**
 
-You can stay with your provider and ask someone on another provider to answer one question. In the [delegation demo](../demo/interop/README.md#delegate-across-providers), two providers sign their own parts of the exchange. The service checks both signatures and knows a delegate answered. A service that needs your direct answer can decline that evidence.
+You can stay with your provider and ask someone on another provider to answer one question. In the [delegation demo](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md#delegate-across-providers), two providers sign their own parts of the exchange. The service checks both signatures and knows a delegate answered. A service that needs your direct answer can decline that evidence.
 
-You can also [change your own provider](../demo/interop/README.md#what-changes-when-you-switch). In the Insurance demo, the same client and service account work after relinking. Insurance keeps its own history. Pending questions must settle before you disconnect. Rules, grants and device enrolments stay with the provider where you set them up.
+You can also [change your own provider](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md#what-changes-when-you-switch). In the Insurance demo, the same client and service account work after relinking. Insurance keeps its own history. Pending questions must settle before you disconnect. Rules, grants and device enrolments stay with the provider where you set them up.
 
 **Still open**
 
@@ -78,9 +78,9 @@ The examples cover one forwarded choice with synthetic accounts and two implemen
 
 **Available to try locally**
 
-In [OHPP World](../demo/world.md), one scripted agent can order a pizza, start a purchase, request a transfer or submit an insurance claim. The agent can follow the outcome. It cannot answer the question or change your provider.
+In [OHPP World](https://github.com/ohpp-org/world/blob/main/README.md#run-it-locally), one scripted agent can order a pizza, start a purchase, request a transfer or submit an insurance claim. The agent can follow the outcome. It cannot answer the question or change your provider.
 
-You can [start with a new account](../demo/world.md#start-as-a-new-participant) using an email address and password in the reference web or mobile app. The reference app recognises a returning phone when the account, installation and signing key still match an active registration. Scan a service’s QR code on a phone or paste its invitation link, review the connection and compare your answer with the company’s own record.
+You can [start with a new account](https://github.com/ohpp-org/world/blob/main/demo/world.md#start-as-a-new-participant) using an email address and password in the reference web or mobile app. The reference app recognises a returning phone when the account, installation and signing key still match an active registration. Scan a service’s QR code on a phone or paste its invitation link, review the connection and compare your answer with the company’s own record.
 
 Try switching providers in one command-line client. Pizza requires a direct choice for checkout. Marketplace also accepts saved rules and delegated answers, including a decision forwarded to a second provider. Bank and Insurance require signed device replies for these tasks. Each company keeps its own history.
 

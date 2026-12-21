@@ -29,7 +29,7 @@ const nav = `<header class="frame top"><a class="skip" href="#main">Skip to cont
 <nav class="links" aria-label="Main">${links}</nav>${go(repo, 'GitHub', 'git')}
 <details class="mobile"><summary>Menu <i></i></summary><nav aria-label="Mobile">${links}<a href="index.html#examples">Examples</a>${go(repo, 'GitHub')}</nav></details></header>`
 const footer = `<footer><div class="frame"><div class="footgrid"><div>${brand(true)}<p>${full}</p></div><div><b>Protocol</b><a href="index.html#why">Why OHPP</a><a href="index.html#how">How it works</a><a href="roadmap.html">Roadmap</a><a href="index.html#examples">Examples</a></div><div><b>Developers</b><a href="specification.html">Specification</a><a href="start.html">Get started</a><a href="proposals.html">Proposals</a></div><div><b>Project</b><a href="identity.html">Visual identity</a><a href="${origin}docs/README.md">Documentation ↗</a><a href="${repo}">GitHub ↗</a><a href="sitemap.xml">Sitemap</a></div></div><div class="end"><span>Message version 1.0 · In development · <a href="${origin}README.md">Source ${revision.slice(0, 7)} ↗</a></span><span>External contributions are currently closed. &nbsp; <a href="LICENSE">Repository licence · Apache 2.0</a></span></div></div></footer>`
-const root = 'https://itsrobbie.github.io/open-human-participation-protocol/'
+const root = 'https://ohpp-org.github.io/protocol/'
 const urls = []
 const metadata = {
   roadmap: [
@@ -138,7 +138,7 @@ for (const [source, file] of sources) {
   const { rendered, toc } = render(source, read(source).toString(), revision)
   const sourceLinks =
     go(origin + source, 'View source') +
-    `<a href="https://raw.githubusercontent.com/itsrobbie/open-human-participation-protocol/${revision}/${source}">Raw Markdown ↗</a>`
+    `<a href="https://raw.githubusercontent.com/ohpp-org/protocol/${revision}/${source}">Raw Markdown ↗</a>`
   const credit = `<p class="credit">OHPP documentation at revision ${revision.slice(0, 7)}. Links and formatting follow this web edition.</p>
     <div class="sources">${sourceLinks}</div>`
   if (slug === 'roadmap') {
@@ -161,9 +161,9 @@ for (const [source, file] of sources) {
     <p class="micro">Build your own</p>
     <a href="${origin}docs/06-getting-started/02-integrate-requester.md">Requester ↗</a>
     <a href="${origin}docs/06-getting-started/03-run-resolver.md">Resolver ↗</a>
-    <a href="${origin}platform/client-app/README.md">Client ↗</a>
-    <a href="${origin}sdks/dotnet/README.md">.NET SDK ↗</a>
-    <a href="${origin}sdks/node/README.md">Node.js SDK ↗</a>`
+    <a href="https://github.com/ohpp-org/platform/blob/main/client-app/README.md">Client ↗</a>
+    <a href="https://github.com/ohpp-org/sdk-dotnet/blob/main/README.md">.NET SDK ↗</a>
+    <a href="https://github.com/ohpp-org/sdk-node/blob/main/README.md">Node.js SDK ↗</a>`
     : `<p class="micro">Specification</p>${chapterLinks(slug)}
     <p class="micro">Resources</p>
     <a href="reference/ohpp-1.0.schema.json">JSON Schema</a>

@@ -22,11 +22,11 @@ The protocol distinguishes `direct`, `auto-approved` and `delegated`. Support de
 
 ## Can I change providers or use a different phone app?
 
-Check whether the client supports the provider's delivery and enrollment interface. The [local demonstration](../../demo/interop/README.md) changes one variable at a time and explicitly relinks each account. It does not migrate registrations automatically. You can also [delegate one choice across providers](../../demo/interop/README.md#delegate-across-providers) without changing your own registration. That requires support for the optional evidence profile at your provider and the original service.
+Check whether the client supports the provider's delivery and enrollment interface. The [local demonstration](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md) changes one variable at a time and explicitly relinks each account. It does not migrate registrations automatically. You can also [delegate one choice across providers](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md#delegate-across-providers) without changing your own registration. That requires support for the optional evidence profile at your provider and the original service.
 
 ## Can I try it without a phone?
 
-Yes. Use [Protocol Lab](01-quick-start.md) in a browser or the [terminal simulator](../../demo/client-cli/README.md). Both are development tools. The [Flutter client](../../platform/client-app/README.md) also has a physical device path.
+Yes. Use [Protocol Lab](01-quick-start.md) in a browser or the [terminal simulator](https://github.com/ohpp-org/world/blob/main/demo/client-cli/README.md). Both are development tools. The [Flutter client](https://github.com/ohpp-org/platform/blob/main/client-app/README.md) also has a physical device path.
 
 ## What if the service is unavailable or the question expires?
 
@@ -38,4 +38,4 @@ Retain the original request, signed envelope, applicable policy and trusted veri
 
 ## Who can implement OHPP?
 
-Anyone can read the [specification](../04-specification/README.md) and build a compatible implementation. This repository includes [source and license terms](../../LICENSE). Start with the [Requester](02-integrate-requester.md) or [Resolver](03-run-resolver.md) guide.
+Anyone can read the [specification](../04-specification/README.md) and build a compatible implementation. See the protocol’s [license terms](../../LICENSE). Start with the [Requester](02-integrate-requester.md) or [Resolver](03-run-resolver.md) guide.

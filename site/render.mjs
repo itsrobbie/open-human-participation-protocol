@@ -3,7 +3,7 @@ import path from 'node:path'
 import { marked } from 'marked'
 import { sources, downloads } from './inputs.mjs'
 
-export const repo = 'https://github.com/itsrobbie/open-human-participation-protocol'
+export const repo = 'https://github.com/ohpp-org/protocol'
 export const escape = (text) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 

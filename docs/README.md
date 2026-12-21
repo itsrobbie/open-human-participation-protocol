@@ -16,8 +16,8 @@ See the [roadmap](roadmap.md) for demonstrated milestones and open questions.
 
 ## Which document decides?
 
-Use the [specification index](04-specification/README.md) for the baseline exchange. Use [proposals](04-specification/05-proposals.md) to see what may change. Illustrations explain an idea. The reference code and its tests describe what this revision implements.
+Use the [specification index](04-specification/README.md) for the baseline exchange. Use [proposals](04-specification/05-proposals.md) to see what may change. Illustrations explain an idea. Each implementation’s code and tests describe what its own revision implements.
 
-For a reproducible comparison, cite the Git revision along with the protocol version. Start with the [signed example](04-specification/examples/device-attestation.json), then compare the [Node.js](../sdks/node/README.md) and [.NET](../sdks/dotnet/README.md) clients. If the code and specification disagree, record the exact message, section and revision before relying on the behaviour.
+For a reproducible comparison, cite the Git revision of each repository along with the protocol version. Start with the [signed example](04-specification/examples/device-attestation.json), then compare the [Node.js](https://github.com/ohpp-org/sdk-node/blob/main/README.md) and [.NET](https://github.com/ohpp-org/sdk-dotnet/blob/main/README.md) clients. If the code and specification disagree, record the exact message, section and revision before relying on the behaviour.
 
 [Repository home](../README.md)

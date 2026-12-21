@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { parse } from 'parse5'
 import { repo } from './render.mjs'
 
-const base = 'https://itsrobbie.github.io/open-human-participation-protocol/'
+const base = 'https://ohpp-org.github.io/protocol/'
 const ids = new Map()
 const links = []
 function inspect(node, page) {

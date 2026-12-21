@@ -24,6 +24,6 @@ export function siteInput(file) {
     file.startsWith('site/') ||
     file.startsWith(specification) ||
     sources.has(file) ||
-    ['LICENSE', 'README.md', 'demo/interop/README.md'].includes(file)
+    ['LICENSE', 'README.md'].includes(file)
   )
 }

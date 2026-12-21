@@ -227,7 +227,7 @@ Providers own the controls for linking, granting and withdrawing delegation. The
 
 Changing home provider uses a fresh registration challenge and an explicit replacement of the Requester's binding. Send subsequent requests through the new binding. Reconcile or close old pending requests using the original binding and prevent late results from authorising effects after the switch. Keep existing receipts with their original request and issuer provenance. Credentials, pending requests, saved choices, local automation and grants stay with the old provider or their original records. Configure any new provider choices explicitly.
 
-The [local interop walkthrough](../../demo/interop/README.md) describes the synthetic forwarding and relinking exercises.
+The [local interop walkthrough](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md) describes the synthetic forwarding and relinking exercises.
 
 ---
 

@@ -4,13 +4,13 @@ Can two different Requesters read the same signed reply and agree on what happen
 
 ## Run the comparison
 
-From the repository root, use Make, Node.js 20 or later, npm and the .NET 8 SDK. The first run downloads build dependencies. The exercise uses synthetic accounts and local keys. It needs neither a phone nor a running server.
+Install Git, GNU Make, Python 3.12, Node.js 24 with npm and the .NET 8 SDK. Run the command below from the protocol repository root. Each run fetches pinned commits of both SDKs and World into a temporary directory and installs build dependencies. You can [use adjacent checkouts](../06-getting-started/05-development.md#running-tests) for the Git fetches. The exercise uses synthetic accounts and local keys. It needs neither a phone nor a running server.
 
 ```sh
 make conformance
 ```
 
-The suite reads the [published replies](examples/conformance.json) and generates another set with [Alternate](../../demo/interop/alternate/), a separate Resolver implementation. Both SDKs check the replies against the original requests and the public keys for that run. A failing check returns a nonzero exit status.
+The suite reads the [published replies](examples/conformance.json) and generates another set with [Alternate](https://github.com/ohpp-org/world/tree/main/demo/interop/alternate/), a separate Resolver implementation. Both SDKs check the replies against the original requests and the public keys for that run. A failing check returns a nonzero exit status.
 
 If you are writing a **Requester**, start with the published replies. Use the table below as your expected results. Verify the evidence before exposing a decision to the rest of your application. Repeat with a different expected request ID. Even a correctly signed answer must fail that check.
 
@@ -34,7 +34,7 @@ Both readers should accept all five replies when the Requester allows the report
 | --- | --- | --- |
 | Node.js and .NET Requesters | Read the same five ES256 replies and apply the evidence policies above | Other algorithms are outside this comparison. See [SDK support](../06-getting-started/02-integrate-requester.md#sdk-support). |
 | Alternate Resolver | Produce fresh replies with its own state, keys, local rule and delegation | Synthetic users and software keys. This baseline exercise covers only the five cases above. |
-| Reference Resolver | Separate [provider substitution](../../demo/interop/README.md) with one Insurance question and [participation choices](../06-getting-started/01-quick-start.md#try-participation-choices-with-marketplace) in Marketplace | This suite does not run the five cases against the reference Resolver. |
+| Reference Resolver | Separate [provider substitution](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md) with one Insurance question and [participation choices](../06-getting-started/01-quick-start.md#try-participation-choices-with-marketplace) in Marketplace | This suite does not run the five cases against the reference Resolver. |
 | Other implementations | Run the same check with your own synthetic capture | No unaffiliated implementation has been tested here. |
 
 ## Cross-provider evidence
@@ -48,14 +48,14 @@ The optional [cross-provider delegated profile](01-message-schemas.md#cross-prov
 | A child envelope submitted by itself for the parent request | Refuse |
 | Forwarded evidence under a direct-only or device-required policy, or with a baseline reader | Refuse |
 
-Run `make coverage-floors` after installing the [Node.js SDK dependencies](../../sdks/node/README.md#build-from-this-checkout) for the offline SDK checks. Use `#/$defs/CrossProviderEnvelope` in the [schema](schemas/ohpp-1.0.schema.json) for structural checks. In a separate [local demonstration](../../demo/interop/README.md#delegate-across-providers), Alternate forwarded one `select` to the reference Resolver's browser path. The Node.js Requester verified both signatures and recorded one booking across repeated reads. The walkthrough also covers explicit relinking. Offline evidence checks do not exercise the forwarding transport or grant lifecycle. Adoption by unrelated providers and readers requires separate evidence.
+See the [Node.js SDK](https://github.com/ohpp-org/sdk-node/blob/main/README.md#verify-a-forwarded-select-response) for verification steps. Use `#/$defs/CrossProviderEnvelope` in the [schema](schemas/ohpp-1.0.schema.json) for structural checks. In a separate [local demonstration](https://github.com/ohpp-org/world/blob/main/demo/interop/README.md#delegate-across-providers), Alternate forwarded one `select` to the reference Resolver's browser path. The Node.js Requester verified both signatures and recorded one booking across repeated reads. The walkthrough also covers explicit relinking. Offline evidence checks do not exercise the forwarding transport or grant lifecycle. Adoption by unrelated providers and readers requires separate evidence.
 
 ## Check your own output
 
 1. Create a new request for each case. Use version `1.0`, a distinct lowercase UUID and the registered app and user. Offer the two keys `blue` and `green` on each choice request. Keep the original request for comparison.
 2. Obtain each answer through your implementation. For direct cases include [device evidence](01-message-schemas.md#deviceattestation-optional-embedded-device-verification). For the others include the [rule description or signed delegation](01-message-schemas.md#resolution-methods).
 3. Fetch the public key set from the Resolver's advertised keys endpoint. Save each resolved status body alongside the corresponding original request. Preserve the signed bytes, JSON property order and timestamp spellings.
-4. Use the [complete example](examples/conformance.json) as a template. Supply the file path at the repository root or use an absolute path.
+4. Use the [complete example](examples/conformance.json) as a template. Set `BUNDLE` to an absolute path or a path relative to the protocol root. Your capture replaces the fresh Alternate replies. The published examples still run.
 
 ```sh
 make conformance BUNDLE=/path/to/replies.json

@@ -34,8 +34,8 @@ test('the homepage links to conformance and participation choices', () => {
     go: (href, label) => `<a href="${href}">${label}</a>`,
     origin: '',
   })
-  assert.match(html, /href="demo\/world\.md"/)
+  assert.match(html, /href="https:\/\/github\.com\/ohpp-org\/world\/blob\/main\/demo\/world\.md"/)
   assert.match(html, /href="conformance\.html"/)
-  assert.match(html, /href="demo\/interop\/README\.md#delegate-across-providers"/)
+  assert.match(html, /href="https:\/\/github\.com\/ohpp-org\/world\/blob\/main\/demo\/interop\/README\.md#delegate-across-providers"/)
   assert.match(html, /href="start\.html#try-participation-choices-with-marketplace"/)
 })
