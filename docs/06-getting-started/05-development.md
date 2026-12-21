@@ -2,6 +2,26 @@
 
 The [protocol repository](https://github.com/ohpp-org/protocol/) contains the [specification](../04-specification/README.md), examples, conformance checks and [website source](../../site/README.md).
 
+## Switching from the all-in-one repository
+
+Leave your old working trees and personal overrides untouched. In a new, empty directory outside those trees, clone only the repositories you need as siblings. Do not pull old changes into the new `main` branches or copy secrets into fresh clones.
+
+| Old folders | Checkout |
+| --- | --- |
+| `docs/`, `conformance/`, `site/` | [protocol](https://github.com/ohpp-org/protocol) |
+| `platform/resolver/`, `platform/portal/`, `platform/client-app/` | [platform](https://github.com/ohpp-org/platform) under `resolver/`, `portal/`, `client-app/` |
+| `sdks/dotnet/` | [sdk-dotnet](https://github.com/ohpp-org/sdk-dotnet) |
+| `sdks/node/` | [sdk-node](https://github.com/ohpp-org/sdk-node) |
+| `demo/`, `platform/landing/`, `platform/world-database/` | [world](https://github.com/ohpp-org/world) for demo companies and browser scenarios |
+
+Follow each implementation’s README for checks. For the [local demo](01-quick-start.md), use World’s assembled workspace.
+
+For protocol checks alone, start with one clone.
+
+```sh
+git clone https://github.com/ohpp-org/protocol
+```
+
 ## Running tests
 
 Install Git, GNU Make, Python 3.12, Node.js 24 with npm and the .NET 8 SDK. From the protocol root, run `make verify` for local Markdown links, conformance and website checks.
@@ -15,12 +35,6 @@ OHPP_REPOS="$(dirname "$PWD")" make verify
 Each checkout must contain its pinned commit. Local edits in those repositories are ignored. npm and NuGet may still need network access.
 
 For conformance alone, run `make conformance` to compare the two SDKs against signed replies. To check a capture, use `make conformance BUNDLE=/absolute/path/to/replies.json`. See [conformance](../04-specification/06-conformance.md) for prerequisites and limits.
-
-For implementation checks, follow the instructions in the relevant checkout.
-
-- [.NET SDK](https://github.com/ohpp-org/sdk-dotnet/blob/main/README.md) and [Node.js SDK](https://github.com/ohpp-org/sdk-node/blob/main/README.md) cover protocol readers and Requester integration.
-- [Platform](https://github.com/ohpp-org/platform/blob/main/README.md) covers the Resolver, Portal and Flutter client.
-- [World](https://github.com/ohpp-org/world/blob/main/README.md) covers demo companies and browser scenarios. Use its assembled workspace for the [local demo](01-quick-start.md).
 
 ## Synthetic lab
 
